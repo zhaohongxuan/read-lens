@@ -78,7 +78,7 @@ jobs:
             echo "2. 把 \`main.js\`、\`manifest.json\`、\`styles.css\` 放到 \`<vault>/.obsidian/plugins/read-lens/\`"
             echo "3. Obsidian → 设置 → 第三方插件 → 启用 ReadLens"
             echo
-            echo "> Release 不含离线词典(48MB),需要的话按 README 的「构建离线词典」自行构建。"
+            echo "> 离线词典(约 17MB)会在插件首次启动时**自动下载**,无需手动处理。"
             echo
             echo "---"
             echo
