@@ -67,17 +67,28 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          VERSION="${TAG#v}"
           {
-            echo "## ReadLens ${TAG}"
+            echo "## 安装"
             echo
-            echo "### 安装"
             echo "1. 下载 \`read-lens.zip\` 并解压"
             echo "2. 把 \`main.js\`、\`manifest.json\`、\`styles.css\` 放到 \`<vault>/.obsidian/plugins/read-lens/\`"
             echo "3. Obsidian → 设置 → 第三方插件 → 启用 ReadLens"
             echo
-            echo "### 变更"
-            git log --pretty=format:'- %s (%h)' "$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo HEAD~20)..HEAD" 2>/dev/null || true
+            echo "> Release 不含离线词典(48MB),需要的话按 README 的「构建离线词典」自行构建。"
+            echo
+            echo "---"
+            echo
           } > release-notes.md
+
+          # 优先取 CHANGELOG.md 里对应版本的章节
+          if [ -f CHANGELOG.md ] && awk -v v="## [${VERSION}]" 'index($0,v)==1{f=1} f&&/^## \[/&&index($0,v)!=1{exit} f' CHANGELOG.md > changelog-section.md && [ -s changelog-section.md ]; then
+            cat changelog-section.md >> release-notes.md
+          else
+            echo "## 变更" >> release-notes.md
+            echo >> release-notes.md
+            git log --pretty=format:'- %s (%h)' HEAD~20..HEAD >> release-notes.md || true
+          fi
           cat release-notes.md
 
       - name: 创建 GitHub Release
