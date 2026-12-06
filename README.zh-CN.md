@@ -1,0 +1,188 @@
+# ReadLens
+
+**简体中文** ｜ [English](README.md)
+
+Read English inside Obsidian with a **two-column reading view**, a **card-based reading library (Gallery)**,
+and a **Canvas vocabulary notebook**.
+
+ReadLens is a reading assistant for English learners. Select a sentence and get an LLM explanation of
+what makes it hard and what it means in context; key words are looked up in an offline ECDICT dictionary
+(phonetic, POS, Chinese translation). Chinese explanations never intrude on the original text — they live
+in cards on the right, connected to the text by curves. Whole-article analysis renders a MarginNote-style
+two-column view, and vocabulary is stored as an Obsidian Canvas (one card per word). The offline dictionary
+(about 17 MB, 770k entries) is downloaded automatically on first launch.
+
+在 Obsidian 里读英文的插件：**整篇精读（双栏）+ 阅读库（Gallery）+ 生词本（Canvas）**。
+
+[![CI](https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/zhaohongxuan/read-lens?label=release)](https://github.com/zhaohongxuan/read-lens/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+> 许可:[MIT](LICENSE)。
+
+---
+
+## 截图
+
+### 整篇精读（双栏）+ 右侧阅读库
+
+左侧原文与高亮、右侧难点讲解与单词卡片，曲线连接；最右是阅读库侧栏。
+
+![整篇精读与阅读库](docs/screenshots/overview.webp)
+
+### 阅读库（Gallery）
+
+卡片墙：16:9 封面 + 标题 / 作者 / 词数 / 加入时间 + 分析状态与统计。
+
+![阅读库](docs/screenshots/gallery.webp)
+
+---
+
+## 功能
+
+### 📖 整篇文章精读（MarginNote 式双栏）
+
+- **左栏原文 + 高亮**，**右栏讲解卡片**，贝塞尔曲线连接，hover / 点击联动
+- **难点句**讲解由 LLM 生成（结合上下文，说明难在哪、怎么理解）
+- **重点词**释义来自本地 ECDICT 词典（音标 / 词性 / 中文释义 / 考试标签），零延迟、不联网
+- **句中词**自动挂在所属难点句下（缩进 + 连线），每句最多显示 3 个，可展开
+- 三档高亮主题：**整段/整词高亮**、**下划线**、**虚线**；选中卡片时原文高亮同步加深
+- 右侧卡片列表内**搜索**、点击卡片**固定选中**
+- 选中单词 → 右键 → **加入重点词汇 / 加入生词本**
+- 分析结果按分块缓存到 vault 内 `.readlens/`，改了什么只重算什么
+
+### 🗂 阅读库（Gallery）
+
+- 卡片墙：16:9 封面（自动提取，失败降级为渐变）+ 标题 + 作者/词数 + 加入时间 + 分析状态
+- 筛选（全部 / 未分析 / 已分析）、排序（加入时间 / 词数 / 标题）、失效项清理
+- 点卡片在**同一标签页**进入精读，顶部面包屑可返回
+
+### 📝 词汇管理
+
+- **生词本**：存成 Obsidian Canvas，一个词一张卡片，网格排布、自动去重
+- **已掌握词汇表**：也是 Canvas，表里的词不再出现；卡片上一键标记
+- 单词卡片三个操作：`+` 加生词本 / `🎓` 标记已掌握 / `×` 仅本篇删除
+
+### 其它
+
+- 侧边栏分析面板：选中一句 → 翻译 / 难点讲解 / 重点词
+- 本地离线词典（ECDICT，77 万词条，按首字母分片按需加载）
+- LLM 走 OpenAI 兼容接口（DeepSeek / Ollama / 任意兼容端点）
+
+---
+
+## 安装
+
+### 方式一：下载 Release（推荐）
+
+1. 打开 [Releases](https://github.com/zhaohongxuan/read-lens/releases)，下载最新 `read-lens.zip`
+2. 解压得到 `main.js`、`manifest.json`、`styles.css`
+3. 放到 `<你的 vault>/.obsidian/plugins/read-lens/`
+4. Obsidian → 设置 → 第三方插件 → 启用 **ReadLens**
+
+> ⚠️ Release 不含离线词典（48MB）。不装也能用，只是重点词没有音标和释义。
+> 需要的话执行下面的「构建词典」步骤，把 `dict/` 一起放进插件目录。
+
+### 方式二：从源码部署
+
+```bash
+git clone https://github.com/zhaohongxuan/read-lens.git
+cd read-lens
+npm install
+npm run deploy            # 构建 + 部署到 vault
+# 指定别的 vault:
+node tools/deploy.mjs --vault "/path/to/vault"
+```
+
+### 构建离线词典（可选）
+
+```bash
+# 下载 ECDICT 源数据到 vendor/
+curl -L https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.csv -o vendor/ecdict.csv
+curl -L https://raw.githubusercontent.com/skywind3000/ECDICT/master/lemma.en.txt -o vendor/lemma.en.txt
+
+npm run build:dict        # → dict/（约 48MB，27 个分片）
+npm run deploy            # 部署时会自动带上 dict/
+```
+
+---
+
+## 配置
+
+启用后：**设置 → ReadLens**
+
+| 项 | 说明 |
+| --- | --- |
+| LLM Base URL / API Key / 模型 | OpenAI 兼容端点；不填则只有本地词典，无 LLM 讲解 |
+| 推理强度 | `none` 关闭思维链（最快）；留空不传 |
+| 单篇词数上限 | 默认 20000 |
+| 分块词数 / 并发块数 | 默认 900 / 2 |
+| 高亮主题 | 整段高亮 / 下划线 / 虚线 |
+| 右侧卡片排布 | 从顶部堆叠（默认）/ 对齐原文 |
+| 弱高亮 | 本地词典标注全文够难的词（不调 LLM） |
+| 隐藏 LLM 工具条 | 隐藏分析相关按钮，只留阅读与词汇操作 |
+| 已掌握词汇表 | Canvas 路径，默认 `已掌握词汇.canvas` |
+
+---
+
+## 开发
+
+```bash
+npm install       # 安装依赖
+npm run dev       # 监听并重新打包
+npm run build     # tsc 类型检查 + esbuild 打包 → main.js
+npm test          # node --test 跑全部单测（340+）
+npm run deploy    # 构建并部署到本地 vault
+```
+
+**要求**：Node.js ≥ 20
+
+### 目录结构
+
+```
+src/
+  main.ts              插件入口：命令、视图注册、各项能力接线
+  selection.ts         选区捕获、句子边界、上下文
+  popover.ts           浮卡（选中一句时）
+  view.ts              侧边栏分析面板
+  llm.ts               OpenAI 兼容客户端（requestUrl，免 CORS）
+  dict.ts              ECDICT 分片查询 + 词形还原
+  canvas.ts            Canvas 生词本读写（纯函数）
+  article/             整篇精读：分块、锚点定位、排布、视图
+  library/             阅读库：清单、封面、元信息、状态、视图
+test/                  单测（纯逻辑 + jsdom 集成）
+tools/                 构建词典、部署脚本
+```
+
+架构约定与踩坑记录见 [AGENTS.md](AGENTS.md)；
+设计方案见 [DESIGN.md](DESIGN.md)、[DESIGN-article.md](DESIGN-article.md)、[DESIGN-library.md](DESIGN-library.md)。
+
+### CI / 发布
+
+- **CI**：push / PR 到 `main` 自动跑测试 + 构建（Node 20 / 22）
+- **发布**：推送 `v*` tag 自动构建并创建 GitHub Release
+
+```bash
+# 发版流程
+# 1. 改 manifest.json 与 package.json 的 version(如 0.2.0)
+# 2. 在 CHANGELOG.md 顶部加 ## [0.2.0] 章节
+git commit -am "chore: release 0.2.0"
+git tag 0.2.0                     # 注意:tag 不要带 v 前缀
+git push origin main --tags       # 触发 Release workflow
+```
+
+> ⚠️ **tag 必须与 `manifest.json` 的 version 完全一致**（`0.2.0`，不是 `v0.2.0`）——
+> 这是 Obsidian 社区插件目录的要求，否则插件无法被扫描和分发。
+
+Release workflow 会校验 tag 与 `manifest.json` 一致，不一致直接失败；
+发布说明自动取 `CHANGELOG.md` 中对应版本的章节。
+
+---
+
+## 许可
+
+[MIT](LICENSE) —— 可自由使用、复制、修改、分发，包括商业用途。
+
+### 第三方数据
+
+- [ECDICT](https://github.com/skywind3000/ECDICT) —— MIT 许可（词典数据，本仓库不分发，需自行下载构建）

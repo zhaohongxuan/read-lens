@@ -20,7 +20,7 @@
     "dictionary"
   ],
   "author": "ReadLens contributors",
-  "license": "CC-BY-NC-4.0",
+  "license": "MIT",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^20.11.0",
