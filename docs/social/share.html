@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ReadLens · 分享图</title>
+<style>
+  :root {
+    --bg: #fbfbfd;
+    --text: #1f2328;
+    --muted: #656d76;
+    --accent: #0969da;
+    --border: #d8dee4;
+    --chip: #ffffff;
+    --frame: #ffffff;
+  }
+  body.dark {
+    --bg: #0d1117;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --border: #30363d;
+    --chip: #161b22;
+    --frame: #161b22;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 1080px;
+    height: 1350px;
+    background: var(--bg);
+    font-family: -apple-system, "PingFang SC", "Helvetica Neue", "Segoe UI", sans-serif;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    width: 100%;
+    height: 100%;
+    padding: 64px 64px 56px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* 顶部:标签 + 标题 + 标语 */
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 24px;
+    font-weight: 600;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+    padding: 8px 18px;
+    border-radius: 999px;
+    align-self: flex-start;
+    margin-bottom: 26px;
+  }
+  h1 {
+    font-size: 92px;
+    font-weight: 800;
+    letter-spacing: -2px;
+    line-height: 1.05;
+    margin-bottom: 18px;
+  }
+  .tagline {
+    font-size: 38px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 8px;
+  }
+  .sub {
+    font-size: 26px;
+    color: var(--muted);
+    margin-bottom: 40px;
+  }
+
+  /* 截图外框 */
+  .shot {
+    border-radius: 22px;
+    border: 1px solid var(--border);
+    background: var(--frame);
+    overflow: hidden;
+    box-shadow: 0 18px 50px rgba(31, 35, 40, 0.16);
+    margin-bottom: 40px;
+  }
+  .shot img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .shot-cap {
+    font-size: 22px;
+    color: var(--muted);
+    padding: 14px 20px 16px;
+    border-top: 1px solid var(--border);
+  }
+
+  /* 卖点 */
+  .points {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin-bottom: 34px;
+  }
+  .point {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    font-size: 29px;
+    line-height: 1.45;
+  }
+  .point .tick {
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    font-weight: 700;
+    margin-top: 3px;
+  }
+  .point strong { font-weight: 700; }
+
+  /* 底部 */
+  .foot {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding-top: 26px;
+    border-top: 1px solid var(--border);
+  }
+  .pill {
+    font-size: 23px;
+    color: var(--muted);
+    background: var(--chip);
+    border: 1px solid var(--border);
+    padding: 8px 16px;
+    border-radius: 999px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <span class="eyebrow">Obsidian 插件</span>
+  <h1>ReadLens</h1>
+  <div class="tagline">读英文，不打扰原文</div>
+  <div class="sub">中文讲解全部放在右侧卡片，虚线连接，想看再看</div>
+
+  <div class="shot">
+    <img src="../screenshots/overview.webp" alt="ReadLens 界面">
+    <div class="shot-cap">左：原文与高亮　右：难句讲解与单词卡片</div>
+  </div>
+
+  <div class="points">
+    <div class="point"><span class="tick">✓</span><span>AI 讲<strong>难句</strong>，本地词典标<strong>重点词</strong>（离线可用）</span></div>
+    <div class="point"><span class="tick">✓</span><span><strong>阅读库</strong>卡片墙：想读的文章都在一屏里</span></div>
+    <div class="point"><span class="tick">✓</span><span>生词本存成 <strong>Obsidian Canvas</strong>，一个词一张卡</span></div>
+  </div>
+
+  <div class="foot">
+    <span class="pill">#Obsidian</span>
+    <span class="pill">#英语学习</span>
+    <span class="pill">#英文阅读</span>
+    <span class="pill">#原版书</span>
+    <span class="pill">#开源</span>
+  </div>
+
+</div>
+
+<script>
+  if (new URLSearchParams(location.search).get("theme") === "dark") {
+    document.body.classList.add("dark");
+  }
+</script>
+</body>
+</html>
