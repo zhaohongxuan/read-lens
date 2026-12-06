@@ -1,0 +1,241 @@
+// 整篇文章分析:DOM 文本索引与高亮包裹计划。
+//
+// 纯逻辑:输入是「文本片段列表」(视图层用 TreeWalker 抽出来),输出是索引与包裹计划。
+// 真正的 splitText / createElement 交给视图层做,这样这段最容易出错的偏移量计算可以单测。
+
+/** 一个文本节点及其在拼接纯文本里的位置。 */
+export interface TextPiece {
+	node: Text;
+	/** 该节点文本内容 */
+	text: string;
+	/** 在 plain 中的起始下标(含) */
+	start: number;
+	/** 在 plain 中的结束下标(不含) */
+	end: number;
+}
+
+export interface TextIndex {
+	/** 所有片段拼接后的纯文本(块之间插入 \n\n) */
+	plain: string;
+	pieces: TextPiece[];
+}
+
+export interface RawPiece {
+	node: Text;
+	text: string;
+}
+
+/**
+ * 由片段列表构建索引。
+ * @param rawPieces 文本节点片段(按文档顺序)
+ * @param blockStarts 需要在其前面插入段落分隔的片段下标集合(通常是块级元素的首个文本节点)
+ */
+export function buildTextIndex(
+	rawPieces: RawPiece[],
+	blockStarts: Set<number> = new Set()
+): TextIndex {
+	const pieces: TextPiece[] = [];
+	let offset = 0;
+	let plain = "";
+	let pendingBreak = false;
+	for (let i = 0; i < rawPieces.length; i++) {
+		const r = rawPieces[i];
+		if (blockStarts.has(i)) pendingBreak = true;
+		// 空片段不参与拼接,但要保留「待定分隔」到下一个非空片段
+		if (!r.text) continue;
+		if (pendingBreak && plain.length > 0) {
+			plain += "\n\n";
+			offset += 2;
+		}
+		pendingBreak = false;
+		const start = offset;
+		const end = offset + r.text.length;
+		pieces.push({ node: r.node, text: r.text, start, end });
+		plain += r.text;
+		offset = end;
+	}
+	return { plain, pieces };
+}
+
+/** 把区间向内收缩到非空白字符,避免把首尾空白也包进高亮。 */
+export function trimRange(
+	plain: string,
+	start: number,
+	end: number
+): { start: number; end: number } {
+	let s = Math.max(0, Math.min(start, plain.length));
+	let e = Math.max(0, Math.min(end, plain.length));
+	while (s < e && /\s/.test(plain[s])) s++;
+	while (e > s && /\s/.test(plain[e - 1])) e--;
+	return { start: s, end: e };
+}
+
+/** 一段需要被包裹的节点内区间。 */
+export interface WrapPlan {
+	node: Text;
+	/** 在该节点自身文本中的起始偏移(含) */
+	from: number;
+	/** 在该节点自身文本中的结束偏移(不含) */
+	to: number;
+}
+
+/**
+ * 计算把 plain[start,end) 包裹起来需要动哪些节点。
+ * 只返回**完全落在区间内**的节点区间;落在边界上的节点由视图层先 splitText 再包裹,
+ * 这里用 from/to 表达,视图层据此拆分。
+ */
+export function planWrap(index: TextIndex, start: number, end: number): WrapPlan[] {
+	if (!(end > start)) return [];
+	const out: WrapPlan[] = [];
+	for (const p of index.pieces) {
+		if (p.end <= start || p.start >= end) continue; // 无交集
+		const from = Math.max(0, start - p.start);
+		const to = Math.min(p.text.length, end - p.start);
+		if (to > from) out.push({ node: p.node, from, to });
+	}
+	return out;
+}
+
+/** 由包裹计划还原出 plain 里的区间(用于校验)。 */
+export function planToRange(index: TextIndex, plan: WrapPlan[]): { start: number; end: number } | null {
+	if (plan.length === 0) return null;
+	const first = plan[0];
+	const last = plan[plan.length - 1];
+	const fp = index.pieces.find((p) => p.node === first.node);
+	const lp = index.pieces.find((p) => p.node === last.node);
+	if (!fp || !lp) return null;
+	return { start: fp.start + first.from, end: lp.start + last.to };
+}
+
+/** 矩形(用于连线与卡片定位),与 DOMRect 结构兼容。 */
+export interface Box {
+	left: number;
+	top: number;
+	right: number;
+	bottom: number;
+	width: number;
+	height: number;
+}
+
+/** 多个矩形的并集(高亮可能跨多个 mark)。 */
+export function unionBoxes(boxes: Box[]): Box | null {
+	if (boxes.length === 0) return null;
+	let left = Infinity,
+		top = Infinity,
+		right = -Infinity,
+		bottom = -Infinity;
+	for (const b of boxes) {
+		left = Math.min(left, b.left);
+		top = Math.min(top, b.top);
+		right = Math.max(right, b.right);
+		bottom = Math.max(bottom, b.bottom);
+	}
+	return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+/**
+ * 卡片纵向排布:每张卡片对齐到自己的锚点,但不与上一张重叠。
+ * @param anchors 锚点 y(已按文档顺序排好)
+ * @param heights 各卡片高度
+ * @param gap 卡片间距
+ */
+export function layoutCards(
+	anchors: number[],
+	heights: number[],
+	gap = 12
+): number[] {
+	const tops: number[] = [];
+	let prevBottom = -Infinity;
+	for (let i = 0; i < anchors.length; i++) {
+		const top = Math.max(anchors[i], prevBottom + gap);
+		tops.push(top);
+		prevBottom = top + (heights[i] ?? 0);
+	}
+	return tops;
+}
+
+/** 三次贝塞尔连线路径:从锚点右缘到卡片左缘。 */
+export function connectorPath(
+	x1: number,
+	y1: number,
+	x2: number,
+	y2: number
+): string {
+	const dx = Math.max(24, Math.abs(x2 - x1) * 0.5);
+	return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+/**
+ * 卡片纵向排布(支持「无锚点」的卡片)。
+ * - 有锚点:对齐锚点,但不与上一张重叠
+ * - 无锚点(null):顺延到上一张卡片之后,避免堆在顶部
+ *
+ * 注意:绝不能用 Number.MAX_SAFE_INTEGER 之类的哨兵值 —— 它会污染
+ * 后续的 minHeight / SVG 高度计算,导致整层连线被缩放到看不见(踩过)。
+ */
+export function layoutCardsMixed(
+	anchors: (number | null)[],
+	heights: number[],
+	gap = 12
+): number[] {
+	const tops: number[] = [];
+	let prevBottom = -Infinity;
+	for (let i = 0; i < anchors.length; i++) {
+		const h = heights[i] ?? 0;
+		const base = prevBottom === -Infinity ? 0 : prevBottom + gap;
+		const want = anchors[i];
+		const top = want === null || want === undefined ? base : Math.max(want, base);
+		tops.push(top);
+		prevBottom = top + h;
+	}
+	return tops;
+}
+
+/**
+ * 卡片从顶部顺次堆叠(不跟随锚点位置)。
+ * 用于「右侧卡片从顶部开始展示」—— 避免文章开头有大图时右栏顶部空一大块。
+ */
+export function stackCards(heights: number[], gap = 12): number[] {
+	const tops: number[] = [];
+	let prevBottom = -Infinity;
+	for (const h of heights) {
+		const top = prevBottom === -Infinity ? 0 : prevBottom + gap;
+		tops.push(top);
+		prevBottom = top + (h ?? 0);
+	}
+	return tops;
+}
+
+/** 两个区间是否有重叠(严格相交,端点相接不算)。 */
+export function rangesOverlap(
+	a: { start: number; end: number },
+	b: { start: number; end: number }
+): boolean {
+	return a.start < b.end && b.start < a.end;
+}
+
+/**
+ * 过滤掉与「优先区间」重叠的区间(用于「句子优先于单词」)。
+ * @param candidates 待过滤区间
+ * @param priority 优先保留的区间
+ */
+export function dropOverlapping<T extends { start: number; end: number }>(
+	candidates: T[],
+	priority: { start: number; end: number }[]
+): T[] {
+	return candidates.filter((c) => !priority.some((p) => rangesOverlap(c, p)));
+}
+
+/**
+ * 纵向连线(父卡片底部 -> 子卡片顶部)。
+ * 适合「子卡片在父卡片正下方、略缩进」的布局;控制点走纵向,避免横向贝塞尔显得别扭。
+ */
+export function connectorPathVertical(
+	x1: number,
+	y1: number,
+	x2: number,
+	y2: number
+): string {
+	const dy = Math.max(8, Math.abs(y2 - y1) / 2);
+	return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+}

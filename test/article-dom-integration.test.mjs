@@ -1,0 +1,350 @@
+// 集成测试:在真实 DOM(jsdom)上验证「抽索引 → 定位 → 包裹高亮」全流程。
+// 单测覆盖了纯函数,这里验证它们组合起来在真实 DOM 上确实能工作,
+// 尤其是不破坏原文、跨节点包裹、解包还原这几件容易出错的事。
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { loadModule } from "./helper.mjs";
+
+const D = await loadModule("article/domtext.ts");
+const A = await loadModule("article/anchor.ts");
+
+let dom;
+before(() => {
+	dom = new JSDOM(`<!DOCTYPE html><body>
+		<div id="left">
+			<p>Another thing that's crazy is how normal the slow takeoff feels.</p>
+			<p>The economic impact seems to be <strong>dramatically</strong> behind.</p>
+			<p>Reinforcement learning makes the models single-minded.</p>
+		</div>
+	</body>`);
+	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
+	globalThis.Node = dom.window.Node;
+	globalThis.NodeFilter = dom.window.NodeFilter;
+});
+after(() => {
+	dom?.window.close();
+});
+
+const BLOCK_TAGS = new Set(["P", "LI", "H1", "H2", "H3", "BLOCKQUOTE", "TD", "DIV"]);
+
+/** 与视图层 buildIndex 相同的实现。 */
+function buildIndexFromDom(leftEl) {
+	const raw = [];
+	const blockStarts = new Set();
+	const walker = document.createTreeWalker(leftEl, NodeFilter.SHOW_TEXT);
+	let lastBlock = null;
+	let n;
+	while ((n = walker.nextNode())) {
+		const t = n;
+		let block = t.parentElement;
+		while (block && block !== leftEl && !BLOCK_TAGS.has(block.tagName)) block = block.parentElement;
+		if (block !== lastBlock) {
+			blockStarts.add(raw.length);
+			lastBlock = block;
+		}
+		raw.push({ node: t, text: t.nodeValue ?? "" });
+	}
+	return D.buildTextIndex(raw, blockStarts);
+}
+
+/** 与视图层 applyWrap 相同的实现。 */
+function applyWrap(plan, cls, id) {
+	const marks = [];
+	for (const p of plan) {
+		let node = p.node;
+		const parent = node.parentElement;
+		if (!parent || parent.tagName === "MARK") continue;
+		const len = node.nodeValue?.length ?? 0;
+		if (p.to < len) node.splitText(p.to);
+		if (p.from > 0) node = node.splitText(p.from);
+		const mark = document.createElement("mark");
+		mark.className = cls;
+		mark.dataset.anchorId = id;
+		node.parentNode?.insertBefore(mark, node);
+		mark.appendChild(node);
+		marks.push(mark);
+	}
+	return marks;
+}
+
+/** 与视图层 clearResults 相同的解包实现。 */
+function unwrap(marks) {
+	for (const m of marks) {
+		const parent = m.parentNode;
+		if (!parent) continue;
+		while (m.firstChild) parent.insertBefore(m.firstChild, m);
+		parent.removeChild(m);
+		parent.normalize();
+	}
+}
+
+
+/** 复刻视图层 selectionToRange 的实现(需要 host 才能判断包含关系,这里用 leftEl 变量)。 */
+let currentHost = null;
+function selectionToRange(index) {
+	const sel = window.getSelection();
+	if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+	const range = sel.getRangeAt(0);
+	if (!currentHost || !currentHost.contains(range.commonAncestorContainer)) return null;
+
+	const startOf = (node, offset, isStart) => {
+		if (node.nodeType === 3) {
+			const piece = index.pieces.find((p) => p.node === node);
+			if (!piece) return null;
+			return piece.start + Math.min(offset, piece.text.length);
+		}
+		const inside = index.pieces.filter((p) => node.contains(p.node));
+		if (inside.length === 0) return null;
+		return isStart ? inside[0].start : inside[inside.length - 1].end;
+	};
+	const start = startOf(range.startContainer, range.startOffset, true);
+	const end = startOf(range.endContainer, range.endOffset, false);
+	if (start === null || end === null || end <= start) return null;
+	return { start, end };
+}
+
+function leftEl() {
+	return document.getElementById("left");
+}
+function plainText() {
+	return leftEl().textContent.replace(/\s+/g, " ").trim();
+}
+
+test("buildIndexFromDom collects all text with block separators", () => {
+	const idx = buildIndexFromDom(leftEl());
+	assert.ok(idx.plain.includes("slow takeoff feels"));
+	assert.ok(idx.plain.includes("dramatically behind"));
+	// 段落之间应有分隔
+	assert.ok(idx.plain.includes("\n\n"), "paragraph separator missing");
+});
+
+test("index offsets map back to correct text", () => {
+	const idx = buildIndexFromDom(leftEl());
+	for (const p of idx.pieces) {
+		assert.equal(idx.plain.slice(p.start, p.end), p.text, "piece offset mismatch");
+	}
+});
+
+test("locate + wrap highlights a quote inside one text node", () => {
+	const idx = buildIndexFromDom(leftEl());
+	const quote = "how normal the slow takeoff feels";
+	const hit = A.locateQuote(idx.plain, quote);
+	assert.ok(hit, "quote should be located");
+	const r = D.trimRange(idx.plain, hit.start, hit.end);
+	const marks = applyWrap(D.planWrap(idx, r.start, r.end), "hl", "a1");
+	assert.equal(marks.length, 1);
+	assert.equal(marks[0].textContent, quote);
+	// 原文完整保留
+	assert.ok(plainText().includes(quote));
+	unwrap(marks);
+});
+
+test("wrap spans multiple text nodes (across <strong>)", () => {
+	const idx = buildIndexFromDom(leftEl());
+	const quote = "seems to be dramatically behind";
+	const hit = A.locateQuote(idx.plain, quote);
+	assert.ok(hit, "quote should be located");
+	const r = D.trimRange(idx.plain, hit.start, hit.end);
+	const marks = applyWrap(D.planWrap(idx, r.start, r.end), "hl", "a2");
+	assert.ok(marks.length >= 2, `expected multiple marks, got ${marks.length}`);
+	// 拼起来应等于原 quote
+	assert.equal(marks.map((m) => m.textContent).join(""), quote);
+	unwrap(marks);
+});
+
+test("wrapping does not corrupt surrounding text", () => {
+	const before = plainText();
+	const idx = buildIndexFromDom(leftEl());
+	const hit = A.locateQuote(idx.plain, "single-minded");
+	const r = D.trimRange(idx.plain, hit.start, hit.end);
+	const marks = applyWrap(D.planWrap(idx, r.start, r.end), "hl", "a3");
+	assert.equal(plainText(), before, "text changed after wrapping");
+	unwrap(marks);
+	assert.equal(plainText(), before, "text changed after unwrapping");
+});
+
+test("unwrap restores original DOM text exactly", () => {
+	const original = leftEl().innerHTML;
+	const idx = buildIndexFromDom(leftEl());
+	for (const [i, q] of ["slow takeoff", "dramatically behind", "models single-minded"].entries()) {
+		const hit = A.locateQuote(idx.plain, q);
+		const r = D.trimRange(idx.plain, hit.start, hit.end);
+		const marks = applyWrap(D.planWrap(idx, r.start, r.end), "hl", "x" + i);
+		unwrap(marks);
+	}
+	// 文本内容必须完全一致(DOM 结构可能因 normalize 略有差异)
+	assert.equal(plainText(), "Another thing that's crazy is how normal the slow takeoff feels. The economic impact seems to be dramatically behind. Reinforcement learning makes the models single-minded.");
+	assert.ok(original.length > 0);
+});
+
+test("rebuilding index after wrapping still finds later quotes", () => {
+	const idx1 = buildIndexFromDom(leftEl());
+	const hit1 = A.locateQuote(idx1.plain, "slow takeoff");
+	const marks = applyWrap(
+		D.planWrap(idx1, D.trimRange(idx1.plain, hit1.start, hit1.end).start, D.trimRange(idx1.plain, hit1.start, hit1.end).end),
+		"hl",
+		"b1"
+	);
+	// 包裹后重建索引,后面的 quote 仍应能定位
+	const idx2 = buildIndexFromDom(leftEl());
+	const hit2 = A.locateQuote(idx2.plain, "dramatically behind");
+	assert.ok(hit2, "second quote should still be locatable after first wrap");
+	unwrap(marks);
+});
+
+test("fuzzy locate works when quote differs slightly from DOM text", () => {
+	const idx = buildIndexFromDom(leftEl());
+	// 少了 "the" 的变体
+	const hit = A.locateQuote(idx.plain, "how normal slow takeoff feels");
+	assert.ok(hit, "fuzzy should locate");
+	assert.ok(hit.score >= 0.7);
+});
+
+test("unlocatable quote returns null and nothing is wrapped", () => {
+	const idx = buildIndexFromDom(leftEl());
+	const hit = A.locateQuote(idx.plain, "this text is definitely not in the article at all");
+	assert.equal(hit, null);
+});
+
+test("multiple ranges in the SAME text node: plan all first, apply descending", () => {
+	// 回归:曾因「边算边包」导致 splitText 偏移越界报错
+	const host = document.createElement("div");
+	host.id = "multi";
+	host.innerHTML = "<p>alpha beta gamma delta epsilon zeta eta theta iota kappa</p>";
+	document.body.appendChild(host);
+
+	const idx = buildIndexFromDom(host);
+	const words = ["alpha", "gamma", "epsilon", "theta", "kappa"];
+	// 先在未修改的索引上算出全部区间
+	const ranges = words
+		.map((w) => {
+			const hit = A.locateQuote(idx.plain, w);
+			assert.ok(hit, `should locate ${w}`);
+			return D.trimRange(idx.plain, hit.start, hit.end);
+		})
+		.sort((a, b) => b.start - a.start);
+
+	// 降序应用:不应抛错
+	const allMarks = [];
+	for (const r of ranges) {
+		const marks = applyWrap(D.planWrap(idx, r.start, r.end), "hl", "m" + r.start);
+		allMarks.push(...marks);
+	}
+
+	assert.equal(allMarks.length, words.length, "each word should be wrapped once");
+	assert.deepEqual(allMarks.map((m) => m.textContent), words.slice().reverse());
+	// 原文完整
+	assert.equal(
+		host.textContent,
+		"alpha beta gamma delta epsilon zeta eta theta iota kappa",
+		"text must be unchanged"
+	);
+
+	unwrap(allMarks);
+	assert.equal(host.textContent, "alpha beta gamma delta epsilon zeta eta theta iota kappa");
+	host.remove();
+});
+
+test("applying a stale plan does not throw (clamped)", () => {
+	const host = document.createElement("div");
+	host.id = "stale";
+	host.innerHTML = "<p>short text here</p>";
+	document.body.appendChild(host);
+
+	const idx = buildIndexFromDom(host);
+	const plan = D.planWrap(idx, 0, 5);
+	// 模拟计划过期:先把节点拆短
+	plan[0].node.splitText(3);
+	// 再用原计划包裹 -> 偏移量已越界,必须被钳制而不是抛错
+	assert.doesNotThrow(() => applyWrap(plan, "hl", "stale"));
+	host.remove();
+});
+
+test("selection maps to correct plain-text range (single text node)", () => {
+	const host = document.createElement("div");
+	host.id = "selhost";
+	host.innerHTML = "<p>alpha beta gamma delta</p>";
+	document.body.appendChild(host);
+	const idx = buildIndexFromDom(host);
+	currentHost = host;
+
+	// 模拟选中 "gamma"
+	const textNode = host.querySelector("p").firstChild;
+	const range = document.createRange();
+	range.setStart(textNode, 11); // "alpha beta " = 11
+	range.setEnd(textNode, 16); // gamma
+	const sel = dom.window.getSelection();
+	sel.removeAllRanges();
+	sel.addRange(range);
+
+	const r = selectionToRange(idx);
+	assert.ok(r, "should map selection");
+	assert.equal(idx.plain.slice(r.start, r.end), "gamma");
+	host.remove();
+});
+
+test("selection across <strong> maps correctly", () => {
+	const host = document.createElement("div");
+	host.id = "selhost2";
+	host.innerHTML = "<p>the economic impact is <strong>dramatically</strong> behind</p>";
+	document.body.appendChild(host);
+	const idx = buildIndexFromDom(host);
+	currentHost = host;
+
+	// 选中 "is dramatically"
+	const p = host.querySelector("p");
+	const first = p.firstChild; // "the economic impact is "
+	const strongText = p.querySelector("strong").firstChild;
+	const range = document.createRange();
+	range.setStart(first, first.nodeValue.length - 3); // "is " 起点
+	range.setEnd(strongText, strongText.nodeValue.length); // 整个 "dramatically"
+	const sel = dom.window.getSelection();
+	sel.removeAllRanges();
+	sel.addRange(range);
+
+	const r = selectionToRange(idx);
+	assert.ok(r, "should map cross-node selection");
+	assert.equal(idx.plain.slice(r.start, r.end).trim(), "is dramatically");
+	host.remove();
+});
+
+test("collapsed selection returns null", () => {
+	const host = document.createElement("div");
+	host.innerHTML = "<p>hello world</p>";
+	document.body.appendChild(host);
+	const idx = buildIndexFromDom(host);
+	currentHost = host;
+	const tn = host.querySelector("p").firstChild;
+	const range = document.createRange();
+	range.setStart(tn, 3);
+	range.setEnd(tn, 3);
+	const sel = dom.window.getSelection();
+	sel.removeAllRanges();
+	sel.addRange(range);
+	assert.equal(selectionToRange(idx), null);
+	host.remove();
+});
+
+test("selection outside host returns null", () => {
+	const host = document.createElement("div");
+	host.innerHTML = "<p>inside</p>";
+	document.body.appendChild(host);
+	const other = document.createElement("div");
+	other.innerHTML = "<p>outside text</p>";
+	document.body.appendChild(other);
+	const idx = buildIndexFromDom(host);
+	currentHost = host;
+	const tn = other.querySelector("p").firstChild;
+	const range = document.createRange();
+	range.setStart(tn, 0);
+	range.setEnd(tn, 7);
+	const sel = dom.window.getSelection();
+	sel.removeAllRanges();
+	sel.addRange(range);
+	assert.equal(selectionToRange(idx), null);
+	host.remove();
+	other.remove();
+});

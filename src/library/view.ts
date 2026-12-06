@@ -1,0 +1,343 @@
+// 阅读库 Gallery 视图:卡片墙。
+//
+// 每张卡片:16:9 封面(加载失败自动降级为渐变)+ 标题 + 作者/来源 + 词数 + 状态徽标 + 统计。
+// 点卡片 -> 直接进入双栏精读视图。
+//
+// 纯逻辑(清单增删/排序/筛选/封面选择/状态判定)都在 library/*.ts 里,可单测;
+// 本文件只做 DOM 与 Obsidian API。
+
+import { ItemView, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
+import type ReadLensPlugin from "../main";
+import {
+	sortItems,
+	staleItems,
+	formatAddedAt,
+	type LibraryItem,
+	type SortBy,
+} from "./index";
+import { fallbackCover } from "./cover";
+import {
+	statusFromStore,
+	statusLabel,
+	filterByStatus,
+	countByStatus,
+	type LibStatus,
+	type StatusFilter,
+} from "./status";
+
+import { VIEW_TYPE_LIBRARY, VIEW_TYPE_ARTICLE } from "../view-types";
+export { VIEW_TYPE_LIBRARY };
+
+const FILTERS: { id: StatusFilter; label: string }[] = [
+	{ id: "all", label: "全部" },
+	{ id: "unanalyzed", label: "未分析" },
+	{ id: "analyzed", label: "已分析" },
+];
+
+const FILTER_ICONS: Record<string, string> = {
+	all: "layers",
+	unanalyzed: "circle",
+	partial: "circle-half",
+	analyzed: "check-circle-2",
+};
+
+const SORTS: { id: SortBy; label: string }[] = [
+	{ id: "added", label: "加入时间" },
+	{ id: "words", label: "词数" },
+	{ id: "title", label: "标题" },
+];
+
+export class LibraryView extends ItemView {
+	private plugin: ReadLensPlugin;
+
+	private toolbarEl!: HTMLElement;
+	private filterEl!: HTMLElement;
+	private gridEl!: HTMLElement;
+	private footerEl!: HTMLElement;
+
+	private items: LibraryItem[] = [];
+	private statuses = new Map<string, LibStatus>();
+	private stats = new Map<string, { vocab: number; difficult: number }>();
+	private filter: StatusFilter = "all";
+	private sortBy: SortBy = "added";
+	private stalePaths = new Set<string>();
+
+	constructor(leaf: WorkspaceLeaf, plugin: ReadLensPlugin) {
+		super(leaf);
+		this.plugin = plugin;
+	}
+
+	getViewType(): string {
+		return VIEW_TYPE_LIBRARY;
+	}
+	getDisplayText(): string {
+		return "ReadLens 阅读库";
+	}
+	getIcon(): string {
+		return "library";
+	}
+
+	async onOpen(): Promise<void> {
+		const root = this.contentEl;
+		root.empty();
+		root.addClass("read-lens-library");
+
+		this.toolbarEl = root.createDiv({ cls: "read-lens-library__toolbar" });
+
+		this.filterEl = this.toolbarEl.createDiv({ cls: "read-lens-library__filters" });
+
+		const right = this.toolbarEl.createDiv({ cls: "read-lens-library__actions" });
+		// 排序:纯图标按钮,点击在「加入时间 / 词数 / 标题」之间循环
+		const sortBtn = right.createEl("button", {
+			cls: "read-lens-btn read-lens-library__iconbtn",
+			attr: { "aria-label": "排序" },
+		});
+		setIcon(sortBtn.createSpan({ cls: "read-lens-btn__icon" }), "arrow-up-down");
+		const refreshSortTip = () => {
+			const label = SORTS.find((x) => x.id === this.sortBy)?.label ?? "";
+			sortBtn.setAttribute("title", `排序:${label}(点击切换)`);
+			sortBtn.setAttribute("aria-label", `排序:${label}`);
+		};
+		refreshSortTip();
+		sortBtn.addEventListener("click", () => {
+			const i = SORTS.findIndex((x) => x.id === this.sortBy);
+			this.sortBy = SORTS[(i + 1) % SORTS.length].id;
+			refreshSortTip();
+			this.render();
+		});
+
+		// 添加文章:纯图标
+		const addBtn = right.createEl("button", {
+			cls: "read-lens-btn read-lens-btn--accent read-lens-library__iconbtn",
+			attr: { "aria-label": "添加文章", title: "添加文章" },
+		});
+		setIcon(addBtn.createSpan({ cls: "read-lens-btn__icon" }), "plus");
+		addBtn.addEventListener("click", () => this.plugin.pickNotesToLibrary());
+
+		this.gridEl = root.createDiv({ cls: "read-lens-library__grid" });
+		this.footerEl = root.createDiv({ cls: "read-lens-library__footer" });
+
+		await this.refresh();
+	}
+
+	async onClose(): Promise<void> {
+		this.gridEl?.empty();
+	}
+
+	/**
+	 * 视图重新可见时刷新(分析完切回来,状态应立刻更新)。
+	 * Obsidian 会在标签页/侧边栏重新激活时调用 onResize。
+	 */
+	onResize(): void {
+		void this.refresh();
+	}
+
+	// ------------------------------------------------------------------ 数据
+
+	/** 重新读清单 + 各条目的侧车状态,然后重绘。 */
+	async refresh(): Promise<void> {
+		const lib = await this.plugin.loadLibrary();
+		this.items = lib.items;
+
+		// 侧车状态(每条读一次小 JSON)
+		this.statuses.clear();
+		this.stats.clear();
+		await Promise.all(
+			this.items.map(async (it) => {
+				const store = await this.plugin.loadArticleStore(it.path);
+				const st = statusFromStore(store);
+				this.statuses.set(it.path, st.status);
+				this.stats.set(it.path, { vocab: st.vocab, difficult: st.difficult });
+			})
+		);
+
+		// 失效项(笔记已不存在)
+		const vault = this.plugin.app.vault;
+		this.stalePaths = new Set(
+			staleItems(lib, (p) => !!vault.getAbstractFileByPath(p)).map((i) => i.path)
+		);
+
+		this.render();
+	}
+
+	// ------------------------------------------------------------------ 渲染
+
+	private render(): void {
+		this.renderFilters();
+
+		const filtered = filterByStatus(this.items, this.statuses, this.filter);
+		const sorted = sortItems(filtered, this.sortBy);
+
+		this.gridEl.empty();
+
+		if (this.items.length === 0) {
+			this.renderEmpty();
+			this.footerEl.empty();
+			return;
+		}
+		if (sorted.length === 0) {
+			const none = this.gridEl.createDiv({ cls: "read-lens-library__empty" });
+			none.setText("这个筛选下没有文章");
+			this.footerEl.empty();
+			return;
+		}
+
+		for (const it of sorted) this.renderCard(it);
+		this.renderFooter();
+	}
+
+	private renderFilters(): void {
+		this.filterEl.empty();
+		const counts = countByStatus(this.items, this.statuses);
+		for (const f of FILTERS) {
+			const btn = this.filterEl.createEl("button", { cls: "read-lens-library__filter" });
+			setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), FILTER_ICONS[f.id]);
+			btn.createSpan({ cls: "read-lens-btn__text", text: `${f.label} ${counts[f.id]}` });
+			if (f.id === this.filter) btn.addClass("is-active");
+			btn.addEventListener("click", () => {
+				this.filter = f.id;
+				this.render();
+			});
+		}
+	}
+
+	private renderEmpty(): void {
+		const empty = this.gridEl.createDiv({ cls: "read-lens-library__empty" });
+		empty.createDiv({ text: "阅读库还是空的" });
+		empty.createDiv({ text: "点右上角「+ 添加文章」,从 vault 里选择想读的文章" });
+	}
+
+	private renderFooter(): void {
+		this.footerEl.empty();
+		if (this.stalePaths.size === 0) return;
+		const warn = this.footerEl.createDiv({ cls: "read-lens-library__stale" });
+		warn.setText(`有 ${this.stalePaths.size} 篇笔记已不存在(卡片标灰)`);
+		const clean = this.footerEl.createEl("button", { cls: "read-lens-btn" });
+		setIcon(clean.createSpan({ cls: "read-lens-btn__icon" }), "trash-2");
+		clean.createSpan({ cls: "read-lens-btn__text", text: "清理失效项" });
+		clean.addEventListener("click", () => this.cleanStale());
+	}
+
+	/** 手动清理失效项(用户确认过的显式操作)。 */
+	private async cleanStale(): Promise<void> {
+		const n = this.stalePaths.size;
+		if (n === 0) return;
+		const lib = await this.plugin.loadLibrary();
+		const next = {
+			...lib,
+			items: lib.items.filter((it) => !this.stalePaths.has(it.path)),
+		};
+		await this.plugin.saveLibrary(next);
+		new Notice(`已清理 ${n} 个失效项`);
+		await this.refresh();
+	}
+
+	private renderCard(it: LibraryItem): void {
+		const status = this.statuses.get(it.path) ?? "unanalyzed";
+		const stat = this.stats.get(it.path) ?? { vocab: 0, difficult: 0 };
+		const isStale = this.stalePaths.has(it.path);
+		const title = it.title ?? it.path.split("/").pop() ?? it.path;
+
+		const card = this.gridEl.createDiv({ cls: "read-lens-lib-card" });
+		card.dataset.path = it.path;
+		if (isStale) card.addClass("is-stale");
+
+		// 封面(16:9)
+		const cover = card.createDiv({ cls: "read-lens-lib-card__cover" });
+		const fb = fallbackCover(title);
+		cover.style.background = `linear-gradient(135deg, ${fb.from}, ${fb.to})`;
+		cover.createDiv({ cls: "read-lens-lib-card__initial", text: fb.initial });
+
+		if (it.cover) {
+			const img = cover.createEl("img", {
+				cls: "read-lens-lib-card__img",
+				attr: { loading: "lazy", alt: "" },
+			});
+			img.src = resolveImageSrc(it.cover, this.plugin);
+			// 加载失败 -> 隐藏图片,露出渐变降级封面
+			img.addEventListener("error", () => img.remove());
+		}
+
+		// 移出按钮(hover 可见)
+		const remove = cover.createEl("button", {
+			cls: "read-lens-lib-card__remove",
+			text: "×",
+			attr: { "aria-label": "移出阅读库" },
+		});
+		remove.addEventListener("click", async (ev) => {
+			ev.stopPropagation();
+			await this.plugin.removeNoteFromLibrary(it.path);
+			new Notice("已移出阅读库");
+			await this.refresh();
+		});
+
+		// 信息区
+		const body = card.createDiv({ cls: "read-lens-lib-card__body" });
+		body.createDiv({ cls: "read-lens-lib-card__title", text: title });
+
+		const meta = body.createDiv({ cls: "read-lens-lib-card__meta" });
+		const parts: string[] = [];
+		if (it.author) parts.push(it.author);
+		if (typeof it.words === "number") parts.push(`${it.words.toLocaleString()} 词`);
+		meta.setText(parts.join(" · ") || "—");
+
+		const added = formatAddedAt(it.addedAt);
+		if (added) {
+			body.createDiv({ cls: "read-lens-lib-card__added", text: `加入于 ${added}` });
+		}
+
+		const foot = body.createDiv({ cls: "read-lens-lib-card__foot" });
+		const badge = foot.createSpan({
+			cls: `read-lens-lib-badge read-lens-lib-badge--${status}`,
+			text: statusLabel(status),
+		});
+		void badge;
+		if (status !== "unanalyzed") {
+			foot.createSpan({
+				cls: "read-lens-lib-card__stat",
+				text: `难点 ${stat.difficult} · 词 ${stat.vocab}`,
+			});
+		}
+
+		// 点卡片 -> 直接进双栏精读
+		card.addEventListener("click", () => this.openArticle(it));
+	}
+
+	/** 打开该文章的双栏精读视图。 */
+	private async openArticle(it: LibraryItem): Promise<void> {
+		if (this.stalePaths.has(it.path)) {
+			new Notice("ReadLens:这篇笔记已不存在");
+			return;
+		}
+		const file = this.plugin.app.vault.getAbstractFileByPath(it.path);
+		if (!(file instanceof TFile)) {
+			new Notice("ReadLens:找不到这篇笔记");
+			return;
+		}
+		// 在**同一个 leaf 内切换**到阅读视图(而不是新开标签页),这样 Gallery 与阅读
+		// 是同一个视图里的两个页面,阅读页的面包屑可以返回这里。
+		// 例外:若当前 Gallery 在侧边栏(宽度不够放双栏),则改为主区域标签页。
+		const inSidebar = this.leaf.getRoot() !== this.plugin.app.workspace.rootSplit;
+		if (inSidebar) {
+			const view = await this.plugin.activateArticleView();
+			await view?.openArticle(file);
+			return;
+		}
+		await this.leaf.setViewState({ type: VIEW_TYPE_ARTICLE, active: true });
+		const view = this.leaf.view as { openArticle?: (f: TFile) => Promise<void> } | null;
+		await view?.openArticle?.(file);
+	}
+}
+
+/**
+ * 把清单里的封面地址转成可用的 src。
+ * - http(s) 直接用
+ * - vault 内相对路径 -> 用 Obsidian 的资源路径
+ */
+function resolveImageSrc(cover: string, plugin: ReadLensPlugin): string {
+	const c = cover.trim();
+	if (/^https?:\/\//i.test(c) || c.startsWith("data:")) return c;
+	const file = plugin.app.vault.getAbstractFileByPath(c);
+	if (file instanceof TFile) return plugin.app.vault.getResourcePath(file);
+	return c;
+}

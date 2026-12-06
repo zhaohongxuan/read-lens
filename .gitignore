@@ -1,0 +1,13 @@
+node_modules/
+main.js
+*.map
+.DS_Store
+vendor/
+dict/
+# 临时验证目录
+.v/
+.verify/
+.tmptest/
+# 日志与缓存
+*.log
+.DS_Store

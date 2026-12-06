@@ -1,0 +1,1788 @@
+// 整篇文章分析:双栏精读视图(MarginNote 式)。
+//
+// 布局:左右两栏放在**同一个滚动容器**里 —— 因此不需要做滚动同步。
+//   左栏:渲染后的原文,重点词/难点句用 <mark> 高亮
+//   右栏:讲解卡片,绝对定位到锚点的 y 坐标
+//   SVG 覆盖层:从高亮右缘到卡片左缘的贝塞尔连线
+//
+// 纯逻辑(偏移量计算、卡片排布、连线路径)都在 article/domtext.ts 里,可单测;
+// 本文件只做 DOM 操作与 Obsidian API 交互。
+
+import {
+	ItemView,
+	MarkdownRenderer,
+	Menu,
+	Notice,
+	setIcon,
+	TFile,
+	WorkspaceLeaf,
+} from "obsidian";
+import type ReadLensPlugin from "../main";
+import type { Chunk } from "./chunk";
+import type { ArticleVocab } from "./prompt";
+import { isMastered } from "../library/mastered";
+import {
+	groupByParent,
+	layoutGroups,
+	MAX_CHILDREN_SHOWN,
+} from "./tree";
+import { formatAddedAt } from "../library/index";
+import {
+	emptyStore,
+	findChunk,
+	mergeChunks,
+	pendingHashes,
+	addManualWord,
+	removeWord,
+	isRemoved,
+	removeQuote,
+	isQuoteRemoved,
+	type ArticleStore,
+	type ChunkResult,
+} from "./store";
+import { locateQuote } from "./anchor";
+import { collectWeakVocab } from "./vocab";
+import {
+	buildTextIndex,
+	planWrap,
+	trimRange,
+	dropOverlapping,
+	unionBoxes,
+	layoutCardsMixed,
+	stackCards,
+	connectorPath,
+	connectorPathVertical,
+	type TextIndex,
+	type Box,
+} from "./domtext";
+
+import { VIEW_TYPE_ARTICLE, VIEW_TYPE_LIBRARY } from "../view-types";
+export { VIEW_TYPE_ARTICLE };
+
+/** 一个锚点 = 左栏高亮 + 右栏卡片 + 连线。 */
+interface Anchor {
+	id: string;
+	kind: "difficult" | "vocab";
+	/** 难点:原文片段;词汇:词形 */
+	text: string;
+	/** 讲解(难点) */
+	explain?: string;
+	/** 词汇条目 */
+	vocab?: ArticleVocab;
+	/** 左栏高亮元素(可能多个) */
+	marks: HTMLElement[];
+	/** 右栏卡片 */
+	card: HTMLElement | null;
+	/** 连线 */
+	path: SVGPathElement | null;
+	/** 锚点在容器内的几何(每次重排更新) */
+	geom: { right: number; centerY: number; top: number } | null;
+	/** 锚点在 plain 里的区间(用于避免与后加入的高亮重叠) */
+	range?: { start: number; end: number };
+	/** 重新定位已尝试次数(防止死循环) */
+	reanchorTries?: number;
+	/** 父锚点 id(句中词:挂在所属难点句上,渲染在第二列) */
+	parentId?: string;
+	/** 该父锚点的子项是否已展开(超过 3 个时折叠) */
+	expanded?: boolean;
+	/** 「展开其余 N 个 / 收起」按钮(需要参与定位) */
+	toggleEl?: HTMLElement | null;
+	/** 被搜索过滤隐藏 */
+	hidden?: boolean;
+	/** 包裹不了高亮时的兜底定位(文本节点 + 节点内偏移) */
+	domRange?: { node: Text; start: number; end: number } | null;
+}
+
+const BLOCK_TAGS = new Set([
+	"P", "LI", "H1", "H2", "H3", "H4", "H5", "H6",
+	"BLOCKQUOTE", "TD", "TH", "PRE", "DIV", "SECTION", "ARTICLE",
+]);
+
+export class ArticleView extends ItemView {
+	private plugin: ReadLensPlugin;
+
+	private crumbEl!: HTMLElement;
+	private crumbTitleEl!: HTMLElement;
+	private toolbarEl!: HTMLElement;
+	private cancelBtn!: HTMLButtonElement;
+	private statusEl!: HTMLElement;
+	private addedEl!: HTMLElement;
+	private scrollEl!: HTMLElement;
+	private innerEl!: HTMLElement;
+	private leftEl!: HTMLElement;
+	private rightEl!: HTMLElement;
+	private svgEl!: SVGSVGElement;
+
+	private sourcePath = "";
+	private markdown = "";
+	private chunks: Chunk[] = [];
+	/** 侧车缓存(已落盘的分析结果) */
+	private store: ArticleStore | null = null;
+	/** 弱高亮元素(本地词典标注,无卡片无连线) */
+	private weakMarks: HTMLElement[] = [];
+	/** 被点击固定的卡片 id(鼠标移开也保持高亮) */
+	private pinnedId: string | null = null;
+
+	// ---- 搜索 ----
+	private searchBarEl!: HTMLElement;
+	private searchInputEl!: HTMLInputElement;
+	private searchCountEl!: HTMLElement;
+	private searchDefEl!: HTMLElement;
+	/** 当前搜索命中的卡片锚点(按文中顺序) */
+	private searchHits: Anchor[] = [];
+	private searchPos = -1;
+	private searchTimer: number | null = null;
+	/** 生词本里已有的词(小写),用于卡片显示「已添加」 */
+	private canvasWords = new Set<string>();
+	/** 已掌握词汇(黑名单):这些词不出卡片、不做高亮 */
+	private mastered = new Set<string>();
+	private anchors: Anchor[] = [];
+	private anchorSeq = 0;
+	private abort: AbortController | null = null;
+	private running = false;
+	private resizeObs: ResizeObserver | null = null;
+	/** 弱高亮开关(A4) */
+	private weakOn = true;
+
+	constructor(leaf: WorkspaceLeaf, plugin: ReadLensPlugin) {
+		super(leaf);
+		this.plugin = plugin;
+	}
+
+	getViewType(): string {
+		return VIEW_TYPE_ARTICLE;
+	}
+	getDisplayText(): string {
+		return this.sourcePath ? `精读:${this.sourcePath.split("/").pop()}` : "ReadLens 精读";
+	}
+	getIcon(): string {
+		return "book-open";
+	}
+
+	async onOpen(): Promise<void> {
+		const root = this.contentEl;
+		root.empty();
+		root.addClass("read-lens-article");
+
+		// 单行头部:左侧面包屑,中间状态,右侧操作(全部带文字)
+		const header = root.createDiv({ cls: "read-lens-article__header" });
+
+		const backBtn = this.iconBtn(header, "library", "", "", "返回阅读库");
+		backBtn.addEventListener("click", () => this.goLibrary());
+		header.createSpan({ cls: "read-lens-article__crumb-sep", text: "/" });
+		this.crumbTitleEl = header.createSpan({ cls: "read-lens-article__crumb-title" });
+		this.crumbTitleEl.setText("未打开文章");
+
+		this.addedEl = header.createSpan({ cls: "read-lens-article__added" });
+		this.statusEl = header.createDiv({ cls: "read-lens-article__status" });
+
+		const actions = header.createDiv({ cls: "read-lens-article__actions" });
+
+		// 搜索单词
+		const searchBtn = this.iconBtn(actions, "search", "", "", "搜索单词");
+		searchBtn.addEventListener("click", () => this.toggleSearch());
+
+		const analyzeBtn = this.iconBtn(actions, "sparkles", "分析本文", "read-lens-btn--accent read-lens-btn--llm");
+		analyzeBtn.addEventListener("click", () => this.runAnalysis());
+
+		const weakToggle = this.iconBtn(actions, "highlighter", "弱高亮");
+		weakToggle.toggleClass("is-on", this.plugin.settings.articleWeakHighlight);
+		weakToggle.addEventListener("click", async () => {
+			const next = !this.plugin.settings.articleWeakHighlight;
+			this.plugin.settings.articleWeakHighlight = next;
+			await this.plugin.saveSettings();
+			weakToggle.toggleClass("is-on", next);
+			await this.applyWeakHighlight();
+		});
+
+		const reanalyzeBtn = this.iconBtn(actions, "refresh-cw", "重新分析", "read-lens-btn--llm");
+		reanalyzeBtn.addEventListener("click", () => this.runAnalysis(true));
+
+		// 取消只在分析进行中出现,平时完全隐藏
+		this.cancelBtn = this.iconBtn(actions, "x", "取消", "read-lens-btn--llm");
+		this.cancelBtn.style.display = "none";
+		this.cancelBtn.addEventListener("click", () => this.cancel());
+
+		// 搜索栏(默认隐藏)
+		this.searchBarEl = root.createDiv({ cls: "read-lens-al-search" });
+		this.searchBarEl.style.display = "none";
+		const sIcon = this.searchBarEl.createSpan({ cls: "read-lens-btn__icon" });
+		setIcon(sIcon, "search");
+		this.searchInputEl = this.searchBarEl.createEl("input", {
+			cls: "read-lens-al-search__input",
+			attr: { type: "text", placeholder: "搜索单词卡片…" },
+		});
+		this.searchCountEl = this.searchBarEl.createSpan({ cls: "read-lens-al-search__count" });
+		this.searchDefEl = this.searchBarEl.createSpan({ cls: "read-lens-al-search__def" });
+		const prevBtn = this.iconBtn(this.searchBarEl, "chevron-up", "", "", "上一个匹配");
+		prevBtn.addEventListener("click", () => this.gotoMatch(-1));
+		const nextBtn = this.iconBtn(this.searchBarEl, "chevron-down", "", "", "下一个匹配");
+		nextBtn.addEventListener("click", () => this.gotoMatch(1));
+		const closeBtn = this.iconBtn(this.searchBarEl, "x", "", "", "关闭搜索");
+		closeBtn.addEventListener("click", () => this.toggleSearch(false));
+
+		this.searchInputEl.addEventListener("input", () => {
+			if (this.searchTimer) window.clearTimeout(this.searchTimer);
+			this.searchTimer = window.setTimeout(() => {
+				void this.runSearch(this.searchInputEl.value);
+			}, 200);
+		});
+		this.searchInputEl.addEventListener("keydown", (ev) => {
+			if (ev.key === "Enter") {
+				ev.preventDefault();
+				this.gotoMatch(ev.shiftKey ? -1 : 1);
+			} else if (ev.key === "Escape") {
+				this.toggleSearch(false);
+			}
+		});
+
+		this.scrollEl = root.createDiv({ cls: "read-lens-article__scroll" });
+		this.innerEl = this.scrollEl.createDiv({ cls: "read-lens-article__inner" });
+		this.leftEl = this.innerEl.createDiv({ cls: "read-lens-article__left markdown-rendered" });
+		this.rightEl = this.innerEl.createDiv({ cls: "read-lens-article__right" });
+		this.svgEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		this.svgEl.addClass("read-lens-article__lines");
+		this.innerEl.appendChild(this.svgEl);
+
+		// 选中单词 -> 右键 -> 加入重点词汇 / 加入生词本
+		this.registerDomEvent(this.leftEl, "contextmenu", (ev) => {
+			void this.onArticleContextMenu(ev);
+		});
+
+		this.applyLlmToolbarVisibility();
+		this.applyHighlightTheme();
+
+		this.resizeObs = new ResizeObserver(() => this.relayout());
+		this.resizeObs.observe(this.innerEl);
+
+		this.renderEmpty();
+	}
+
+	async onClose(): Promise<void> {
+		this.cancel();
+		this.resizeObs?.disconnect();
+		this.resizeObs = null;
+	}
+
+	/** 卡片上的小图标按钮(纯图标 + 提示)。 */
+	private iconAction(
+		parent: HTMLElement,
+		icon: string,
+		tooltip: string,
+		extraCls = ""
+	): HTMLButtonElement {
+		const btn = parent.createEl("button", {
+			cls: `read-lens-iconbtn ${extraCls}`.trim(),
+			attr: { "aria-label": tooltip, title: tooltip },
+		});
+		setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), icon);
+		return btn;
+	}
+
+	/**
+	 * 创建带图标的按钮。
+	 * @param iconAfter 图标放在文字之后(用于「下一篇」这类方向按钮)
+	 */
+	/**
+	 * 创建带图标的按钮。
+	 * @param text 文字;传空字符串则为纯图标按钮(用 title 做提示)
+	 * @param extraCls 附加 class
+	 */
+	private iconBtn(
+		parent: HTMLElement,
+		icon: string,
+		text: string,
+		extraCls = "",
+		tooltip?: string
+	): HTMLButtonElement {
+		const iconOnly = !text;
+		const btn = parent.createEl("button", {
+			cls: `read-lens-btn ${iconOnly ? "read-lens-btn--icon" : ""} ${extraCls}`.trim(),
+		});
+		const iconSpan = btn.createSpan({ cls: "read-lens-btn__icon" });
+		setIcon(iconSpan, icon);
+		if (!iconOnly) {
+			btn.createSpan({ cls: "read-lens-btn__text", text });
+		}
+		const tip = tooltip ?? text;
+		if (tip) {
+			btn.setAttribute("title", tip);
+			btn.setAttribute("aria-label", tip);
+		}
+		return btn;
+	}
+
+	/** 只改按钮文字,保留图标。 */
+	private setBtnText(btn: HTMLButtonElement, text: string): void {
+		const t = btn.querySelector(".read-lens-btn__text");
+		if (t) t.textContent = text;
+		else btn.setText(text);
+	}
+
+	// ------------------------------------------------------------------ 搜索(单词卡片列表)
+
+	/** 显示/隐藏搜索栏。 */
+	toggleSearch(show?: boolean): void {
+		const next = show ?? this.searchBarEl.style.display === "none";
+		this.searchBarEl.style.display = next ? "" : "none";
+		if (next) {
+			this.searchInputEl.focus();
+			this.searchInputEl.select();
+		} else {
+			this.clearSearch();
+		}
+	}
+
+	/** 清除过滤,恢复全部单词卡片。 */
+	clearSearch(): void {
+		let changed = false;
+		for (const a of this.anchors) {
+			if (a.kind !== "vocab" || !a.hidden) continue;
+			a.hidden = false;
+			if (a.card) a.card.style.display = "";
+			changed = true;
+		}
+		this.searchHits = [];
+		this.searchPos = -1;
+		this.searchCountEl.setText("");
+		this.searchDefEl?.setText("");
+		if (changed) this.relayout();
+	}
+
+	/**
+	 * 在**单词卡片列表**里搜索:只保留匹配的词卡片(按词形或释义匹配),其余隐藏。
+	 * 难点句卡片不受影响。
+	 */
+	async runSearch(query: string): Promise<void> {
+		// 先恢复上一次的结果
+		for (const a of this.anchors) {
+			if (a.kind !== "vocab") continue;
+			a.hidden = false;
+			if (a.card) a.card.style.display = "";
+		}
+
+		const q = query.trim().toLowerCase();
+		if (!q) {
+			this.searchHits = [];
+			this.searchPos = -1;
+			this.searchCountEl.setText("");
+			this.searchDefEl?.setText("");
+			this.relayout();
+			return;
+		}
+
+		const hits: Anchor[] = [];
+		let total = 0;
+		for (const a of this.anchors) {
+			if (a.kind !== "vocab") continue;
+			total++;
+			const word = (a.vocab?.word ?? a.text).toLowerCase();
+			const meaning = (a.vocab?.meaning ?? "").toLowerCase();
+			const reason = (a.vocab?.reason ?? "").toLowerCase();
+			const match = word.includes(q) || meaning.includes(q) || reason.includes(q);
+			a.hidden = !match;
+			if (a.card) a.card.style.display = match ? "" : "none";
+			if (!match && a.path) {
+				a.path.remove();
+				a.path = null;
+			}
+			if (match) hits.push(a);
+		}
+
+		this.searchHits = hits;
+		this.searchPos = -1;
+		this.searchCountEl.setText(hits.length > 0 ? `${hits.length} / ${total}` : `0 / ${total}`);
+		this.relayout();
+		if (hits.length > 0) this.gotoMatch(0);
+
+		// 顺带显示该词的本地词典释义(查不到就算了)
+		try {
+			const entry = await this.plugin.lookupWord(q);
+			if (entry && this.searchDefEl) {
+				const parts: string[] = [];
+				if (entry.phonetic) parts.push(`/${entry.phonetic}/`);
+				if (entry.translation) parts.push(entry.translation);
+				this.searchDefEl.setText(parts.join("  "));
+			} else if (this.searchDefEl) {
+				this.searchDefEl.setText("");
+			}
+		} catch {
+			/* 忽略 */
+		}
+	}
+
+	/** 在匹配的卡片间跳转(并固定选中当前这张)。 */
+	gotoMatch(delta: number): void {
+		const n = this.searchHits.length;
+		if (n === 0) return;
+		if (this.searchPos < 0) this.searchPos = 0;
+		else this.searchPos = (this.searchPos + delta + n) % n;
+		const a = this.searchHits[this.searchPos];
+		a.card?.scrollIntoView({ block: "center", behavior: "smooth" });
+		// 固定选中,便于对照正文高亮
+		if (this.pinnedId !== a.id) {
+			if (this.pinnedId) this.setActive(this.pinnedId, false);
+			this.pinnedId = a.id;
+			this.setActive(a.id, true);
+		}
+		this.searchCountEl.setText(`${this.searchPos + 1} / ${n}`);
+	}
+
+	/** 点击卡片:固定/取消固定选中(选中时整张卡片高亮,鼠标移开也保持)。 */
+	private togglePin(id: string): void {
+		const prev = this.pinnedId;
+		if (prev === id) {
+			this.pinnedId = null;
+			this.setActive(id, false);
+			return;
+		}
+		if (prev) this.setActive(prev, false);
+		this.pinnedId = id;
+		this.setActive(id, true);
+	}
+
+	/** 按设置应用单词高亮主题(整词高亮 / 下划线)。 */
+	applyHighlightTheme(): void {
+		const style = this.plugin.settings.vocabHighlightStyle ?? "fill";
+		this.contentEl.toggleClass("read-lens-article--hl-fill", style === "fill");
+		this.contentEl.toggleClass("read-lens-article--hl-underline", style === "underline");
+		this.contentEl.toggleClass("read-lens-article--hl-dashed", style === "dashed");
+	}
+
+	/** 按设置隐藏/显示 LLM 工具条(开关在设置页)。 */
+	applyLlmToolbarVisibility(): void {
+		this.contentEl.toggleClass(
+			"read-lens-article--no-llm",
+			this.plugin.settings.hideLlmToolbar
+		);
+	}
+
+	// ------------------------------------------------------------------ 入口
+
+	/** 打开某篇笔记做精读:渲染原文,并尽量从侧车缓存恢复结果。 */
+	async openArticle(file: TFile): Promise<void> {
+		this.sourcePath = file.path;
+		this.updateBreadcrumb(file.basename);
+		this.applyLlmToolbarVisibility();
+		this.applyHighlightTheme();
+		void this.updateAddedAt();
+		// 「已添加」状态以生词本为准,重开文章后不会丢
+		this.canvasWords = await this.plugin.getCanvasWords();
+		this.mastered = await this.plugin.loadMastered();
+		this.markdown = await this.plugin.readNote(file);
+		this.clearResults();
+		await this.renderArticle();
+
+		this.chunks = this.plugin.planChunks(this.markdown);
+		this.store = await this.plugin.loadArticleStore(this.sourcePath);
+		const model = this.plugin.settings.llmModel;
+		const hashes = this.chunks.map((c) => c.hash);
+		const pending = pendingHashes(this.store, hashes, model);
+		const cached = this.chunks.length - pending.length;
+
+		// 先把命中缓存的块渲染出来(零成本)
+		this.applyCached();
+		await this.applyManualVocabEnriched();
+
+		if (this.chunks.length === 0) {
+			this.setStatus("没有可分析的英文内容");
+		} else if (pending.length === 0) {
+			this.setStatus(
+				`已从缓存加载:${this.chunks.length} 块,${this.countAnchors()} 条讲解`
+			);
+		} else if (cached > 0) {
+			this.setStatus(
+				`缓存命中 ${cached}/${this.chunks.length} 块,还有 ${pending.length} 块待分析 —— 点「分析本文」`
+			);
+		} else {
+			this.setStatus(
+				`共 ${this.plugin.countWords(this.markdown)} 词 / ${this.chunks.length} 块 —— 点「分析本文」开始`
+			);
+		}
+	}
+
+	/** 把侧车里命中当前分块哈希的结果渲染出来。 */
+	private applyCached(): void {
+		if (!this.store) return;
+		for (const c of this.chunks) {
+			const r = findChunk(this.store, c.hash);
+			if (r) this.applyChunkResult(r);
+		}
+	}
+
+	private countAnchors(): number {
+		return this.anchors.length;
+	}
+
+	/** 显示该文章加入阅读库的时间(不在库里则隐藏)。 */
+	private async updateAddedAt(): Promise<void> {
+		if (!this.addedEl) return;
+		const lib = await this.plugin.loadLibrary();
+		const item = lib.items.find((it) => it.path === this.sourcePath);
+		const added = formatAddedAt(item?.addedAt);
+		this.addedEl.setText(added ? `加入于 ${added}` : "");
+	}
+
+	/** 更新面包屑标题。 */
+	private updateBreadcrumb(title: string): void {
+		this.crumbTitleEl?.setText(title || "未命名");
+	}
+
+	/** 返回阅读库(同一 leaf 内切换,保持「一个视图」的连贯感)。 */
+	goLibrary(): void {
+		void this.leaf.setViewState({ type: VIEW_TYPE_LIBRARY, active: true });
+	}
+
+
+	/** 重新渲染左栏原文。 */
+	private async renderArticle(): Promise<void> {
+		this.leftEl.empty();
+		await MarkdownRenderer.render(
+			this.app,
+			this.markdown,
+			this.leftEl,
+			this.sourcePath,
+			this
+		);
+	}
+
+	private renderEmpty(): void {
+		this.leftEl.empty();
+		this.leftEl.createDiv({ cls: "read-lens-sidebar__empty" }).setText(
+			"用命令「ReadLens:分析整篇文章」打开一篇笔记开始精读。"
+		);
+	}
+
+	// ------------------------------------------------------------------ 分析
+
+	/**
+	 * 分析本文。行为:
+	 *   - 只分析侧车里**缺失**的分块(按哈希判断),已缓存的直接复用
+	 *   - 每块完成立刻渲染并**写盘**,中途取消也不丢已完成的块
+	 *   - force=true 时清空缓存全部重算
+	 */
+	async runAnalysis(force = false): Promise<void> {
+		if (this.running) return;
+		if (!this.markdown) {
+			new Notice("ReadLens:请先用命令打开一篇笔记");
+			return;
+		}
+		const limit = this.plugin.settings.articleMaxWords ?? 20000;
+		const words = this.plugin.countWords(this.markdown);
+		if (words > limit) {
+			new Notice(`ReadLens:文章 ${words} 词,超过上限 ${limit} 词,请拆分后再试`);
+			return;
+		}
+
+		this.running = true;
+		this.abort = new AbortController();
+		if (this.cancelBtn) this.cancelBtn.style.display = "";
+		this.clearResults();
+
+		const model = this.plugin.settings.llmModel;
+		this.chunks = this.plugin.planChunks(this.markdown);
+		const allHashes = this.chunks.map((c) => c.hash);
+		if (this.chunks.length === 0) {
+			this.setStatus("没有可分析的英文内容");
+			this.running = false;
+			this.abort = null;
+			return;
+		}
+
+		// 读缓存(force 时丢弃)
+		if (force) {
+			this.store = emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
+		} else if (!this.store || this.store.model !== model) {
+			this.store =
+				(await this.plugin.loadArticleStore(this.sourcePath)) ??
+				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
+		}
+
+		const pending = new Set(pendingHashes(this.store, allHashes, model));
+		const todo = this.chunks.filter((c) => pending.has(c.hash));
+
+		// 先渲染已缓存的块
+		this.applyCached();
+		await this.applyManualVocabEnriched();
+
+		if (todo.length === 0) {
+			await this.applyWeakHighlight();
+			this.setStatus(`全部命中缓存:${this.chunks.length} 块,${this.countAnchors()} 条讲解`);
+			this.running = false;
+			this.abort = null;
+			return;
+		}
+
+		const cachedCount = this.chunks.length - todo.length;
+		let done = 0;
+
+		try {
+			await this.plugin.analyzeArticle(
+				todo,
+				{
+					onChunkStart: () => undefined,
+					onChunkDone: async (_i, result) => {
+						done++;
+						this.applyChunkResult(result);
+						this.setStatus(
+							`分析中 ${done}/${todo.length}` +
+								(cachedCount ? `(另有 ${cachedCount} 块走缓存)` : "") +
+								` · 已出 ${this.countAnchors()} 条`
+						);
+						// 每块完成立刻合并 + 写盘,取消也不丢
+						this.store = mergeChunks(this.store!, [result], allHashes);
+						await this.plugin.saveArticleStore(this.store);
+					},
+					onChunkError: (i, msg) => {
+						done++;
+						this.setStatus(`分析中 ${done}/${todo.length} · 第 ${i + 1} 块失败:${msg}`);
+					},
+				},
+				this.abort.signal
+			);
+
+			await this.applyWeakHighlight();
+			const failed = (this.store?.chunks ?? []).filter((c) => c.error).length;
+			this.setStatus(
+				`完成:${this.chunks.length} 块,` +
+					`${this.anchors.filter((a) => a.kind === "difficult").length} 处难点,` +
+					`${this.anchors.filter((a) => a.kind === "vocab").length} 个重点词` +
+					(failed ? `(${failed} 块失败,点「分析本文」可重试)` : "")
+			);
+		} catch (e) {
+			this.setStatus(`分析失败:${(e as Error).message || e}`);
+		} finally {
+			this.running = false;
+			this.abort = null;
+			if (this.cancelBtn) this.cancelBtn.style.display = "none";
+		}
+	}
+
+	cancel(): void {
+		if (this.abort) {
+			this.abort.abort();
+			this.setStatus("已取消");
+		}
+	}
+
+	/** 清空连线图层(SVGElement 不一定有 Obsidian 的 empty() 扩展,这里用最原始的方式)。 */
+	private clearSvg(): void {
+		const svg = this.svgEl;
+		if (!svg) return;
+		while (svg.firstChild) svg.removeChild(svg.firstChild);
+	}
+
+	private setStatus(s: string): void {
+		this.statusEl?.setText(s);
+	}
+
+	private clearResults(): void {
+		for (const a of this.anchors) {
+			// 注意:不能直接 remove <mark>,那会把它包着的文本节点一起删掉。
+			// 必须「解包」:把 mark 换成它自己的子节点,保留原文。
+			for (const m of a.marks) {
+				const parent = m.parentNode;
+				if (!parent) continue;
+				while (m.firstChild) parent.insertBefore(m.firstChild, m);
+				parent.removeChild(m);
+				parent.normalize(); // 合并被拆开的相邻文本节点
+			}
+			a.card?.remove();
+			a.path?.remove();
+		}
+		// 弱高亮(无锚点 / 无卡片)
+		for (const m of this.weakMarks) {
+			const parent = m.parentNode;
+			if (!parent) continue;
+			while (m.firstChild) parent.insertBefore(m.firstChild, m);
+			parent.removeChild(m);
+			parent.normalize();
+		}
+		this.weakMarks = [];
+		this.pinnedId = null;
+		this.anchors = [];
+		this.anchorSeq = 0;
+		this.rightEl?.empty();
+		this.clearSvg();
+		this.clearSearch();
+	}
+
+	// ------------------------------------------------------------------ 高亮
+
+	/** 从左栏 DOM 抽文本索引(每次包裹后重建,保证偏移量有效)。 */
+	private buildIndex(): TextIndex {
+		const raw: { node: Text; text: string }[] = [];
+		const blockStarts = new Set<number>();
+		const walker = document.createTreeWalker(this.leftEl, NodeFilter.SHOW_TEXT);
+		let lastBlock: Element | null = null;
+		let n: Node | null;
+		while ((n = walker.nextNode())) {
+			const t = n as Text;
+			let block: Element | null = t.parentElement;
+			while (block && block !== this.leftEl && !BLOCK_TAGS.has(block.tagName)) {
+				block = block.parentElement;
+			}
+			if (block !== lastBlock) {
+				blockStarts.add(raw.length);
+				lastBlock = block;
+			}
+			raw.push({ node: t, text: t.nodeValue ?? "" });
+		}
+		return buildTextIndex(raw, blockStarts);
+	}
+
+	/** 把一个分块的分析结果落到高亮与卡片上。 */
+	private applyChunkResult(result: ChunkResult): void {
+		// ---- 1) 难点句:先在未修改的索引上算出全部区间,再按起点降序包裹 ----
+		// (splitText 会改变节点长度,边算边包会让后续锚点偏移失效)
+		const index = this.buildIndex();
+		type SentencePending = {
+			id: string;
+			start: number;
+			end: number;
+			anchor: Omit<Anchor, "marks" | "card" | "path" | "geom">;
+		};
+		const sentencePendings: SentencePending[] = [];
+		for (const d of result.difficult) {
+			if (isQuoteRemoved(this.store, d.quote)) continue;
+			const hit = locateQuote(index.plain, d.quote, { minScore: 0.7 });
+			if (!hit) continue; // 定位不到 -> 不高亮(卡片也不出,避免错配)
+			const r = trimRange(index.plain, hit.start, hit.end);
+			sentencePendings.push({
+				id: `rl-a${++this.anchorSeq}`,
+				start: r.start,
+				end: r.end,
+				anchor: {
+					id: `rl-a${this.anchorSeq}`,
+					kind: "difficult",
+					text: d.quote,
+					explain: d.explain,
+					range: { start: r.start, end: r.end },
+				},
+			});
+		}
+		sentencePendings.sort((a, b) => b.start - a.start);
+		for (const p of sentencePendings) {
+			const marks = this.applyWrap(
+				planWrap(index, p.start, p.end),
+				"read-lens-al-hl read-lens-al-hl--strong",
+				p.id
+			);
+			this.anchors.push({
+				...p.anchor,
+				marks,
+				card: null,
+				path: null,
+				geom: null,
+			});
+		}
+
+		// ---- 2) 重点词:每个词都重新建索引,依次尝试各出现位置,取第一个能测到的 ----
+		// (第一次出现可能在不可见元素里 —— 笔记顶部属性区、折叠块等,那时测不到位置,
+		//   卡片会被丢到末尾、连线变兜底虚线;实测踩过)
+		for (const v of result.vocab) {
+			if (isRemoved(this.store, v.word)) continue;
+			if (isMastered(this.mastered, v.word)) continue; // 已掌握:不出卡片不高亮
+			const w = v.word.toLowerCase();
+			if (this.anchors.some((a) => a.kind === "vocab" && a.text.toLowerCase() === w)) {
+				continue; // 已有同词卡片
+			}
+			const idx = this.buildIndex();
+			const ranges = this.findOccurrences(idx, w);
+			this.createVocabAnchorPreferMeasurable(w, v, idx, ranges);
+		}
+
+		this.renderCards();
+		this.relayout();
+	}
+
+	/** 按计划把文本节点包进 <mark>。 */
+	private applyWrap(
+		plan: { node: Text; from: number; to: number }[],
+		cls: string,
+		id: string
+	): HTMLElement[] {
+		const marks: HTMLElement[] = [];
+		for (const p of plan) {
+			let node = p.node;
+			const parent = node.parentElement;
+			if (!parent || parent.tagName === "MARK") continue; // 已被包过
+			const len = node.nodeValue?.length ?? 0;
+			// 防御:计划可能因先前的 splitText 而过期,钳制到节点实际长度,绝不越界
+			const from = Math.max(0, Math.min(p.from, len));
+			const to = Math.max(from, Math.min(p.to, len));
+			if (to <= from) continue;
+			if (to < len) node.splitText(to);
+			if (from > 0) node = node.splitText(from);
+			const mark = document.createElement("mark");
+			mark.className = cls;
+			mark.dataset.anchorId = id;
+			node.parentNode?.insertBefore(mark, node);
+			mark.appendChild(node);
+			marks.push(mark);
+		}
+		return marks;
+	}
+
+	/**
+	 * 弱高亮:用本地词典标注全文里够难的词(不调 LLM、不建卡片、不连线)。
+	 * 跳过已被强高亮/重点词覆盖的文本。
+	 */
+	async applyWeakHighlight(): Promise<void> {
+		// 先清掉旧的弱高亮
+		for (const m of this.weakMarks) {
+			const parent = m.parentNode;
+			if (!parent) continue;
+			while (m.firstChild) parent.insertBefore(m.firstChild, m);
+			parent.removeChild(m);
+			parent.normalize();
+		}
+		this.weakMarks = [];
+
+		if (!this.plugin.settings.articleWeakHighlight) return;
+
+		const index = this.buildIndex();
+		const items = await this.plugin.collectWeakWords(index.plain);
+		if (items.length === 0) return;
+
+		const strongWords = new Set(
+			this.anchors
+				.filter((a) => a.kind === "vocab")
+				.map((a) => a.text.toLowerCase())
+		);
+
+		// 收集所有命中区间(跳过已在 mark 内的),再从后往前包裹,避免偏移失效
+		const ranges: { start: number; end: number }[] = [];
+		for (const it of items) {
+			if (strongWords.has(it.word)) continue;
+			if (isMastered(this.mastered, it.word)) continue;
+			const re = new RegExp(`\\b${escapeRegExp(it.word)}(?:s|es|ed|ing|d)?\\b`, "gi");
+			let m: RegExpExecArray | null;
+			let guard = 0;
+			while ((m = re.exec(index.plain)) !== null && guard++ < 200) {
+				ranges.push({ start: m.index, end: m.index + m[0].length });
+			}
+		}
+		// 弱高亮不能压到已有的句子/重点词高亮上(会拆分节点、割裂高亮)
+		const taken = this.anchors
+			.map((a) => a.range)
+			.filter((r): r is { start: number; end: number } => !!r);
+		const safeRanges = dropOverlapping(ranges, taken);
+		safeRanges.sort((a, b) => b.start - a.start);
+
+		for (const r of safeRanges) {
+			const t = trimRange(index.plain, r.start, r.end);
+			const plan = planWrap(index, t.start, t.end);
+			const marks = this.applyWrap(
+				plan,
+				"read-lens-al-hl read-lens-al-hl--weak",
+				`weak-${this.weakMarks.length}`
+			);
+			this.weakMarks.push(...marks);
+		}
+
+		// 弱高亮会拆分文本节点,可能让已失效的锚点恢复可测 —— 重新排布一次
+		this.relayout();
+	}
+
+	// ------------------------------------------------------------------ 手动词 / 删除词
+
+	/**
+	 * 手动添加一个单词:查本地词典补全信息,锚定到第一次出现处,并写入侧车。
+	 */
+	/** 左栏右键:若选中的是单词,给出「加入重点词汇 / 加入生词本」。 */
+	private async onArticleContextMenu(ev: MouseEvent): Promise<void> {
+		const index = this.buildIndex();
+		const r = this.selectionToRange(index);
+		if (!r) return; // 没选中单词 -> 不拦截,让 Obsidian 默认菜单出来
+
+		const text = index.plain.slice(r.start, r.end).trim();
+		if (!/^[A-Za-z][A-Za-z'-]*$/.test(text)) return; // 只处理单个单词
+
+		ev.preventDefault();
+		const word = text.toLowerCase();
+		const menu = new Menu();
+		menu.addItem((item) =>
+			item
+				.setTitle(`加入重点词汇:${word}`)
+				.setIcon("plus")
+				.onClick(() => {
+					void this.addManualWord(word, r);
+				})
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(`加入生词本:${word}`)
+				.setIcon("bookmark")
+				.onClick(async () => {
+					const e = await this.plugin.lookupWord(word);
+					await this.plugin.addArticleWordToCanvas(
+						{ word, phonetic: e?.phonetic, meaning: e?.translation, tag: e?.tag },
+						this.sourcePath
+					);
+				})
+		);
+		menu.showAtMouseEvent(ev);
+	}
+
+	/**
+	 * 把当前选区换算成 plain 里的字符区间。
+	 * 选区端点可能在元素上(而非文本节点),此时取其内部首个/末个文本片段。
+	 */
+	private selectionToRange(index: TextIndex): { start: number; end: number } | null {
+		const sel = window.getSelection();
+		if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+		const range = sel.getRangeAt(0);
+		if (!this.leftEl.contains(range.commonAncestorContainer)) return null;
+
+		const startOf = (node: Node, offset: number, isStart: boolean): number | null => {
+			if (node.nodeType === Node.TEXT_NODE) {
+				const piece = index.pieces.find((p) => p.node === node);
+				if (!piece) return null;
+				return piece.start + Math.min(offset, piece.text.length);
+			}
+			// 元素节点:取其内部第一个(或最后一个)文本片段
+			const inside = index.pieces.filter((p) => node.contains(p.node));
+			if (inside.length === 0) return null;
+			return isStart ? inside[0].start : inside[inside.length - 1].end;
+		};
+
+		const start = startOf(range.startContainer, range.startOffset, true);
+		const end = startOf(range.endContainer, range.endOffset, false);
+		if (start === null || end === null || end <= start) return null;
+		return { start, end };
+	}
+
+	/**
+	 * 手动添加一个单词。
+	 * @param range 指定锚定区间(来自选区);不给则锚定到第一次出现
+	 */
+	async addManualWord(word: string, range?: { start: number; end: number }): Promise<void> {
+		if (!this.store) {
+			this.store = emptyStore(
+				this.sourcePath,
+				this.plugin.hashMarkdown(this.markdown),
+				this.plugin.settings.llmModel
+			);
+		}
+		if (isMastered(this.mastered, word)) {
+			new Notice(`ReadLens:${word} 已在「已掌握词汇」里,不会展示`);
+			return;
+		}
+		const w0 = word.trim().toLowerCase();
+		if (this.anchors.some((a) => a.kind === "vocab" && a.text.toLowerCase() === w0)) {
+			new Notice(`ReadLens:${word} 已经有卡片了`);
+			return;
+		}
+		const r = addManualWord(this.store, word);
+		if (!r.added) {
+			new Notice(`ReadLens:${word} 已在词汇卡片里`);
+			return;
+		}
+		this.store = r.store;
+		await this.plugin.saveArticleStore(this.store);
+
+		// 查词典补全
+		const entry = await this.plugin.lookupWord(word);
+		const v = {
+			word: word.trim().toLowerCase(),
+			reason: "手动添加",
+			phonetic: entry?.phonetic,
+			meaning: entry?.translation,
+			tag: entry?.tag,
+			level: entry?.level,
+		};
+
+		// 锚定:有选区区间就用它;否则依次尝试各个出现位置,取第一个能测到的
+		const index = this.buildIndex();
+		if (range) {
+			this.createVocabAnchor(v.word, v, index, trimRange(index.plain, range.start, range.end));
+		} else {
+			this.createVocabAnchorPreferMeasurable(v.word, v, index, this.findOccurrences(index, v.word));
+		}
+
+		this.renderCards();
+		this.relayout();
+		new Notice(`ReadLens:已添加 ${v.word}`);
+	}
+
+	/**
+	 * 删除一个单词卡片:移除高亮/卡片/连线,并记入侧车(重新分析也不会再出现)。
+	 */
+	async deleteWord(word: string): Promise<void> {
+		if (!this.store) return;
+		this.store = removeWord(this.store, word);
+		await this.plugin.saveArticleStore(this.store);
+
+		const target = word.trim().toLowerCase();
+		const keep: Anchor[] = [];
+		for (const a of this.anchors) {
+			if (a.kind === "vocab" && a.text.toLowerCase() === target) {
+				// 解包高亮,保留原文
+				for (const m of a.marks) {
+					const parent = m.parentNode;
+					if (!parent) continue;
+					while (m.firstChild) parent.insertBefore(m.firstChild, m);
+					parent.removeChild(m);
+					parent.normalize();
+				}
+				a.card?.remove();
+				a.path?.remove();
+			} else {
+				keep.push(a);
+			}
+		}
+		this.anchors = keep;
+		this.renderCards();
+		this.relayout();
+	}
+
+	/** 删除一条难点(仅本篇;记入侧车,重新分析也不会再出现)。 */
+	async deleteQuote(quote: string): Promise<void> {
+		if (!this.store) return;
+		this.store = removeQuote(this.store, quote);
+		await this.plugin.saveArticleStore(this.store);
+
+		const key = quote.trim().replace(/\s+/g, " ").toLowerCase();
+		const removedIds = new Set(
+			this.anchors
+				.filter(
+					(a) =>
+						a.kind === "difficult" &&
+						a.text.trim().replace(/\s+/g, " ").toLowerCase() === key
+				)
+				.map((a) => a.id)
+		);
+		const keep: Anchor[] = [];
+		for (const a of this.anchors) {
+			// 该难点句本身,以及挂在它上面的句中词,一起移除
+			const isTarget =
+				removedIds.has(a.id) || (a.parentId !== undefined && removedIds.has(a.parentId));
+			if (isTarget) {
+				for (const m of a.marks) {
+					const parent = m.parentNode;
+					if (!parent) continue;
+					while (m.firstChild) parent.insertBefore(m.firstChild, m);
+					parent.removeChild(m);
+					parent.normalize();
+				}
+				a.card?.remove();
+				a.path?.remove();
+			} else {
+				keep.push(a);
+			}
+		}
+		this.anchors = keep;
+		this.renderCards();
+		this.relayout();
+	}
+
+	/**
+	 * 标记为已掌握:加入全局「已掌握词汇」表,并从当前文章移除卡片与高亮。
+	 * 与「删除」的区别:删除只影响本篇,已掌握对所有文章生效。
+	 */
+	async masterWord(word: string): Promise<void> {
+		const w = word.trim().toLowerCase();
+		if (!w) return;
+		await this.plugin.addMasteredWord(w);
+		this.mastered.add(w);
+		// 从本篇侧车里也移除,避免下次打开又出现
+		if (this.store) {
+			this.store = removeWord(this.store, w);
+			await this.plugin.saveArticleStore(this.store);
+		}
+		// 移除卡片与高亮
+		const keep: Anchor[] = [];
+		for (const a of this.anchors) {
+			if (a.kind === "vocab" && a.text.toLowerCase() === w) {
+				for (const m of a.marks) {
+					const parent = m.parentNode;
+					if (!parent) continue;
+					while (m.firstChild) parent.insertBefore(m.firstChild, m);
+					parent.removeChild(m);
+					parent.normalize();
+				}
+				a.card?.remove();
+				a.path?.remove();
+			} else {
+				keep.push(a);
+			}
+		}
+		this.anchors = keep;
+		this.renderCards();
+		this.relayout();
+		new Notice(`已加入「已掌握词汇」:${w}`);
+	}
+
+	/** 渲染手动添加的词,并用本地词典补全音标/释义。 */
+	private async applyManualVocabEnriched(): Promise<void> {
+		if (!this.store?.manualVocab?.length) return;
+		for (const mv of this.store.manualVocab) {
+			const e = await this.plugin.lookupWord(mv.word);
+			if (!e) continue;
+			// 补进已存在的锚点
+			const a = this.anchors.find(
+				(x) => x.kind === "vocab" && x.text.toLowerCase() === mv.word.toLowerCase()
+			);
+			if (a?.vocab) {
+				a.vocab.phonetic = a.vocab.phonetic ?? e.phonetic;
+				a.vocab.meaning = a.vocab.meaning ?? e.translation;
+				a.vocab.tag = a.vocab.tag ?? e.tag;
+				a.vocab.level = a.vocab.level ?? e.level;
+			}
+		}
+		this.applyManualVocab();
+		this.renderCards();
+		this.relayout();
+	}
+
+	/** 渲染手动添加的词(打开文章/重新分析后调用)。 */
+	/**
+	 * 找到 plain 中某位置所在的 <mark> 高亮元素(没有则 null)。
+	 * 用于「词已经处在某个高亮里、不能再包一层」时,借用它来定位与连线。
+	 */
+	private findContainingMark(index: TextIndex, pos: number): HTMLElement | null {
+		const piece = index.pieces.find((p) => pos >= p.start && pos < p.end);
+		if (!piece) return null;
+		let el: HTMLElement | null = piece.node.parentElement;
+		while (el && el !== this.leftEl) {
+			if (el.tagName === "MARK") return el;
+			el = el.parentElement;
+		}
+		return null;
+	}
+
+	/** 撤销一个刚创建的锚点(解包高亮、移除卡片与连线)。 */
+	private undoAnchor(a: Anchor): void {
+		for (const m of a.marks) {
+			const parent = m.parentNode;
+			if (!parent) continue;
+			while (m.firstChild) parent.insertBefore(m.firstChild, m);
+			parent.removeChild(m);
+			parent.normalize();
+		}
+		a.card?.remove();
+		a.path?.remove();
+		const i = this.anchors.indexOf(a);
+		if (i >= 0) this.anchors.splice(i, 1);
+	}
+
+	/**
+	 * 依次尝试一个词的各个出现位置,**取第一个能测到位置**的。
+	 * 第一次出现可能在不可见元素里(笔记顶部属性区、折叠块等),那时测不到位置,
+	 * 卡片会被丢到末尾、连线变兜底虚线(实测踩过)。
+	 */
+	private createVocabAnchorPreferMeasurable(
+		word: string,
+		v: ArticleVocab,
+		index: TextIndex,
+		ranges: { start: number; end: number }[]
+	): void {
+		for (const r of ranges) {
+			const before = this.anchors.length;
+			this.createVocabAnchor(word, v, index, r);
+			if (this.anchors.length === before) continue;
+			const a = this.anchors[this.anchors.length - 1];
+
+			let ok = false;
+			if (a.parentId) {
+				ok = true; // 句中词:由父卡片定位,不需要自己可测
+			} else if (a.marks.length > 0) {
+				const rect = a.marks[0].getBoundingClientRect();
+				ok = rect.width > 0 || rect.height > 0;
+			}
+			if (ok) return;
+			this.undoAnchor(a);
+		}
+		// 都不行:退化为「只有卡片」
+		this.createVocabAnchor(word, v, index, ranges[0] ?? null);
+	}
+
+	/** 收集一个词在全文中的所有出现区间(按文中顺序)。 */
+	private findOccurrences(
+		index: TextIndex,
+		word: string
+	): { start: number; end: number }[] {
+		const out: { start: number; end: number }[] = [];
+		const re = new RegExp(`\\b${escapeRegExp(word)}(?:s|es|ed|ing|d)?\\b`, "gi");
+		let m: RegExpExecArray | null;
+		let guard = 0;
+		while ((m = re.exec(index.plain)) !== null && guard++ < 200) {
+			out.push(trimRange(index.plain, m.index, m.index + m[0].length));
+		}
+		return out;
+	}
+
+	/**
+	 * 为一个词创建锚点与卡片,无论能否高亮都**必须**建卡(否则词会凭空消失,
+	 * 而侧车里又已记录,再次添加会提示「已存在」—— 曾踩过)。
+	 *
+	 * 三种情况:
+	 *   1) 落在难点句内 -> 作为该句的**子锚点**(不重复高亮,卡片排在该句下方)
+	 *   2) 能独立高亮   -> 正常包裹 <mark>
+	 *   3) 文中找不到 / 已被占用 -> 只有卡片,无高亮无连线(顺延排布)
+	 */
+	private createVocabAnchor(
+		word: string,
+		v: ArticleVocab,
+		index: TextIndex,
+		range: { start: number; end: number } | null
+	): void {
+		const id = `rl-a${++this.anchorSeq}`;
+
+		// 1) 是否落在某条难点句里(取重叠最多的)
+		if (range) {
+			const sentences = this.anchors.filter((a) => a.kind === "difficult" && a.range);
+			let best: Anchor | null = null;
+			let bestLen = 0;
+			for (const sa of sentences) {
+				const r = sa.range!;
+				const len = Math.min(r.end, range.end) - Math.max(r.start, range.start);
+				if (len > bestLen) {
+					bestLen = len;
+					best = sa;
+				}
+			}
+			if (best) {
+				this.anchors.push({
+					id,
+					kind: "vocab",
+					text: word,
+					vocab: v,
+					marks: [],
+					card: null,
+					path: null,
+					geom: null,
+					range,
+					parentId: best.id,
+				});
+				return;
+			}
+		}
+
+		// 2) 尝试独立高亮
+		let marks: HTMLElement[] = [];
+		if (range) {
+			marks = this.applyWrap(
+				planWrap(index, range.start, range.end),
+				"read-lens-al-hl read-lens-al-hl--vocab",
+				id
+			);
+			// 包裹失败(该位置已在别的高亮里) -> 借用所在高亮元素来定位与连线,
+			// 否则卡片会变成「测不到位置」被丢到末尾、也没有连线
+			if (marks.length === 0) {
+				const host = this.findContainingMark(index, range.start);
+				if (host) marks = [host];
+			}
+		}
+
+		// 3) 无论如何都建锚点(没有高亮就只是卡片)
+		let domRange: Anchor["domRange"] = null;
+		if (marks.length === 0 && range) {
+			const piece = index.pieces.find((p) => range.start >= p.start && range.start < p.end);
+			if (piece) {
+				domRange = {
+					node: piece.node,
+					start: range.start - piece.start,
+					end: Math.min(piece.text.length, range.end - piece.start),
+				};
+			}
+		}
+		if (marks.length === 0) {
+			console.log(
+				`[ReadLens] 词「${word}」没有高亮元素;` +
+					(range ? "已记录区间,排布时用最新索引兜底定位" : "文中找不到该词,只有卡片")
+			);
+		}
+		this.anchors.push({
+			id,
+			kind: "vocab",
+			text: word,
+			vocab: v,
+			marks,
+			card: null,
+			path: null,
+			geom: null,
+			range: range ?? undefined,
+			domRange,
+		});
+	}
+
+	private applyManualVocab(): void {
+		if (!this.store?.manualVocab?.length) return;
+		const index = this.buildIndex();
+		const existing = new Set(
+			this.anchors.filter((a) => a.kind === "vocab").map((a) => a.text.toLowerCase())
+		);
+		for (const mv of this.store.manualVocab) {
+			const w = mv.word.toLowerCase();
+			if (existing.has(w)) continue;
+			if (isMastered(this.mastered, w)) continue;
+			const v: ArticleVocab = { word: w, reason: mv.reason ?? "手动添加" };
+			const ranges = this.findOccurrences(index, w);
+			// 依次尝试每个出现位置,取第一个能测到的;都没有就退化为「只有卡片」
+			this.createVocabAnchorPreferMeasurable(w, v, index, ranges);
+		}
+	}
+
+	// ------------------------------------------------------------------ 卡片
+
+	/** 构建一张词汇卡片(第一列的独立词 / 第二列的句中词共用)。 */
+	private buildVocabCard(a: Anchor, host: HTMLElement, extraCls = ""): void {
+		if (a.card) return;
+		const v = a.vocab;
+		const card = host.createDiv({ cls: `read-lens-al-card ${extraCls}`.trim() });
+		card.dataset.anchorId = a.id;
+		card.addClass("read-lens-al-card--vocab");
+
+		const head = card.createDiv({ cls: "read-lens-al-card__head" });
+		head.createSpan({ cls: "read-lens-word__text", text: v?.word ?? a.text });
+		if (v?.phonetic) {
+			head.createSpan({ cls: "read-lens-word__ipa", text: `/ ${v.phonetic} /` });
+		}
+		if (v?.tag) {
+			for (const t of v.tag.split(/\s+/).filter(Boolean)) {
+				head.createSpan({ cls: "read-lens-exam", text: t });
+			}
+		}
+		if (v?.meaning) card.createDiv({ cls: "read-lens-al-card__body", text: v.meaning });
+		if (v?.reason) card.createDiv({ cls: "read-lens-al-card__note", text: v.reason });
+
+		const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
+		const wordKey = (v?.word ?? a.text).trim().toLowerCase();
+		const already = this.canvasWords.has(wordKey);
+		const addBtn = this.iconAction(tools, already ? "check" : "plus", "加入生词本", "read-lens-al-card__add");
+		if (already) addBtn.addClass("is-added");
+		addBtn.addEventListener("click", async (ev) => {
+			ev.stopPropagation();
+			if (!v) return;
+			if (this.canvasWords.has(wordKey)) {
+				new Notice(`${wordKey} 已在生词本里`);
+				return;
+			}
+			await this.plugin.addArticleWordToCanvas(v, this.sourcePath);
+			this.canvasWords.add(wordKey);
+			const iconSpan = addBtn.querySelector(".read-lens-btn__icon");
+			if (iconSpan) setIcon(iconSpan as HTMLElement, "check");
+			addBtn.addClass("is-added");
+		});
+		const masterBtn = this.iconAction(
+			tools,
+			"graduation-cap",
+			"标记为已掌握(以后不再出现)",
+			"read-lens-al-card__master"
+		);
+		masterBtn.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			void this.masterWord(a.text);
+		});
+		const delBtn = this.iconAction(tools, "x", "删除这个单词(仅本篇)", "read-lens-al-card__del");
+		delBtn.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			void this.deleteWord(a.text);
+		});
+
+		card.addEventListener("mouseenter", () => this.setActive(a.id, true));
+		card.addEventListener("mouseleave", () => this.setActive(a.id, false));
+		card.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			this.togglePin(a.id);
+		});
+		a.card = card;
+	}
+
+	/** 某句的词超过 3 个时,在第二列末尾放「展开其余 N 个 / 收起」。 */
+	private renderChildToggles(): void {
+		const parents = this.anchors.filter((a) => a.kind === "difficult");
+		for (const p of parents) {
+			const kids = this.anchors.filter((x) => x.parentId === p.id);
+			if (kids.length <= MAX_CHILDREN_SHOWN) continue;
+			if (this.rightEl.querySelector(`[data-toggle-for="${p.id}"]`)) continue;
+			const expanded = p.expanded ?? false;
+			const toggle = this.rightEl.createDiv({ cls: "read-lens-al-card__toggle" });
+			toggle.dataset.toggleFor = p.id;
+			p.toggleEl = toggle;
+			toggle.setText(
+				expanded ? "收起" : `展开其余 ${kids.length - MAX_CHILDREN_SHOWN} 个 ▾`
+			);
+			toggle.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				p.expanded = !expanded;
+				this.rebuildChildCards(p.id);
+			});
+		}
+	}
+
+	/** 重新构建某句的子卡片(展开/收起后)。 */
+	private rebuildChildCards(parentId: string): void {
+		const parent = this.anchors.find((x) => x.id === parentId);
+		if (!parent) return;
+		for (const k of this.anchors.filter((x) => x.parentId === parentId)) {
+			k.card?.remove();
+			k.card = null;
+			k.path?.remove();
+			k.path = null;
+		}
+		this.rightEl
+			.querySelectorAll(`[data-toggle-for="${parentId}"]`)
+			.forEach((el) => el.remove());
+		parent.toggleEl = null;
+		this.renderCards();
+		this.relayout();
+	}
+
+	private renderCards(): void {
+		// 句中词(有 parentId)渲染到第二列
+		for (const a of this.anchors) {
+			if (a.card) continue;
+			if (!a.parentId) continue;
+			const parent = this.anchors.find((x) => x.id === a.parentId);
+			const siblings = this.anchors.filter((x) => x.parentId === a.parentId);
+			const idx = siblings.indexOf(a);
+			const expanded = parent?.expanded ?? false;
+			// 超过 3 个且未展开 -> 只渲染前 3 个
+			if (idx >= MAX_CHILDREN_SHOWN && !expanded) continue;
+			this.buildVocabCard(a, this.rightEl, "read-lens-al-card--child");
+		}
+		// 折叠/展开按钮(某句的词超过 3 个时,在第二列末尾放一个)
+		this.renderChildToggles();
+
+		for (const a of this.anchors) {
+			if (a.card) continue;
+			if (a.parentId) continue; // 子卡片已在上面处理
+			const card = this.rightEl.createDiv({ cls: "read-lens-al-card" });
+			card.dataset.anchorId = a.id;
+			card.addClass(
+				a.kind === "difficult" ? "read-lens-al-card--difficult" : "read-lens-al-card--vocab"
+			);
+
+			if (a.kind === "difficult") {
+				card.createDiv({ cls: "read-lens-al-card__badge", text: "难点" });
+				card.createDiv({ cls: "read-lens-al-card__body", text: a.explain ?? "" });
+				const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
+				const delBtn = this.iconAction(
+					tools,
+					"x",
+					"删除这条难点(仅本篇)",
+					"read-lens-al-card__del"
+				);
+				delBtn.addEventListener("click", (ev) => {
+					ev.stopPropagation();
+					void this.deleteQuote(a.text);
+				});
+			} else {
+				// 独立词:复用统一的词汇卡片构建(与第二列的句中词同一套)
+				card.remove();
+				this.buildVocabCard(a, this.rightEl);
+				continue;
+			}
+
+			// hover 联动 + 点击固定选中
+			card.addEventListener("mouseenter", () => this.setActive(a.id, true));
+			card.addEventListener("mouseleave", () => this.setActive(a.id, false));
+			card.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				this.togglePin(a.id);
+			});
+			for (const m of a.marks) {
+				m.addEventListener("mouseenter", () => this.setActive(a.id, true));
+				m.addEventListener("mouseleave", () => this.setActive(a.id, false));
+			}
+			a.card = card;
+		}
+	}
+
+	private setActive(id: string, on: boolean): void {
+		const a = this.anchors.find((x) => x.id === id);
+		if (!a) return;
+		// 被点击固定的卡片:鼠标移开也保持高亮
+		if (!on && this.pinnedId === id) return;
+		a.card?.toggleClass("is-active", on);
+		a.path?.toggleClass("is-active", on);
+		for (const m of a.marks) m.toggleClass("is-active", on);
+
+		// 句中词 <-> 父难点句 联动:点任一边,另一边(及其正文高亮)一起亮
+		const related: Anchor[] = [];
+		if (a.parentId) {
+			const parent = this.anchors.find((x) => x.id === a.parentId);
+			if (parent) related.push(parent);
+		} else {
+			related.push(...this.anchors.filter((x) => x.parentId === a.id));
+		}
+		for (const r of related) {
+			r.card?.toggleClass("is-active", on);
+			r.path?.toggleClass("is-active", on);
+			for (const m of r.marks) m.toggleClass("is-active", on);
+		}
+	}
+
+	// ------------------------------------------------------------------ 排布与连线
+
+	/** 重新测量锚点、摆放卡片、画连线。 */
+	private relayout(): void {
+		if (!this.innerEl || this.anchors.length === 0) return;
+		const innerRect = this.innerEl.getBoundingClientRect();
+		const rightRect = this.rightEl.getBoundingClientRect();
+		const leftRect = this.leftEl.getBoundingClientRect();
+
+		// 1) 锚点几何(句中词没有正文高亮,不需要测量)
+		// 有锚点没有高亮元素时,需要一份最新索引来兜底定位
+		const needIndex = this.anchors.some((a) => a.marks.length === 0 && a.range);
+		const freshIndex = needIndex ? this.buildIndex() : null;
+
+		const measured: Anchor[] = [];
+		const unmeasured: Anchor[] = [];
+		for (const a of this.anchors) {
+			if (a.parentId) continue; // 子锚点:位置由父卡片决定
+			if (!this.measureAnchor(a, innerRect, freshIndex) && this.tryReanchor(a)) {
+				this.measureAnchor(a, innerRect, freshIndex);
+			}
+			if (a.geom) measured.push(a);
+			else unmeasured.push(a);
+		}
+
+		measured.sort((x, y) => x.geom!.top - y.geom!.top);
+		if (unmeasured.length > 0) {
+			console.warn(
+				`[ReadLens] ${unmeasured.length} 个锚点测不到位置,已改为顺延排布:`,
+				unmeasured.map((a) => a.text.slice(0, 30))
+			);
+		}
+
+		// 2) 分组排布:一组 = 父卡片(难点/独立词) + 它的句中词卡片
+		const parents = [...measured, ...unmeasured];
+		// 排布方式:默认「从顶部堆叠」(右栏顶部不留空);设置里可切回「对齐原文锚点」
+		const alignToAnchor = this.plugin.settings.articleCardLayout === "anchor";
+		// 对齐原文时,卡片比锚点略高一些(可调),视觉上更贴近对应的句子
+		const lift = Math.max(0, this.plugin.settings.articleCardAnchorOffset ?? 40);
+		const specs = parents.map((p) => {
+			const kids = this.anchors.filter(
+				(k) => k.parentId === p.id && k.card && !k.hidden
+			);
+			const hs = kids.map((k) => k.card?.offsetHeight ?? 0);
+			if (p.toggleEl) hs.push(p.toggleEl.offsetHeight || 0);
+			return {
+				anchorTop:
+					alignToAnchor && p.geom ? Math.max(0, p.geom.top - lift) : null,
+				parentH: p.card?.offsetHeight ?? 0,
+				childHs: hs,
+			};
+		});
+		// 同一列:子卡片必须排在父卡片下方,否则会重叠
+		const layouts = layoutGroups(specs, 12, { childrenBelow: true });
+
+		let maxBottom = 0;
+		parents.forEach((p, i) => {
+			const lay = layouts[i];
+			if (p.card) {
+				p.card.style.top = `${lay.parentTop}px`;
+				maxBottom = Math.max(maxBottom, lay.parentTop + (p.card.offsetHeight || 0));
+			}
+			// 句中词:同一列,紧跟父卡片下方(缩进由 CSS 处理)
+			const kids = this.anchors.filter(
+				(k) => k.parentId === p.id && k.card && !k.hidden
+			);
+			kids.forEach((k, ki) => {
+				if (!k.card) return;
+				k.card.style.top = `${lay.childTops[ki]}px`;
+				maxBottom = Math.max(maxBottom, lay.childTops[ki] + (k.card.offsetHeight || 0));
+			});
+			// 「展开其余 / 收起」按钮排在子卡片之后
+			if (p.toggleEl) {
+				const ti = kids.length;
+				p.toggleEl.style.top = `${lay.childTops[ti]}px`;
+				maxBottom = Math.max(
+					maxBottom,
+					lay.childTops[ti] + (p.toggleEl.offsetHeight || 0)
+				);
+			}
+		});
+		this.rightEl.style.minHeight = `${maxBottom}px`;
+
+		// 3) 连线
+		const w = this.innerEl.scrollWidth;
+		const h = Math.max(this.innerEl.scrollHeight, maxBottom) + 40;
+		this.svgEl.setAttribute("width", String(w));
+		this.svgEl.setAttribute("height", String(h));
+		this.svgEl.setAttribute("viewBox", `0 0 ${w} ${h}`);
+
+		const cardLeft = rightRect.left - innerRect.left;
+		const leftColRight = leftRect.right - innerRect.left;
+
+		for (const p of parents) {
+			if (!p.card) continue;
+			const cardTop = parseFloat(p.card.style.top || "0");
+			const cardCenterY = cardTop + (p.card.offsetHeight || 0) / 2;
+			// 父卡片 <- 文章高亮(测不到时从左栏右缘兜底)
+			const d = p.geom
+				? connectorPath(p.geom.right, p.geom.centerY, cardLeft, cardCenterY)
+				: connectorPath(leftColRight, cardCenterY, cardLeft, cardCenterY);
+			if (!p.path) {
+				const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+				path.addClass("read-lens-article__line");
+				if (p.kind === "vocab") path.addClass("read-lens-article__line--vocab");
+				if (p.kind === "difficult") path.addClass("read-lens-article__line--difficult");
+				if (!p.geom) path.addClass("read-lens-article__line--fallback");
+				this.svgEl.appendChild(path);
+				p.path = path;
+			}
+			p.path.setAttribute("d", d);
+
+			// 父卡片底部 -> 各子卡片顶部(纵向连线)
+			const kids = this.anchors.filter(
+				(k) => k.parentId === p.id && k.card && !k.hidden
+			);
+			if (kids.length > 0) {
+				const parentBottom = cardTop + (p.card.offsetHeight || 0);
+				for (const k of kids) {
+					if (!k.card) continue;
+					const kRect = k.card.getBoundingClientRect();
+					const kTop = kRect.top - innerRect.top;
+					const kLeft = kRect.left - innerRect.left;
+					const kd = connectorPathVertical(cardLeft, parentBottom, kLeft, kTop);
+					if (!k.path) {
+						const kp = document.createElementNS("http://www.w3.org/2000/svg", "path");
+						kp.addClass("read-lens-article__line");
+						kp.addClass("read-lens-article__line--child");
+						this.svgEl.appendChild(kp);
+						k.path = kp;
+					}
+					k.path.setAttribute("d", kd);
+				}
+			}
+		}
+	}
+
+	/** 测量锚点几何;成功写入 a.geom 并返回 true。 */
+	private measureAnchor(a: Anchor, innerRect: DOMRect, index?: TextIndex | null): boolean {
+		const boxes: Box[] = [];
+		for (const m of a.marks) {
+			if (!m.isConnected) continue;
+			const r = m.getBoundingClientRect();
+			if (r.width === 0 && r.height === 0) continue;
+			boxes.push({
+				left: r.left,
+				top: r.top,
+				right: r.right,
+				bottom: r.bottom,
+				width: r.width,
+				height: r.height,
+			});
+		}
+		// 没有高亮元素时,用 DOM Range 兜底测量位置。
+		// 优先用**最新索引**按 plain 区间重新解析 —— 之前缓存的节点偏移在文本节点被
+		// 后续高亮拆分后会失效(实测踩过:重开后手动词跑到末尾、连线变兜底虚线)。
+		if (boxes.length === 0) {
+			const tryRange = (node: Text, start: number, end: number): boolean => {
+				try {
+					const len = node.nodeValue?.length ?? 0;
+					const s0 = Math.max(0, Math.min(start, len));
+					const e0 = Math.max(s0, Math.min(end, len));
+					if (e0 <= s0) return false;
+					const r = document.createRange();
+					r.setStart(node, s0);
+					r.setEnd(node, e0);
+					const rect = r.getBoundingClientRect();
+					if (rect.width === 0 && rect.height === 0) return false;
+					boxes.push({
+						left: rect.left,
+						top: rect.top,
+						right: rect.right,
+						bottom: rect.bottom,
+						width: rect.width,
+						height: rect.height,
+					});
+					return true;
+				} catch {
+					return false;
+				}
+			};
+
+			let done = false;
+			if (index && a.range) {
+				const piece = index.pieces.find(
+					(p) => a.range!.start >= p.start && a.range!.start < p.end
+				);
+				if (piece) {
+					done = tryRange(
+						piece.node,
+						a.range.start - piece.start,
+						Math.min(piece.text.length, a.range.end - piece.start)
+					);
+				}
+			}
+			if (!done && a.domRange && a.domRange.node.isConnected) {
+				tryRange(a.domRange.node, a.domRange.start, a.domRange.end);
+			}
+		}
+
+		const u = unionBoxes(boxes);
+		if (!u) {
+			a.geom = null;
+			return false;
+		}
+		a.geom = {
+			right: u.right - innerRect.left,
+			centerY: (u.top + u.bottom) / 2 - innerRect.top,
+			top: u.top - innerRect.top,
+		};
+		return true;
+	}
+
+	/**
+	 * 高亮失效时(被移除/不可测)尝试在当前 DOM 里重新定位并重新包裹。
+	 * 每个锚点最多重试 2 次,避免死循环。
+	 */
+	private tryReanchor(a: Anchor): boolean {
+		a.reanchorTries = (a.reanchorTries ?? 0) + 1;
+		if (a.reanchorTries > 2) return false;
+
+		const index = this.buildIndex();
+		let start = -1;
+		let end = -1;
+		if (a.kind === "difficult") {
+			const hit = locateQuote(index.plain, a.text, { minScore: 0.7 });
+			if (hit) {
+				const r = trimRange(index.plain, hit.start, hit.end);
+				start = r.start;
+				end = r.end;
+			}
+		} else {
+			const re = new RegExp(`\\b${escapeRegExp(a.text)}(?:s|es|ed|ing|d)?\\b`, "i");
+			const m = re.exec(index.plain);
+			if (m) {
+				const r = trimRange(index.plain, m.index, m.index + m[0].length);
+				start = r.start;
+				end = r.end;
+			}
+		}
+		if (start < 0) return false;
+
+		// 清掉失效的旧高亮(仍在 DOM 里则解包,保留原文)
+		for (const m of a.marks) {
+			const parent = m.parentNode;
+			if (!parent) continue;
+			while (m.firstChild) parent.insertBefore(m.firstChild, m);
+			parent.removeChild(m);
+			parent.normalize();
+		}
+		const marks = this.applyWrap(
+			planWrap(index, start, end),
+			a.kind === "difficult"
+				? "read-lens-al-hl read-lens-al-hl--strong"
+				: "read-lens-al-hl read-lens-al-hl--vocab",
+			a.id
+		);
+		if (marks.length === 0) return false;
+		a.marks = marks;
+		for (const m of marks) {
+			m.addEventListener("mouseenter", () => this.setActive(a.id, true));
+			m.addEventListener("mouseleave", () => this.setActive(a.id, false));
+		}
+		return true;
+	}
+}
+
+function escapeRegExp(s: string): string {
+	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
