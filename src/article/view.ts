@@ -1615,7 +1615,9 @@ export class ArticleView extends ItemView {
 
 		for (const p of parents) {
 			if (!p.card) continue;
-			const cardTop = parseFloat(p.card.style.top || "0");
+			// 用元素真实位置算(不能读 style.top:定位改由 CSS 变量驱动,style.top 是空的)
+			const pRect = p.card.getBoundingClientRect();
+			const cardTop = pRect.top - innerRect.top;
 			const cardCenterY = cardTop + (p.card.offsetHeight || 0) / 2;
 			// 父卡片 <- 文章高亮(测不到时从左栏右缘兜底)
 			const d = p.geom
