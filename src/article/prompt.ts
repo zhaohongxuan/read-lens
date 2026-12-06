@@ -57,7 +57,7 @@ export function buildArticleUserPrompt(chunkText: string): string {
  * 从模型输出里稳健地抽出 JSON 对象。
  * 容忍:前后废话、```json 代码块、尾随逗号(轻微)。
  */
-export function extractJsonObject(raw: string): unknown | null {
+export function extractJsonObject(raw: string): unknown {
 	if (!raw) return null;
 	let s = raw.trim();
 	// 去掉代码块围栏
@@ -107,7 +107,12 @@ const WORD_RE = /^[A-Za-z][A-Za-z'-]*$/;
 /** 解析并清洗模型输出;结构不对时返回空结果(不抛错,由调用方决定是否重试)。 */
 export function parseArticleAnalysis(raw: string): ArticleAnalysis {
 	const empty: ArticleAnalysis = { vocab: [], difficult: [] };
-	const obj = extractJsonObject(raw) as any;
+	/** 只取我们关心的两个字段,其余一律当不存在 */
+	interface RawAnalysis {
+		vocab?: unknown;
+		difficult?: unknown;
+	}
+	const obj = extractJsonObject(raw) as RawAnalysis | null;
 	if (!obj || typeof obj !== "object") return empty;
 
 	const vocab: ArticleVocab[] = [];

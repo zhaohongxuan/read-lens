@@ -109,7 +109,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		containerEl.empty();
 
-		containerEl.createEl("h2", { text: "ReadLens 设置" });
+		new Setting(containerEl).setName("ReadLens 设置").setHeading();
 
 		new Setting(containerEl)
 			.setName("选中后显示分析按钮")
@@ -137,7 +137,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					})
 			);
 
-		containerEl.createEl("h3", { text: "LLM(OpenAI 兼容)" });
+		new Setting(containerEl).setName("LLM(OpenAI 兼容)").setHeading();
 
 		new Setting(containerEl)
 			.setName("Base URL")
@@ -216,12 +216,12 @@ export class ReadLensSettingTab extends PluginSettingTab {
 			.setName("测试连接")
 			.setDesc("分别用 requestUrl 与 fetch 试连一次,结果显示在下方(8 秒超时)。");
 		const resultEl = containerEl.createEl("pre", { cls: "read-lens-test-result" });
-		resultEl.style.display = "none";
+		resultEl.addClass("read-lens-hidden");
 		testSetting.addButton((btn) =>
 			btn.setButtonText("测试").onClick(async () => {
 				btn.setDisabled(true);
 				btn.setButtonText("测试中…");
-				resultEl.style.display = "block";
+				resultEl.removeClass("read-lens-hidden");
 				resultEl.setText("测试中…");
 				const lines: string[] = [];
 				const base = this.plugin.settings.llmBaseUrl.replace(/\/+$/, "");
@@ -241,21 +241,21 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					const race = <T>(p: Promise<T>, ms: number) =>
 						Promise.race([
 							p,
-							new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`超时${ms / 1000}s`)), ms)),
+							new Promise<T>((_, rej) => window.setTimeout(() => rej(new Error(`超时${ms / 1000}s`)), ms)),
 						]);
 
 					const t1 = Date.now();
 					try {
 						const r = await race(requestUrl({ url, method: "POST", headers, body }), 8000);
-						lines.push(`✅ requestUrl: ${Date.now() - t1}ms status=${(r as any).status}`);
+						lines.push(`✅ requestUrl: ${Date.now() - t1}ms status=${r.status}`);
 					} catch (e) {
 						lines.push(`❌ requestUrl: ${(e as Error).message}`);
 					}
 
 					const t2 = Date.now();
 					try {
-						const r = await race(fetch(url, { method: "POST", headers, body }), 8000);
-						lines.push(`✅ fetch: ${Date.now() - t2}ms status=${(r as any).status}`);
+						const r = await race(window.fetch(url, { method: "POST", headers, body }), 8000);
+						lines.push(`✅ fetch: ${Date.now() - t2}ms status=${r.status}`);
 					} catch (e) {
 						lines.push(`❌ fetch: ${(e as Error).message}`);
 					}
@@ -263,13 +263,12 @@ export class ReadLensSettingTab extends PluginSettingTab {
 				const msg = lines.join("\n");
 				resultEl.setText(msg);
 				new Notice("ReadLens 测试:\n" + msg, 12000);
-				console.log("[ReadLens] 设置页测试:\n" + msg);
 				btn.setDisabled(false);
 				btn.setButtonText("测试");
 			})
 		);
 
-		containerEl.createEl("h3", { text: "生词本" });
+		new Setting(containerEl).setName("生词本").setHeading();
 
 		new Setting(containerEl)
 			.setName("Canvas 生词本路径")
@@ -284,7 +283,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					})
 			);
 
-		containerEl.createEl("h3", { text: "词汇与语境" });
+		new Setting(containerEl).setName("词汇与语境").setHeading();
 
 		new Setting(containerEl)
 			.setName("单词难度下限")
@@ -334,7 +333,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 				})
 			);
 
-		containerEl.createEl("h3", { text: "离线词典" });
+		new Setting(containerEl).setName("离线词典").setHeading();
 
 		new Setting(containerEl)
 			.setName("首次启动自动下载")
@@ -361,7 +360,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					})
 			);
 
-		containerEl.createEl("h3", { text: "整篇文章分析" });
+		new Setting(containerEl).setName("整篇文章分析").setHeading();
 
 		new Setting(containerEl)
 			.setName("单篇词数上限")
@@ -501,7 +500,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 				});
 			});
 
-		containerEl.createEl("h3", { text: "浮卡显示" });
+		new Setting(containerEl).setName("浮卡显示").setHeading();
 
 		const ALL = [
 			{ id: "translation", label: "翻译" },

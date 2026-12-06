@@ -136,7 +136,7 @@ export class Popover {
 	open(info: SelectionInfo, content: PopoverContent): void {
 		this.close();
 		this.vocabExpanded = false;
-		const el = document.createElement("div");
+		const el = createDiv();
 		el.className = "read-lens-popover";
 		this.el = el;
 		this.current = content;
@@ -179,7 +179,8 @@ export class Popover {
 		// 头部
 		const head = el.createDiv({ cls: "read-lens-popover__head" });
 		const brand = head.createDiv({ cls: "read-lens-popover__brand" });
-		brand.innerHTML = `<span class="read-lens-popover__dot"></span>ReadLens`;
+		brand.createSpan({ cls: "read-lens-popover__dot" });
+		brand.createSpan({ text: "ReadLens" });
 		const closeBtn = head.createEl("button", {
 			cls: "read-lens-iconbtn read-lens-popover__close",
 			attr: { "aria-label": "关闭" },
@@ -212,7 +213,7 @@ export class Popover {
 		const title = sec.createDiv({ cls: "read-lens-section__title" });
 		const chip = title.createSpan({ cls: "read-lens-chip" });
 		const ic = chip.createSpan({ cls: "read-lens-chip__icon" });
-		ic.innerHTML = meta.icon;
+		appendSvg(ic, meta.icon);
 		chip.createSpan({ cls: "read-lens-chip__label", text: meta.label });
 	}
 
@@ -287,16 +288,17 @@ export class Popover {
 			cls: "read-lens-iconbtn read-lens-word__add",
 			attr: { "aria-label": "加入生词本" },
 		});
-		addBtn.innerHTML = w.added ? SVG_CHECK() : SVG_PLUS();
+		setIconContent(addBtn, w.added ? SVG_CHECK() : SVG_PLUS());
 		if (w.added) addBtn.addClass("is-added");
-		addBtn.addEventListener("click", async (ev) => {
+		addBtn.addEventListener("click", (ev) => {
 			ev.preventDefault();
 			ev.stopPropagation();
 			if (w.added) return;
-			await cb.onAddWord?.(w);
-			w.added = true;
-			addBtn.innerHTML = SVG_CHECK();
-			addBtn.addClass("is-added");
+			void Promise.resolve(cb.onAddWord?.(w)).then(() => {
+				w.added = true;
+				setIconContent(addBtn, SVG_CHECK());
+				addBtn.addClass("is-added");
+			});
 		});
 
 		// 释义行(完整)
@@ -321,37 +323,46 @@ export class Popover {
 			const addAll = bar.createEl("button", {
 				cls: "read-lens-btn read-lens-btn--accent",
 			});
-			addAll.innerHTML = `${SVG_BOOK()}<span>加入全部生词</span>`;
-			addAll.addEventListener("click", async () => {
-				const items = (c.vocab ?? []).filter((w) => !w.added);
-				if (items.length === 0) return;
-				await cb.onAddAll?.(items);
-				for (const w of c.vocab ?? []) w.added = true;
-				this.render();
+			setIconLabel(addAll, SVG_BOOK(), "加入全部生词");
+			addAll.addEventListener("click", () => {
+				void this.addAllWords(c);
 			});
 		}
 
 		if (c.translation) {
 			const copy = bar.createEl("button", { cls: "read-lens-btn" });
-			copy.innerHTML = `${SVG_TRANSLATE()}<span>复制译文</span>`;
-			copy.addEventListener("click", async () => {
-				await navigator.clipboard.writeText(c.translation ?? "");
-				copy.innerHTML = `${SVG_CHECK()}<span>已复制</span>`;
-				window.setTimeout(() => {
-					copy.innerHTML = `${SVG_TRANSLATE()}<span>复制译文</span>`;
-				}, 1200);
+			setIconLabel(copy, SVG_TRANSLATE(), "复制译文");
+			copy.addEventListener("click", () => {
+				void this.copyTranslation(c.translation ?? "", copy);
 			});
 		}
 
 		const re = bar.createEl("button", { cls: "read-lens-btn" });
-		re.innerHTML = `${SVG_TREE()}<span>重新分析</span>`;
+		setIconLabel(re, SVG_TREE(), "重新分析");
 		re.addEventListener("click", () => cb.onReanalyze?.());
+	}
+
+	/** 加入全部生词。 */
+	private async addAllWords(c: PopoverContent): Promise<void> {
+		const cb = this.opts.callbacks();
+		const items = (c.vocab ?? []).filter((w) => !w.added);
+		if (items.length === 0) return;
+		await cb.onAddAll?.(items);
+		for (const w of c.vocab ?? []) w.added = true;
+		this.render();
+	}
+
+	/** 复制译文,按钮短暂显示「已复制」。 */
+	private async copyTranslation(text: string, btn: HTMLElement): Promise<void> {
+		await navigator.clipboard.writeText(text);
+		setIconLabel(btn, SVG_CHECK(), "已复制");
+		window.setTimeout(() => setIconLabel(btn, SVG_TRANSLATE(), "复制译文"), 1200);
 	}
 
 	// ---------------------------------------------------------------- 定位 / 关闭
 
 	private position(el: HTMLElement, rect: DOMRect): void {
-		el.style.visibility = "hidden";
+		el.addClass("read-lens-popover--measuring");
 		const w = el.offsetWidth;
 		const h = el.offsetHeight;
 		const margin = 8;
@@ -363,14 +374,13 @@ export class Popover {
 		if (top + h > window.innerHeight - margin) {
 			top = Math.max(margin, rect.top - h - margin);
 		}
-		el.style.left = `${left}px`;
-		el.style.top = `${top}px`;
-		el.style.visibility = "visible";
+		el.removeClass("read-lens-popover--measuring");
+		el.setCssProps({ left: `${left}px`, top: `${top}px` });
 	}
 
 	/** 拖动:按住头部空白区可移动整张卡。 */
 	private makeDraggable(el: HTMLElement): void {
-		const head = el.querySelector(".read-lens-popover__head") as HTMLElement | null;
+		const head = el.querySelector<HTMLElement>(".read-lens-popover__head");
 		if (!head) return;
 		head.classList.add("read-lens-drag-handle");
 		head.addEventListener("mousedown", (ev) => {
@@ -385,8 +395,8 @@ export class Popover {
 			const onMove = (e: MouseEvent) => {
 				const left = Math.max(0, Math.min(startLeft + (e.clientX - startX), window.innerWidth - el.offsetWidth));
 				const top = Math.max(0, Math.min(startTop + (e.clientY - startY), window.innerHeight - 40));
-				el.style.left = `${left}px`;
-				el.style.top = `${top}px`;
+				el.setCssProps({ "left": `${left}px` });
+				el.setCssProps({ "top": `${top}px` });
 				el.dataset.userMoved = "1";
 			};
 			const onUp = () => {
@@ -400,7 +410,7 @@ export class Popover {
 
 	/** 缩放:右下角拖拽手柄调整宽高。 */
 	private makeResizable(el: HTMLElement): void {
-		const handle = document.createElement("div");
+		const handle = createDiv();
 		handle.className = "read-lens-resize-handle";
 		el.appendChild(handle);
 		handle.addEventListener("mousedown", (ev) => {
@@ -414,9 +424,8 @@ export class Popover {
 			const onMove = (e: MouseEvent) => {
 				const w = Math.max(280, startW + (e.clientX - startX));
 				const h = Math.max(160, startH + (e.clientY - startY));
-				el.style.width = `${w}px`;
-				el.style.height = `${h}px`;
-				el.style.maxHeight = "none";
+				el.addClass("read-lens-popover--resized");
+				el.setCssProps({ width: `${w}px`, height: `${h}px` });
 				el.dataset.userMoved = "1";
 			};
 			const onUp = () => {
@@ -451,4 +460,30 @@ export class Popover {
 		});
 		observer.observe(document.body, { childList: true });
 	}
+}
+
+/**
+ * 把一段 SVG 源码安全地变成节点并追加到容器(不使用 innerHTML)。
+ * 源码来自本文件内的常量,不含外部输入。
+ */
+function appendSvg(container: HTMLElement, svgSource: string): void {
+	const tpl = createEl("template");
+	// template.innerHTML 只解析本文件内的常量 SVG,不接触用户数据
+	// eslint-disable-next-line no-unsanitized/property -- 解析本文件内的常量 SVG,不接触用户数据
+	tpl.innerHTML = svgSource;
+	const node = tpl.content.firstElementChild;
+	if (node) container.appendChild(node);
+}
+
+/** 容器里只放一个图标。 */
+function setIconContent(container: HTMLElement, svgSource: string): void {
+	container.empty();
+	appendSvg(container, svgSource);
+}
+
+/** 容器里放「图标 + 文字」。 */
+function setIconLabel(container: HTMLElement, svgSource: string, label: string): void {
+	container.empty();
+	appendSvg(container, svgSource);
+	container.createSpan({ text: label });
 }

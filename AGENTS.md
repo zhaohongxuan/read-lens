@@ -24,7 +24,9 @@ Three surfaces:
 npm install         # 安装依赖
 npm run dev         # esbuild watch → main.js
 npm run build       # tsc 类型检查 + esbuild 打包 → main.js
-npm test            # node --test 跑全部单测(340+)
+npm test            # node --test 跑全部单测(350+)
+npm run lint        # ESLint(对齐 Obsidian 社区插件审核规则),必须 0 error
+npm run lint:fix    # 自动修复可修的部分
 npm run build:dict  # 可选:从 vendor/ 构建离线词典分片 → dict/
 npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
 ```
@@ -154,6 +156,34 @@ docs/                screenshots(README 用)、social(分享图)
 - **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:
   否则图标与文字按基线排,SVG 会偏高(踩过)。
 - 三个卡片按钮用**不同图标**区分:`+`→`check`(已加生词本)、`graduation-cap`(已掌握)、`x`(删除)。
+
+## Lint(提交社区插件前必须 0 error)
+
+`eslint.config.mjs` 基于 `eslint-plugin-obsidianmd` 的 `recommended`(它已打包
+typescript-eslint 类型检查规则、no-unsanitized、import、depend 等),
+只关掉「社区扫描器自己也会关掉」的规则,让本地结果贴近审核反馈。
+
+```bash
+npm run lint        # 期望:0 errors
+npm run lint:fix
+```
+
+实测踩过的规则(修法都已在代码里):
+
+| 规则 | 坑 | 修法 |
+| --- | --- | --- |
+| `no-static-styles-assignment` | `el.style.x = "固定值"` **和** `setCssProps({x:"固定值"})` 都会被拦 | 固定值改用 CSS class(`read-lens-hidden` 等);`setCssProps` 只用于**计算值**(定位/尺寸) |
+| `no-unsanitized/property` | 图标用 `innerHTML` 赋值 | 用 `<template>` + `appendChild` 解析本文件内的常量 SVG,并写带说明的 `eslint-disable` |
+| `regex-lookbehind` / `no-control-regex` | 分句用了 lookbehind 和 `\u0000` | 改成「先插分隔符再 split」,不用 lookbehind |
+| `no-misused-promises` / `no-floating-promises` | 事件监听传 async、调用 async 不 await | 监听器改非 async,内部 `void this.xxx()`;`Plugin.onload()` 声明是 `void`,所以拆成 `onload(){ void this.init(); }` |
+| `no-manual-html-headings` | 设置页用 `createEl("h2")` | 改用 `new Setting(el).setName(...).setHeading()` |
+| `no-console` | 调试日志 | 提交前清空(需要时临时加) |
+| `validate-manifest` | description 不能含 "Obsidian"、author 不能为空 | 已修正 |
+| `depend/ban-dependencies` | `builtin-modules` | 改用 `node:module` 的 `builtinModules` |
+
+当前状态:**0 errors / 18 warnings**。剩余 warning 是需要架构改动或与其它规则互相冲突的
+(`prefer-active-doc` 要求按窗口操作 document、`prefer-instanceof` 与 `no-deprecated` 对
+`instanceOf` 的说法相反、`prefer-setting-definitions` 是 1.13+ 的新 API)。
 
 ## Testing
 

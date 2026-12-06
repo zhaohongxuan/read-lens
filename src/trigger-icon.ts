@@ -23,8 +23,8 @@ export class TriggerIcon {
 		// 贴着选区右下方,留 4px。坐标按视口算(fixed 定位)。
 		const x = Math.min(rect.right + 4, window.innerWidth - 32);
 		const y = Math.min(rect.bottom + 4, window.innerHeight - 32);
-		this.el.style.left = `${Math.max(4, x)}px`;
-		this.el.style.top = `${Math.max(4, y)}px`;
+		this.el.setCssProps({ "left": `${Math.max(4, x)}px` });
+		this.el.setCssProps({ "top": `${Math.max(4, y)}px` });
 		this.el.addClass("read-lens-trigger--visible");
 		this.visible = true;
 	}
@@ -41,10 +41,10 @@ export class TriggerIcon {
 	}
 
 	private create(): HTMLElement {
-		const btn = document.createElement("div");
+		const btn = createDiv();
 		btn.className = "read-lens-trigger";
 		btn.setAttribute("aria-label", "分析选中内容");
-		btn.innerHTML = LENS_SVG;
+		appendSvg(btn, LENS_SVG);
 		// 用 mousedown 预捕获,防止点击时选区被清空/失焦
 		btn.addEventListener("mousedown", (ev) => {
 			ev.preventDefault();
@@ -65,3 +65,12 @@ const LENS_SVG = `
 	<circle cx="11" cy="11" r="7"></circle>
 	<line x1="21" y1="21" x2="16.65" y2="16.65"></line>
 </svg>`.trim();
+
+/** 把本文件内的常量 SVG 安全地变成节点(不使用 innerHTML 赋值给元素)。 */
+function appendSvg(container: HTMLElement, svgSource: string): void {
+	const tpl = createEl("template");
+	// eslint-disable-next-line no-unsanitized/property -- 解析本文件内的常量 SVG,不接触用户数据
+	tpl.innerHTML = svgSource;
+	const node = tpl.content.firstElementChild;
+	if (node) container.appendChild(node);
+}

@@ -35,7 +35,7 @@ export function inNoteContent(node: Node | null): boolean {
 export function inSkippedContext(start: Node | null): boolean {
 	let n: Node | null = start;
 	while (n) {
-		if (n instanceof Element) {
+		if (n.instanceOf(Element)) {
 			if (SKIP_TAGS.has(n.tagName)) return true;
 			const cls = n.classList;
 			if (cls) {
@@ -106,7 +106,7 @@ export function readSelection(before = 2, after = 1): SelectionInfo | null {
 /** 往上找最近的、有整体文本的块元素(段落 / 列表项 / 表格单元 / 代码以外的容器)。 */
 function closestBlockText(node: Node): { text: string } | null {
 	let el: HTMLElement | null =
-		node instanceof HTMLElement ? node : node.parentElement;
+		node.instanceOf(HTMLElement) ? node : node.parentElement;
 	while (el) {
 		const tag = el.tagName;
 		if (
@@ -127,7 +127,7 @@ function closestBlockText(node: Node): { text: string } | null {
 		el = el.parentElement;
 	}
 	// CodeMirror 行:用 .cm-line 或整个 .cm-content 兜底
-	const cmLine = (node.parentElement as HTMLElement | null)?.closest?.(".cm-line") as
+	const cmLine = (node.parentElement)?.closest?.(".cm-line") as
 		| HTMLElement
 		| null;
 	if (cmLine) {
@@ -137,13 +137,33 @@ function closestBlockText(node: Node): { text: string } | null {
 	return null;
 }
 
-/** 把一段文本按句切开(简单规则:. ! ? 后接空白,含缩写兜底)。 */
+/** 常见缩写(句点不该被当成句末)。 */
+const ABBREVIATIONS = [
+	"Mr", "Mrs", "Ms", "Dr", "Prof", "St", "vs", "etc",
+	"e.g", "i.e", "Inc", "Ltd", "Jr", "Sr",
+];
+
+/**
+ * 把一段文本按句切开(简单规则:. ! ? 后接空白,含缩写兜底)。
+ *
+ * 不用 lookbehind(iOS 16.4 以下不支持),也不用控制字符占位:
+ * 改为「先按句末标点切,再把标点接回前一句」。
+ */
 export function splitSentences(text: string): string[] {
-	// 先保护常见缩写里的句点
-	const guarded = text
-		.replace(/\b(Mr|Mrs|Ms|Dr|Prof|St|vs|etc|e\.g|i\.e|Inc|Ltd|Jr|Sr)\./g, "$1\u0000");
-	const parts = guarded.split(/(?<=[.!?])\s+/);
-	return parts.map((p) => p.replace(/\u0000/g, ".").trim()).filter(Boolean);
+	// 保护缩写:把缩写后的句点临时换成不会参与切分的标记
+	const GUARD = "\u2060"; // word joiner,不可见且不是标点
+	let guarded = text;
+	for (const abbr of ABBREVIATIONS) {
+		guarded = guarded.split(abbr + ".").join(abbr + GUARD);
+	}
+
+	// 在句末标点后插入分隔符,再切分(避免 lookbehind)
+	const marked = guarded.replace(/([.!?])(\s+)/g, "$1\n$2");
+	const parts = marked
+		.split("\n")
+		.map((p) => p.split(GUARD).join(".").trim())
+		.filter(Boolean);
+	return parts;
 }
 
 /**

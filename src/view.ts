@@ -63,7 +63,9 @@ export class ReadLensView extends ItemView {
 			cls: "read-lens-btn read-lens-btn--accent",
 			text: "分析当前选中",
 		});
-		analyzeBtn.addEventListener("click", () => this.plugin.analyzeSelectionIntoView());
+		analyzeBtn.addEventListener("click", () => {
+			void this.plugin.analyzeSelectionIntoView();
+		});
 
 		this.bodyEl = container.createDiv({ cls: "read-lens-sidebar__body" });
 		this.renderEmpty();
@@ -101,8 +103,8 @@ export class ReadLensView extends ItemView {
 
 	/** 无选区时显示占位。 */
 	showEmptyState(): void {
-		this.plugin.getActiveSelection().then((info) => {
-			if (info) this.show(info);
+		void this.plugin.getActiveSelection().then((info) => {
+			if (info) void this.show(info);
 			else new Notice("ReadLens:先在笔记里选中一段英文");
 		});
 	}
@@ -243,18 +245,42 @@ export class ReadLensView extends ItemView {
 			attr: { "aria-label": "加入生词本" },
 		});
 		if (already) addBtn.addClass("is-added");
-		addBtn.addEventListener("click", async () => {
-			if (w.added || this.canvasWords.has(wordKey)) {
-				new Notice(`${wordKey} 已在生词本里`);
-				return;
-			}
-			await this.plugin.addVocabItem(w);
-			w.added = true;
-			this.canvasWords.add(wordKey);
-			addBtn.setText("✓");
-			addBtn.addClass("is-added");
+		addBtn.addEventListener("click", () => {
+			void this.addWordToCanvas(w, addBtn, wordKey);
 		});
 		if (w.meaning) row.createDiv({ cls: "read-lens-word__def", text: w.meaning });
+	}
+
+	/** 把一个词加入 Canvas 生词本,并把按钮置为已添加。 */
+	private async addWordToCanvas(
+		w: VocabItem,
+		btn: HTMLElement,
+		wordKey: string
+	): Promise<void> {
+		if (w.added || this.canvasWords.has(wordKey)) {
+			new Notice(`${wordKey} 已在生词本里`);
+			return;
+		}
+		await this.plugin.addVocabItem(w);
+		w.added = true;
+		this.canvasWords.add(wordKey);
+		btn.setText("✓");
+		btn.addClass("is-added");
+	}
+
+	/** 复制译文到剪贴板,按钮短暂显示「已复制」。 */
+	private async copyTranslation(text: string, btn: HTMLElement): Promise<void> {
+		await navigator.clipboard.writeText(text);
+		btn.setText("已复制");
+		window.setTimeout(() => btn.setText("复制译文"), 1200);
+	}
+
+	/** 把所有未添加的词加入 Canvas 生词本。 */
+	private async addAllToCanvas(c: PopoverContent): Promise<void> {
+		const items = (c.vocab ?? []).filter((w) => !w.added);
+		await this.plugin.addVocabItems(items);
+		for (const w of c.vocab ?? []) w.added = true;
+		this.render();
 	}
 
 	private renderActions(c: PopoverContent): void {
@@ -262,10 +288,8 @@ export class ReadLensView extends ItemView {
 		const bar = this.bodyEl.createDiv({ cls: "read-lens-actions" });
 		if (c.translation) {
 			const copy = bar.createEl("button", { cls: "read-lens-btn", text: "复制译文" });
-			copy.addEventListener("click", async () => {
-				await navigator.clipboard.writeText(c.translation ?? "");
-				copy.setText("已复制");
-				setTimeout(() => copy.setText("复制译文"), 1200);
+			copy.addEventListener("click", () => {
+				void this.copyTranslation(c.translation ?? "", copy);
 			});
 		}
 		if ((c.vocab?.length ?? 0) > 0) {
@@ -273,11 +297,8 @@ export class ReadLensView extends ItemView {
 				cls: "read-lens-btn read-lens-btn--accent",
 				text: "加入全部生词",
 			});
-			addAll.addEventListener("click", async () => {
-				const items = (c.vocab ?? []).filter((w) => !w.added);
-				await this.plugin.addVocabItems(items);
-				for (const w of c.vocab ?? []) w.added = true;
-				this.render();
+			addAll.addEventListener("click", () => {
+				void this.addAllToCanvas(c);
 			});
 		}
 	}

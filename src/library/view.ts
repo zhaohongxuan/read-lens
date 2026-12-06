@@ -112,7 +112,9 @@ export class LibraryView extends ItemView {
 			attr: { "aria-label": "添加文章", title: "添加文章" },
 		});
 		setIcon(addBtn.createSpan({ cls: "read-lens-btn__icon" }), "plus");
-		addBtn.addEventListener("click", () => this.plugin.pickNotesToLibrary());
+		addBtn.addEventListener("click", () => {
+			void this.plugin.pickNotesToLibrary();
+		});
 
 		this.gridEl = root.createDiv({ cls: "read-lens-library__grid" });
 		this.footerEl = root.createDiv({ cls: "read-lens-library__footer" });
@@ -215,7 +217,9 @@ export class LibraryView extends ItemView {
 		const clean = this.footerEl.createEl("button", { cls: "read-lens-btn" });
 		setIcon(clean.createSpan({ cls: "read-lens-btn__icon" }), "trash-2");
 		clean.createSpan({ cls: "read-lens-btn__text", text: "清理失效项" });
-		clean.addEventListener("click", () => this.cleanStale());
+		clean.addEventListener("click", () => {
+			void this.cleanStale();
+		});
 	}
 
 	/** 手动清理失效项(用户确认过的显式操作)。 */
@@ -245,7 +249,7 @@ export class LibraryView extends ItemView {
 		// 封面(16:9)
 		const cover = card.createDiv({ cls: "read-lens-lib-card__cover" });
 		const fb = fallbackCover(title);
-		cover.style.background = `linear-gradient(135deg, ${fb.from}, ${fb.to})`;
+		cover.setCssProps({ "background": `linear-gradient(135deg, ${fb.from}, ${fb.to})` });
 		cover.createDiv({ cls: "read-lens-lib-card__initial", text: fb.initial });
 
 		if (it.cover) {
@@ -264,11 +268,9 @@ export class LibraryView extends ItemView {
 			text: "×",
 			attr: { "aria-label": "移出阅读库" },
 		});
-		remove.addEventListener("click", async (ev) => {
+		remove.addEventListener("click", (ev) => {
 			ev.stopPropagation();
-			await this.plugin.removeNoteFromLibrary(it.path);
-			new Notice("已移出阅读库");
-			await this.refresh();
+			void this.removeFromLibrary(it.path);
 		});
 
 		// 信息区
@@ -300,7 +302,16 @@ export class LibraryView extends ItemView {
 		}
 
 		// 点卡片 -> 直接进双栏精读
-		card.addEventListener("click", () => this.openArticle(it));
+		card.addEventListener("click", () => {
+			void this.openArticle(it);
+		});
+	}
+
+	/** 从阅读库移出一篇(只改清单,不删笔记与侧车)。 */
+	private async removeFromLibrary(path: string): Promise<void> {
+		await this.plugin.removeNoteFromLibrary(path);
+		new Notice("已移出阅读库");
+		await this.refresh();
 	}
 
 	/** 打开该文章的双栏精读视图。 */

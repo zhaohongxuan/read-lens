@@ -65,7 +65,6 @@ export interface ParsedAnalysis {
 /** 把模型输出按 ### 小节切开并映射到字段。容错:缺小节也能拿到有的。 */
 export function parseAnalysis(raw: string): ParsedAnalysis {
 	const out: ParsedAnalysis = {};
-	const KNOWN = ["语境解读", "难点讲解", "结构", "语法点", "翻译", "重点词"];
 
 	// 按 "### 标题" 行切分:先找出每个标题的位置,再取到下一个标题前的内容
 	const lines = raw.split(/\r?\n/);
@@ -126,7 +125,7 @@ function parseTerms(body: string): string[] {
 		}
 	}
 	return body
-		.replace(/[\[\]"'`]/g, " ")
+		.replace(/[[\]"'`]/g, " ")
 		.split(/[,\s、;]+/)
 		.map((s) => s.trim())
 		.filter((s) => /^[A-Za-z][A-Za-z'-]{1,}$/.test(s));

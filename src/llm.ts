@@ -27,7 +27,7 @@ export interface LLMResult {
 export interface HttpResult {
 	status: number;
 	text?: string;
-	json?: any;
+	json?: unknown;
 }
 
 export interface HttpRequest {
@@ -109,10 +109,14 @@ export class LLMClient {
 				throw new LLMError(`HTTP ${resp.status} ${body}`);
 			}
 
-			let json: any = resp.json;
+			/** OpenAI 兼容响应里我们只关心这一段 */
+			interface ChatCompletion {
+				choices?: { message?: { content?: unknown } }[];
+			}
+			let json: ChatCompletion | undefined = resp.json as ChatCompletion | undefined;
 			if (json === undefined) {
 				try {
-					json = JSON.parse(resp.text || "");
+					json = JSON.parse(resp.text || "") as ChatCompletion;
 				} catch {
 					throw new LLMError("响应不是合法 JSON");
 				}

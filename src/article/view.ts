@@ -22,7 +22,6 @@ import type { Chunk } from "./chunk";
 import type { ArticleVocab } from "./prompt";
 import { isMastered } from "../library/mastered";
 import {
-	groupByParent,
 	layoutGroups,
 	MAX_CHILDREN_SHOWN,
 } from "./tree";
@@ -41,15 +40,12 @@ import {
 	type ChunkResult,
 } from "./store";
 import { locateQuote } from "./anchor";
-import { collectWeakVocab } from "./vocab";
 import {
 	buildTextIndex,
 	planWrap,
 	trimRange,
 	dropOverlapping,
 	unionBoxes,
-	layoutCardsMixed,
-	stackCards,
 	connectorPath,
 	connectorPathVertical,
 	type TextIndex,
@@ -132,6 +128,8 @@ export class ArticleView extends ItemView {
 	private searchHits: Anchor[] = [];
 	private searchPos = -1;
 	private searchTimer: number | null = null;
+	/** 搜索栏是否展开 */
+	private searchVisible = false;
 	/** 生词本里已有的词(小写),用于卡片显示「已添加」 */
 	private canvasWords = new Set<string>();
 	/** 已掌握词汇(黑名单):这些词不出卡片、不做高亮 */
@@ -183,29 +181,29 @@ export class ArticleView extends ItemView {
 		searchBtn.addEventListener("click", () => this.toggleSearch());
 
 		const analyzeBtn = this.iconBtn(actions, "sparkles", "分析本文", "read-lens-btn--accent read-lens-btn--llm");
-		analyzeBtn.addEventListener("click", () => this.runAnalysis());
+		analyzeBtn.addEventListener("click", () => {
+			void this.runAnalysis();
+		});
 
 		const weakToggle = this.iconBtn(actions, "highlighter", "弱高亮");
 		weakToggle.toggleClass("is-on", this.plugin.settings.articleWeakHighlight);
-		weakToggle.addEventListener("click", async () => {
-			const next = !this.plugin.settings.articleWeakHighlight;
-			this.plugin.settings.articleWeakHighlight = next;
-			await this.plugin.saveSettings();
-			weakToggle.toggleClass("is-on", next);
-			await this.applyWeakHighlight();
+		weakToggle.addEventListener("click", () => {
+			void this.toggleWeakHighlight(weakToggle);
 		});
 
 		const reanalyzeBtn = this.iconBtn(actions, "refresh-cw", "重新分析", "read-lens-btn--llm");
-		reanalyzeBtn.addEventListener("click", () => this.runAnalysis(true));
+		reanalyzeBtn.addEventListener("click", () => {
+			void this.runAnalysis(true);
+		});
 
 		// 取消只在分析进行中出现,平时完全隐藏
 		this.cancelBtn = this.iconBtn(actions, "x", "取消", "read-lens-btn--llm");
-		this.cancelBtn.style.display = "none";
+		this.cancelBtn.addClass("read-lens-hidden");
 		this.cancelBtn.addEventListener("click", () => this.cancel());
 
 		// 搜索栏(默认隐藏)
 		this.searchBarEl = root.createDiv({ cls: "read-lens-al-search" });
-		this.searchBarEl.style.display = "none";
+		this.searchBarEl.addClass("read-lens-hidden");
 		const sIcon = this.searchBarEl.createSpan({ cls: "read-lens-btn__icon" });
 		setIcon(sIcon, "search");
 		this.searchInputEl = this.searchBarEl.createEl("input", {
@@ -240,7 +238,7 @@ export class ArticleView extends ItemView {
 		this.innerEl = this.scrollEl.createDiv({ cls: "read-lens-article__inner" });
 		this.leftEl = this.innerEl.createDiv({ cls: "read-lens-article__left markdown-rendered" });
 		this.rightEl = this.innerEl.createDiv({ cls: "read-lens-article__right" });
-		this.svgEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		this.svgEl = createSvg("svg");
 		this.svgEl.addClass("read-lens-article__lines");
 		this.innerEl.appendChild(this.svgEl);
 
@@ -323,8 +321,9 @@ export class ArticleView extends ItemView {
 
 	/** 显示/隐藏搜索栏。 */
 	toggleSearch(show?: boolean): void {
-		const next = show ?? this.searchBarEl.style.display === "none";
-		this.searchBarEl.style.display = next ? "" : "none";
+		const next = show ?? !this.searchVisible;
+		this.searchVisible = next;
+		this.searchBarEl.toggleClass("read-lens-hidden", !next);
 		if (next) {
 			this.searchInputEl.focus();
 			this.searchInputEl.select();
@@ -339,7 +338,7 @@ export class ArticleView extends ItemView {
 		for (const a of this.anchors) {
 			if (a.kind !== "vocab" || !a.hidden) continue;
 			a.hidden = false;
-			if (a.card) a.card.style.display = "";
+			if (a.card) a.card.removeClass("read-lens-hidden");
 			changed = true;
 		}
 		this.searchHits = [];
@@ -358,7 +357,7 @@ export class ArticleView extends ItemView {
 		for (const a of this.anchors) {
 			if (a.kind !== "vocab") continue;
 			a.hidden = false;
-			if (a.card) a.card.style.display = "";
+			if (a.card) a.card.setCssProps({ display: "" });
 		}
 
 		const q = query.trim().toLowerCase();
@@ -381,7 +380,7 @@ export class ArticleView extends ItemView {
 			const reason = (a.vocab?.reason ?? "").toLowerCase();
 			const match = word.includes(q) || meaning.includes(q) || reason.includes(q);
 			a.hidden = !match;
-			if (a.card) a.card.style.display = match ? "" : "none";
+			if (a.card) a.card.toggleClass("read-lens-hidden", !match);
 			if (!match && a.path) {
 				a.path.remove();
 				a.path = null;
@@ -439,6 +438,33 @@ export class ArticleView extends ItemView {
 		if (prev) this.setActive(prev, false);
 		this.pinnedId = id;
 		this.setActive(id, true);
+	}
+
+	/** 切换弱高亮开关并重画。 */
+	private async toggleWeakHighlight(btn: HTMLElement): Promise<void> {
+		const next = !this.plugin.settings.articleWeakHighlight;
+		this.plugin.settings.articleWeakHighlight = next;
+		await this.plugin.saveSettings();
+		btn.toggleClass("is-on", next);
+		await this.applyWeakHighlight();
+	}
+
+	/** 把词加入 Canvas 生词本,并把按钮置为已添加。 */
+	private async addWordToCanvas(
+		v: ArticleVocab | undefined,
+		btn: HTMLElement,
+		wordKey: string
+	): Promise<void> {
+		if (!v) return;
+		if (this.canvasWords.has(wordKey)) {
+			new Notice(`${wordKey} 已在生词本里`);
+			return;
+		}
+		await this.plugin.addArticleWordToCanvas(v, this.sourcePath);
+		this.canvasWords.add(wordKey);
+		const iconSpan = btn.querySelector(".read-lens-btn__icon");
+		if (iconSpan) setIcon(iconSpan as HTMLElement, "check");
+		btn.addClass("is-added");
 	}
 
 	/** 按设置应用单词高亮主题(整词高亮 / 下划线)。 */
@@ -576,7 +602,7 @@ export class ArticleView extends ItemView {
 
 		this.running = true;
 		this.abort = new AbortController();
-		if (this.cancelBtn) this.cancelBtn.style.display = "";
+		if (this.cancelBtn) this.cancelBtn.removeClass("read-lens-hidden");
 		this.clearResults();
 
 		const model = this.plugin.settings.llmModel;
@@ -621,7 +647,7 @@ export class ArticleView extends ItemView {
 				todo,
 				{
 					onChunkStart: () => undefined,
-					onChunkDone: async (_i, result) => {
+					onChunkDone: (_i, result) => {
 						done++;
 						this.applyChunkResult(result);
 						this.setStatus(
@@ -631,7 +657,7 @@ export class ArticleView extends ItemView {
 						);
 						// 每块完成立刻合并 + 写盘,取消也不丢
 						this.store = mergeChunks(this.store!, [result], allHashes);
-						await this.plugin.saveArticleStore(this.store);
+						void this.plugin.saveArticleStore(this.store);
 					},
 					onChunkError: (i, msg) => {
 						done++;
@@ -654,7 +680,7 @@ export class ArticleView extends ItemView {
 		} finally {
 			this.running = false;
 			this.abort = null;
-			if (this.cancelBtn) this.cancelBtn.style.display = "none";
+			if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
 		}
 	}
 
@@ -814,7 +840,7 @@ export class ArticleView extends ItemView {
 			if (to <= from) continue;
 			if (to < len) node.splitText(to);
 			if (from > 0) node = node.splitText(from);
-			const mark = document.createElement("mark");
+			const mark = createEl("mark");
 			mark.className = cls;
 			mark.dataset.anchorId = id;
 			node.parentNode?.insertBefore(mark, node);
@@ -1288,12 +1314,6 @@ export class ArticleView extends ItemView {
 				};
 			}
 		}
-		if (marks.length === 0) {
-			console.log(
-				`[ReadLens] 词「${word}」没有高亮元素;` +
-					(range ? "已记录区间,排布时用最新索引兜底定位" : "文中找不到该词,只有卡片")
-			);
-		}
 		this.anchors.push({
 			id,
 			kind: "vocab",
@@ -1353,18 +1373,9 @@ export class ArticleView extends ItemView {
 		const already = this.canvasWords.has(wordKey);
 		const addBtn = this.iconAction(tools, already ? "check" : "plus", "加入生词本", "read-lens-al-card__add");
 		if (already) addBtn.addClass("is-added");
-		addBtn.addEventListener("click", async (ev) => {
+		addBtn.addEventListener("click", (ev) => {
 			ev.stopPropagation();
-			if (!v) return;
-			if (this.canvasWords.has(wordKey)) {
-				new Notice(`${wordKey} 已在生词本里`);
-				return;
-			}
-			await this.plugin.addArticleWordToCanvas(v, this.sourcePath);
-			this.canvasWords.add(wordKey);
-			const iconSpan = addBtn.querySelector(".read-lens-btn__icon");
-			if (iconSpan) setIcon(iconSpan as HTMLElement, "check");
-			addBtn.addClass("is-added");
+			void this.addWordToCanvas(v, addBtn, wordKey);
 		});
 		const masterBtn = this.iconAction(
 			tools,
@@ -1542,12 +1553,6 @@ export class ArticleView extends ItemView {
 		}
 
 		measured.sort((x, y) => x.geom!.top - y.geom!.top);
-		if (unmeasured.length > 0) {
-			console.warn(
-				`[ReadLens] ${unmeasured.length} 个锚点测不到位置,已改为顺延排布:`,
-				unmeasured.map((a) => a.text.slice(0, 30))
-			);
-		}
 
 		// 2) 分组排布:一组 = 父卡片(难点/独立词) + 它的句中词卡片
 		const parents = [...measured, ...unmeasured];
@@ -1575,7 +1580,7 @@ export class ArticleView extends ItemView {
 		parents.forEach((p, i) => {
 			const lay = layouts[i];
 			if (p.card) {
-				p.card.style.top = `${lay.parentTop}px`;
+				p.card.setCssProps({ "top": `${lay.parentTop}px` });
 				maxBottom = Math.max(maxBottom, lay.parentTop + (p.card.offsetHeight || 0));
 			}
 			// 句中词:同一列,紧跟父卡片下方(缩进由 CSS 处理)
@@ -1584,21 +1589,20 @@ export class ArticleView extends ItemView {
 			);
 			kids.forEach((k, ki) => {
 				if (!k.card) return;
-				k.card.style.top = `${lay.childTops[ki]}px`;
+				k.card.setCssProps({ "top": `${lay.childTops[ki]}px` });
 				maxBottom = Math.max(maxBottom, lay.childTops[ki] + (k.card.offsetHeight || 0));
 			});
 			// 「展开其余 / 收起」按钮排在子卡片之后
 			if (p.toggleEl) {
 				const ti = kids.length;
-				p.toggleEl.style.top = `${lay.childTops[ti]}px`;
+				p.toggleEl.setCssProps({ "top": `${lay.childTops[ti]}px` });
 				maxBottom = Math.max(
 					maxBottom,
 					lay.childTops[ti] + (p.toggleEl.offsetHeight || 0)
 				);
 			}
 		});
-		this.rightEl.style.minHeight = `${maxBottom}px`;
-
+		this.rightEl.setCssProps({ "min-height": `${maxBottom}px` });
 		// 3) 连线
 		const w = this.innerEl.scrollWidth;
 		const h = Math.max(this.innerEl.scrollHeight, maxBottom) + 40;
@@ -1618,7 +1622,7 @@ export class ArticleView extends ItemView {
 				? connectorPath(p.geom.right, p.geom.centerY, cardLeft, cardCenterY)
 				: connectorPath(leftColRight, cardCenterY, cardLeft, cardCenterY);
 			if (!p.path) {
-				const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+				const path = createSvg("path");
 				path.addClass("read-lens-article__line");
 				if (p.kind === "vocab") path.addClass("read-lens-article__line--vocab");
 				if (p.kind === "difficult") path.addClass("read-lens-article__line--difficult");
@@ -1641,7 +1645,7 @@ export class ArticleView extends ItemView {
 					const kLeft = kRect.left - innerRect.left;
 					const kd = connectorPathVertical(cardLeft, parentBottom, kLeft, kTop);
 					if (!k.path) {
-						const kp = document.createElementNS("http://www.w3.org/2000/svg", "path");
+						const kp = createSvg("path");
 						kp.addClass("read-lens-article__line");
 						kp.addClass("read-lens-article__line--child");
 						this.svgEl.appendChild(kp);

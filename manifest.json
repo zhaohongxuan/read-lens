@@ -3,8 +3,8 @@
 	"name": "ReadLens",
 	"version": "0.1.0",
 	"minAppVersion": "1.4.0",
-	"description": "Read English in Obsidian with a selection card: key vocabulary (offline ECDICT), context-aware sentence analysis via LLM, and a Canvas vocabulary notebook.",
-	"author": "",
+	"description": "Read English with a two-column reading view: key vocabulary from an offline dictionary, context-aware sentence analysis via LLM, a card-based reading library, and a Canvas vocabulary notebook.",
+	"author": "zhaohongxuan",
 	"authorUrl": "",
 	"isDesktopOnly": false
 }

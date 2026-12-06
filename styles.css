@@ -1314,3 +1314,14 @@ body.theme-dark .read-lens-article--hl-dashed .read-lens-al-hl--strong.is-active
 	height: 100%;
 	display: block;
 }
+
+/* ================= lint 友好:静态样式改用 class ================= */
+.read-lens-hidden {
+	display: none !important;
+}
+.read-lens-popover--measuring {
+	visibility: hidden;
+}
+.read-lens-popover--resized {
+	max-height: none;
+}

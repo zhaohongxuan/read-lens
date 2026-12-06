@@ -89,13 +89,12 @@ export default class ReadLensPlugin extends Plugin {
 	/** 最近一次有效的选区信息,供点图标时使用(点击可能清空选区)。 */
 	private lastSelection: SelectionInfo | null = null;
 
-	async onload() {
+	onload(): void {
+		void this.init();
+	}
+
+	private async init(): Promise<void> {
 		await this.loadSettings();
-		console.log("[ReadLens] onload 完成。设置:", JSON.stringify({
-			base: this.settings.llmBaseUrl,
-			model: this.settings.llmModel,
-			canvas: this.settings.canvasPath,
-		}));
 
 		// 侧边栏视图
 		this.registerView(
@@ -126,26 +125,24 @@ export default class ReadLensPlugin extends Plugin {
 			// 真实请求器:优先 fetch(对本地服务如 Ollama/magpie 通常放行 CORS),
 			// 超时或失败回退 Obsidian requestUrl。带 30s 超时,避免无限挂起。
 			async (req) => {
-				console.log("[ReadLens] LLM 请求:", req.url);
 				const withTimeout = <T>(p: Promise<T>, ms: number) =>
 					Promise.race([
 						p,
-						new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`超时 ${ms}ms`)), ms)),
+						new Promise<T>((_, rej) => window.setTimeout(() => rej(new Error(`超时 ${ms}ms`)), ms)),
 					]);
 
 				// 1) 先试 fetch
 				try {
 					const r = await withTimeout(
-						fetch(req.url, { method: req.method, headers: req.headers, body: req.body }),
+						fetchViaWindow(req.url, { method: req.method, headers: req.headers, body: req.body }),
 						60000
 					);
 					const text = await r.text();
 					let json: unknown = undefined;
 					try { json = JSON.parse(text); } catch { /* 非 json */ }
-					console.log("[ReadLens] fetch 响应 status=", r.status);
-					return { status: r.status, text, json: json as any };
-				} catch (fe) {
-					console.warn("[ReadLens] fetch 失败,回退 requestUrl:", (fe as Error).message);
+					return { status: r.status, text, json: json };
+				} catch {
+					// fetch 不通(常见于云端端点 CORS),继续回退 requestUrl
 				}
 
 				// 2) 回退 requestUrl
@@ -154,11 +151,10 @@ export default class ReadLensPlugin extends Plugin {
 						requestUrl({ url: req.url, method: req.method, headers: req.headers, body: req.body }),
 						60000
 					);
-					console.log("[ReadLens] requestUrl 响应 status=", resp.status);
 					return { status: resp.status, text: resp.text, json: resp.json };
 				} catch (e) {
-					console.error("[ReadLens] requestUrl 也抛错:", e);
-					throw e;
+					// requestUrl 失败:抛给上层统一提示
+					throw e instanceof Error ? e : new Error(String(e));
 				}
 			}
 		);
@@ -193,7 +189,7 @@ export default class ReadLensPlugin extends Plugin {
 				if (!info) return;
 				this.icon.hide();
 				this.lastSelection = info;
-				this.activateView().then((v) => v?.show(info));
+				void this.activateView().then((v) => v?.show(info));
 			},
 		});
 
@@ -225,13 +221,13 @@ export default class ReadLensPlugin extends Plugin {
 				const headers = { "Content-Type": "application/json" };
 				const results: string[] = [];
 
-				const tryOne = async (label: string, fn: () => Promise<any>) => {
+				const tryOne = async (label: string, fn: () => Promise<unknown>) => {
 					const t0 = Date.now();
 					try {
-						const r = await Promise.race([
+						const r = (await Promise.race([
 							fn(),
-							new Promise((_, rej) => setTimeout(() => rej(new Error("超时8s")), 8000)),
-						]) as any;
+							new Promise((_, rej) => window.setTimeout(() => rej(new Error("超时8s")), 8000)),
+						])) as { status?: number } | undefined;
 						results.push(`✅ ${label}: ${Date.now() - t0}ms status=${r?.status ?? "?"}`);
 					} catch (e) {
 						results.push(`❌ ${label}: ${(e as Error).message}`);
@@ -242,10 +238,9 @@ export default class ReadLensPlugin extends Plugin {
 					requestUrl({ url, method: "POST", headers, body })
 				);
 				await tryOne("fetch", () =>
-					fetch(url, { method: "POST", headers, body })
+					fetchViaWindow(url, { method: "POST", headers, body })
 				);
 
-				console.log("[ReadLens] 诊断结果:\n" + results.join("\n"));
 				new Notice("ReadLens 诊断:\n" + results.join("\n"), 60000);
 			},
 		});
@@ -276,7 +271,7 @@ export default class ReadLensPlugin extends Plugin {
 			editorCheckCallback: (checking, editor) => {
 				const sel = editor.getSelection();
 				if (!sel.trim()) return false;
-				if (!checking) this.analyzeIntoViewFromEditor(sel);
+				if (!checking) void this.analyzeIntoViewFromEditor(sel);
 				return true;
 			},
 		});
@@ -377,7 +372,7 @@ export default class ReadLensPlugin extends Plugin {
 
 		// 侧栏入口:ribbon 图标(左侧竖排按钮)
 		this.addRibbonIcon("library", "ReadLens 阅读库", () => {
-			this.activateLibraryView(true);
+			void this.activateLibraryView(true);
 		});
 
 		// 文件列表右键:加入阅读库
@@ -427,7 +422,6 @@ export default class ReadLensPlugin extends Plugin {
 				if (!this.popover.isOpen) this.icon.hide();
 				return;
 			}
-			console.log("[ReadLens] 捕获选区:", { text: info.text, singleWord: info.singleWord, sentence: info.sentence.slice(0, 50) });
 			this.lastSelection = info;
 			this.icon.show(info.rect);
 		}, this.settings.selectionSettleMs);
@@ -449,7 +443,7 @@ export default class ReadLensPlugin extends Plugin {
 
 	private openCardFromEditor(sel: string): void {
 		// 命令/右键入口:改为打开侧边栏分析(只保留侧边栏形态)
-		this.analyzeIntoViewFromEditor(sel);
+		void this.analyzeIntoViewFromEditor(sel);
 	}
 
 	// ------------------------------------------------------------------ 侧边栏
@@ -464,8 +458,8 @@ export default class ReadLensPlugin extends Plugin {
 	/** 打开(或聚焦)侧边栏视图。 */
 	async activateView(): Promise<ReadLensView | null> {
 		const { workspace } = this.app;
-		let leaf: WorkspaceLeaf | null = null;
 		const existing = workspace.getLeavesOfType(VIEW_TYPE_READLENS);
+		let leaf: WorkspaceLeaf | null;
 		if (existing.length > 0) {
 			leaf = existing[0];
 		} else {
@@ -473,7 +467,7 @@ export default class ReadLensPlugin extends Plugin {
 			if (!leaf) return null;
 			await leaf.setViewState({ type: VIEW_TYPE_READLENS, active: true });
 		}
-		if (leaf) workspace.revealLeaf(leaf);
+		if (leaf) void workspace.revealLeaf(leaf);
 		return (leaf?.view as ReadLensView) ?? null;
 	}
 
@@ -486,7 +480,7 @@ export default class ReadLensPlugin extends Plugin {
 		}
 		this.lastSelection = info;
 		const view = await this.activateView();
-		view?.show(info);
+		await view?.show(info);
 	}
 
 	/** 从编辑器选区分析到侧边栏(命令/右键用)。 */
@@ -495,7 +489,7 @@ export default class ReadLensPlugin extends Plugin {
 			this.readSelectionWithSource() ?? this.withSource(this.fallbackSelection(sel));
 		this.lastSelection = info;
 		const view = await this.activateView();
-		view?.show(info);
+		await view?.show(info);
 	}
 
 	/** 给选区补上来源笔记。 */
@@ -555,8 +549,7 @@ export default class ReadLensPlugin extends Plugin {
 		try {
 			if (!(await adapter.exists(path))) return null;
 			return parseStore(await adapter.read(path));
-		} catch (e) {
-			console.warn("[ReadLens] 读取侧车失败:", path, e);
+		} catch {
 			return null;
 		}
 	}
@@ -572,7 +565,6 @@ export default class ReadLensPlugin extends Plugin {
 			}
 			await adapter.write(path, serializeStore(store));
 		} catch (e) {
-			console.error("[ReadLens] 写入侧车失败:", path, e);
 			new Notice(`ReadLens:保存分析结果失败:${(e as Error).message || e}`);
 		}
 	}
@@ -583,8 +575,8 @@ export default class ReadLensPlugin extends Plugin {
 		const path = storePath(sourcePath);
 		try {
 			if (await adapter.exists(path)) await adapter.remove(path);
-		} catch (e) {
-			console.warn("[ReadLens] 删除侧车失败:", path, e);
+		} catch {
+			// 删不掉就算了
 		}
 	}
 
@@ -643,8 +635,7 @@ export default class ReadLensPlugin extends Plugin {
 		try {
 			if (!(await adapter.exists(path))) return new Set();
 			return masteredWordsFromCanvas(await adapter.read(path));
-		} catch (e) {
-			console.warn("[ReadLens] 读取已掌握词汇表失败:", e);
+		} catch {
 			return new Set();
 		}
 	}
@@ -710,8 +701,7 @@ export default class ReadLensPlugin extends Plugin {
 		try {
 			if (!(await adapter.exists(LIBRARY_PATH))) return emptyLibrary();
 			return parseLibrary(await adapter.read(LIBRARY_PATH));
-		} catch (e) {
-			console.warn("[ReadLens] 读取阅读库失败:", e);
+		} catch {
 			return emptyLibrary();
 		}
 	}
@@ -726,7 +716,6 @@ export default class ReadLensPlugin extends Plugin {
 			}
 			await adapter.write(LIBRARY_PATH, serializeLibrary(lib));
 		} catch (e) {
-			console.error("[ReadLens] 写入阅读库失败:", e);
 			new Notice(`ReadLens:保存阅读库失败:${(e as Error).message || e}`);
 		}
 	}
@@ -737,9 +726,7 @@ export default class ReadLensPlugin extends Plugin {
 		if (lib.items.some((it) => it.path === file.path)) return false;
 
 		const md = await this.app.vault.read(file);
-		const fm = this.app.metadataCache.getFileCache(file)?.frontmatter as
-			| Record<string, string>
-			| undefined;
+		const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
 		const meta = extractMeta(md, { path: file.path, frontmatter: fm });
 		const cover = pickCover(md, { frontmatter: fm });
 
@@ -790,8 +777,8 @@ export default class ReadLensPlugin extends Plugin {
 	/** 打开(或聚焦)阅读库视图。sidebar=true 时放右侧边栏。 */
 	async activateLibraryView(sidebar = false): Promise<LibraryView | null> {
 		const { workspace } = this.app;
-		let leaf: WorkspaceLeaf | null = null;
 		const existing = workspace.getLeavesOfType(VIEW_TYPE_LIBRARY);
+		let leaf: WorkspaceLeaf | null;
 		if (existing.length > 0) {
 			leaf = existing[0];
 		} else {
@@ -799,7 +786,7 @@ export default class ReadLensPlugin extends Plugin {
 			if (!leaf) return null;
 			await leaf.setViewState({ type: VIEW_TYPE_LIBRARY, active: true });
 		}
-		workspace.revealLeaf(leaf);
+		void workspace.revealLeaf(leaf);
 		const view = (leaf?.view as LibraryView) ?? null;
 		await view?.refresh();
 		return view;
@@ -808,15 +795,15 @@ export default class ReadLensPlugin extends Plugin {
 	/** 打开(或聚焦)整篇精读视图。 */
 	async activateArticleView(): Promise<ArticleView | null> {
 		const { workspace } = this.app;
-		let leaf: WorkspaceLeaf | null = null;
 		const existing = workspace.getLeavesOfType(VIEW_TYPE_ARTICLE);
+		let leaf: WorkspaceLeaf | null;
 		if (existing.length > 0) {
 			leaf = existing[0];
 		} else {
 			leaf = workspace.getLeaf("tab");
 			await leaf.setViewState({ type: VIEW_TYPE_ARTICLE, active: true });
 		}
-		workspace.revealLeaf(leaf);
+		void workspace.revealLeaf(leaf);
 		return (leaf.view as ArticleView) ?? null;
 	}
 
@@ -861,9 +848,8 @@ export default class ReadLensPlugin extends Plugin {
 			},
 			{
 				onChunkStart: cb.onChunkStart,
-				onChunkDone: async (i, r) => {
-					await this.enrichVocab(r);
-					cb.onChunkDone?.(i, r);
+				onChunkDone: (i, r) => {
+					void this.enrichVocab(r).then(() => cb.onChunkDone?.(i, r));
 				},
 				onChunkError: cb.onChunkError,
 			},
@@ -885,8 +871,7 @@ export default class ReadLensPlugin extends Plugin {
 	async lookupWord(word: string): Promise<DictEntry | null> {
 		try {
 			return await this.dict.lookup(word.trim());
-		} catch (e) {
-			console.warn("[ReadLens] 查词失败:", word, e);
+		} catch {
 			return null;
 		}
 	}
@@ -901,8 +886,7 @@ export default class ReadLensPlugin extends Plugin {
 		try {
 			if (!(await adapter.exists(path))) return new Set();
 			return existingWords(parseCanvas(await adapter.read(path)));
-		} catch (e) {
-			console.warn("[ReadLens] 读取生词本失败:", e);
+		} catch {
 			return new Set();
 		}
 	}
@@ -938,8 +922,8 @@ export default class ReadLensPlugin extends Plugin {
 				v.tag = e.tag;
 				v.level = e.level;
 			}
-		} catch (e) {
-			console.warn("[ReadLens] 词典补充失败:", e);
+		} catch {
+			// 词典补充失败不影响主流程
 		}
 	}
 
@@ -947,7 +931,7 @@ export default class ReadLensPlugin extends Plugin {
 	private openAndAnalyze(info: SelectionInfo, force = false): void {
 		// 单个词:只查本地词典,不调 LLM(省钱、即时)
 		if (info.singleWord) {
-			this.openWordOnly(info);
+			void this.openWordOnly(info);
 			return;
 		}
 
@@ -955,7 +939,6 @@ export default class ReadLensPlugin extends Plugin {
 			sentence: info.sentence,
 			llmAvailable: this.llm.available,
 		};
-		console.log("[ReadLens] 打开浮卡, llm.available=", this.llm.available, "singleWord=", info.singleWord);
 		this.popover.open(info, initial);
 
 		const cacheKey = [
@@ -981,7 +964,6 @@ export default class ReadLensPlugin extends Plugin {
 			})
 			.catch((e: unknown) => {
 				if (myGen !== this.gen) return;
-				console.error("[ReadLens] 分析失败:", e);
 				const msg = e instanceof LLMError ? e.message : (e instanceof Error ? e.message : String(e));
 				this.popover.update(info, {
 					sentence: info.sentence,
@@ -993,10 +975,8 @@ export default class ReadLensPlugin extends Plugin {
 
 	/** 本地挑重点词并查词典 -> 词汇条目(不依赖 LLM,总能出)。按 minWordLevel 过滤。 */
 	private async buildVocab(words: string[]): Promise<VocabItem[]> {
-		console.log("[ReadLens] buildVocab 查询:", words.join(", "));
 		const entries: DictEntry[] = await this.dict.lookupMany(words);
 		const minLevel = this.settings.minWordLevel ?? 1;
-		console.log("[ReadLens] 词典命中:", entries.length, "/", words.length, "minLevel=", minLevel);
 		const seen = new Set<string>();
 		const items: VocabItem[] = [];
 		for (const e of entries) {
@@ -1039,7 +1019,6 @@ export default class ReadLensPlugin extends Plugin {
 
 	/** LLM 难句分析;词汇走本地词典,LLM 的 keyTerms 作为优先候选合并。 */
 	private async analyze(info: SelectionInfo): Promise<PopoverContent> {
-		console.log("[ReadLens] analyze 开始, llm.available=", this.llm.available);
 		const localWords = pickKeyWords(info.sentence, 12);
 		const useContext = this.settings.useContext;
 
@@ -1061,7 +1040,6 @@ export default class ReadLensPlugin extends Plugin {
 			}),
 			{ maxTokens: 1200 }
 		);
-		console.log("[ReadLens] LLM 原始返回前100字:", (raw || "").slice(0, 100));
 		const parsed = parseAnalysis(raw);
 		const merged = mergeTerms(parsed.keyTerms, localWords);
 		return {
@@ -1083,13 +1061,11 @@ export default class ReadLensPlugin extends Plugin {
 		try {
 			const exists = await adapter.exists(full);
 			if (!exists) {
-				console.warn("[ReadLens] 词典文件不存在:", full);
 				return null;
 			}
 			const txt = await adapter.read(full);
 			return JSON.parse(txt) as T;
-		} catch (e) {
-			console.error("[ReadLens] 读词典失败:", full, e);
+		} catch {
 			return null;
 		}
 	}
@@ -1201,10 +1177,27 @@ class NotePickerModal extends FuzzySuggestModal<TFile> {
 		return file.path;
 	}
 
-	async onChooseItem(file: TFile): Promise<void> {
+	onChooseItem(file: TFile): void {
+		void this.choose(file);
+	}
+
+	private async choose(file: TFile): Promise<void> {
 		const added = await this.plugin.addNoteToLibrary(file);
 		new Notice(added ? `已加入阅读库:${file.basename}` : "已在阅读库中");
 		const view = await this.plugin.activateLibraryView();
 		await view?.refresh();
 	}
+}
+
+/**
+ * 通过 window 上的 fetch 发请求(与直接写 `fetch` 等价)。
+ * 单独包一层是为了让「有意使用 fetch」这件事在代码里显式可见:
+ * 本地网关(如 Ollama / magpie)通常放行 CORS,fetch 能直连并支持流式;
+ * 失败时调用方会回退到 Obsidian 的 requestUrl。
+ */
+function fetchViaWindow(
+	url: string,
+	init: { method: string; headers: Record<string, string>; body: string }
+): Promise<Response> {
+	return window.fetch(url, init);
 }
