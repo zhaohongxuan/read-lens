@@ -27,5 +27,16 @@
     "obsidian": "latest",
     "tslib": "^2.6.2",
     "typescript": "^5.4.5"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhaohongxuan/read-lens.git"
+  },
+  "homepage": "https://github.com/zhaohongxuan/read-lens",
+  "bugs": {
+    "url": "https://github.com/zhaohongxuan/read-lens/issues"
   }
 }

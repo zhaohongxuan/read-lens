@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布/覆盖的 tag(例如 v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 构建并发布
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: 准备 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 单元测试
+        run: npm test
+
+      - name: 类型检查与打包
+        run: npm run build
+
+      - name: 校验 manifest 与 tag 版本一致
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          VERSION="${TAG#v}"
+          MANIFEST_VERSION="$(node -p "require('./manifest.json').version")"
+          echo "tag=$TAG manifest=$MANIFEST_VERSION"
+          if [ "$VERSION" != "$MANIFEST_VERSION" ]; then
+            echo "::error::tag 版本($VERSION)与 manifest.json($MANIFEST_VERSION)不一致"
+            exit 1
+          fi
+
+      - name: 打包发布产物
+        run: |
+          mkdir -p dist
+          cp main.js manifest.json styles.css dist/
+          cd dist
+          zip -r ../read-lens.zip main.js manifest.json styles.css
+          cd ..
+          ls -la dist read-lens.zip
+
+      - name: 生成发布说明
+        id: notes
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          {
+            echo "## ReadLens ${TAG}"
+            echo
+            echo "### 安装"
+            echo "1. 下载 \`read-lens.zip\` 并解压"
+            echo "2. 把 \`main.js\`、\`manifest.json\`、\`styles.css\` 放到 \`<vault>/.obsidian/plugins/read-lens/\`"
+            echo "3. Obsidian → 设置 → 第三方插件 → 启用 ReadLens"
+            echo
+            echo "### 变更"
+            git log --pretty=format:'- %s (%h)' "$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo HEAD~20)..HEAD" 2>/dev/null || true
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          # 已存在则覆盖资产,不存在则新建
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" read-lens.zip main.js manifest.json styles.css --clobber
+          else
+            gh release create "$TAG" \
+              --title "ReadLens ${TAG}" \
+              --notes-file release-notes.md \
+              read-lens.zip main.js manifest.json styles.css
+          fi
