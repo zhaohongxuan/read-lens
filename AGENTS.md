@@ -5,146 +5,161 @@ This file provides guidance to AI coding agents working with code in this reposi
 ## Overview
 
 **ReadLens** (`read-lens`) is an Obsidian plugin for reading English inside Obsidian.
-Select an English sentence in a note → a floating card appears with:
 
-- **语境解读 / 结构 / 语法点** — LLM (OpenAI-compatible) analysis that explains the
-  sentence **in its surrounding context**, not a mechanical translation.
-- **重点词汇** — key vocabulary extracted offline and looked up locally in an
-  ECDICT dictionary (phonetic, POS, Chinese definition).
-- **翻译** — fluent Chinese translation.
-- Each word can be added to a **Canvas vocabulary notebook** (`.canvas`), one
-  card node per word, de-duplicated, laid out on a grid.
+Three surfaces:
 
-Design intent (mirrors the referenced `wordfolio-obsidian` but is a *reading
-assistant*, not a dictionary/reviewer): selection is a deliberate action, so the
-card is **sticky** (only closes on outside click / Esc); a small lens button
-appears first so reading is not interrupted. Hover lookup is intentionally NOT
-implemented in this version.
+1. **整篇文章精读(双栏)** —— 左栏原文 + 高亮,右栏讲解卡片,曲线连接。
+   难点句讲解来自 LLM,重点词释义来自本地 ECDICT 词典。
+2. **阅读库 Gallery** —— 手动加入想读的文章,卡片墙展示(封面/状态/统计),点卡片进精读。
+3. **词汇管理** —— 生词本与「已掌握词汇表」都存成 **Obsidian Canvas**。
+
+另有:选中一句的**浮卡/侧边栏**分析面板(翻译、难点讲解、重点词)。
+
+设计意图(参考 `wordfolio-obsidian` 但定位不同):ReadLens 是**阅读助手**,不是词典+复习工具。
+核心原则:**中文不侵入原文**,讲解全部放右侧卡片,用连线关联,最大限度不打扰阅读。
 
 ## Build & Development Commands
 
 ```bash
-npm install            # install deps
-npm run dev            # esbuild watch -> main.js
-npm run build          # tsc typecheck + esbuild production bundle -> main.js
-npm run build:dict     # build offline dictionary shards from vendor/ -> dict/
-npm run deploy         # build + copy into vault + register in community-plugins.json
-npm test               # node --test over test/*.test.mjs
+npm install         # 安装依赖
+npm run dev         # esbuild watch → main.js
+npm run build       # tsc 类型检查 + esbuild 打包 → main.js
+npm test            # node --test 跑全部单测(340+)
+npm run build:dict  # 可选:从 vendor/ 构建离线词典分片 → dict/
+npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
 ```
 
-- Deploy target vault defaults to the main iCloud vault. Override with
-  `node tools/deploy.mjs --vault "/path/to/vault"` or `READ_LENS_VAULT`.
-- The offline dictionary (`dict/`, ~48 MB, 27 letter shards) is produced by
-  `tools/build-dict.mjs` from `vendor/ecdict.csv` + `vendor/lemma.en.txt`
-  (downloaded from https://github.com/skywind3000/ECDICT). `deploy` copies it
-  into the plugin folder; without it, vocabulary shows bare words only.
+- Node 要求 **≥ 20**(CI 用 20.x / 22.x 矩阵)。
+- `deploy` 默认目标是主 iCloud vault;用 `--vault "/path"` 或 `READ_LENS_VAULT` 覆盖。
+- `deploy` 会把本地 `dict/` 一起拷进插件目录;**没有 `dict/` 也没关系**——插件首次启动会自动下载(见下)。
+
+## 发布与版本约定(重要)
+
+- **release tag 必须与 `manifest.json` 的 `version` 完全一致,不带 `v` 前缀**:
+  正确 `0.2.0`,错误 `v0.2.0`。
+  这是 **Obsidian 社区插件目录的硬性要求**——它按 manifest 版本去找同名 tag 的 release,
+  带前缀会扫不到(踩过:首次提交时发了 `v0.1.0`,被拒)。
+- release 资产必须包含:`main.js`、`manifest.json`、`styles.css`(可额外带 zip)。
+- 发布说明由 `CHANGELOG.md` 中对应版本章节生成(workflow 自动提取;取不到才回退 git log)。
+- 发版流程:
+
+```bash
+# 1. 改 manifest.json 与 package.json 的 version
+# 2. 在 CHANGELOG.md 顶部加 ## [0.2.0] 章节
+git commit -am "chore: release 0.2.0"
+git tag 0.2.0
+git push origin main --tags
+```
+
+- `.github/workflows/release.yml` 同时匹配 `v*` 与纯版本号 tag(校验步骤会去掉 `v` 前缀),
+  并校验 tag 与 manifest 一致,不一致直接失败。
+- 仓库公开;`docs/social/` 是给小红书等平台用的分享图(HTML 源 + 渲染好的 PNG),**图内不放外链**。
+
+## 离线词典与自动下载
+
+- 词典数据 **不进插件包**:`dict/`(约 56MB,27 个分片 + `_lemma.json` + `_meta.json`)由
+  `tools/build-dict.mjs` 从 `vendor/ecdict.csv` + `vendor/lemma.en.txt` 构建。
+- **发布形态**:打成 zip 放在独立的 GitHub Release(tag `dict-v1`,约 17MB):
+  `https://github.com/zhaohongxuan/read-lens/releases/download/dict-v1/dict.zip`
+- **运行时**:`src/dict-download.ts` 负责首次启动自动下载 → `fflate` 解压 → 写入
+  `<pluginDir>/dict/` → 校验 `_meta.json`。
+  - 用 Obsidian `requestUrl`(主进程请求,不受 CORS 限制)。
+  - 下载失败时插件**仍可用**,只是重点词没有音标/释义;可随时重新下载。
+  - 也在设置页与命令面板提供「下载/修复离线词典」。
+- `src/dict.ts` 通过注入的 loader 读分片,所以它本身可单测;真实文件读取在 `main.ts` 的 `readJson`。
+- 词典来源:[ECDICT](https://github.com/skywind3000/ECDICT)(MIT),仓库不分发,需自行下载构建。
 
 ## Architecture
 
 ```
 src/
-  main.ts          Plugin entry. Wires selection → lens icon → popover → LLM/dict.
-  settings.ts      Settings interface, DEFAULT_SETTINGS, settings tab.
-  selection.ts     (pure, DOM-only) Capture selection, note-content whitelist,
-                   sentence-boundary split, context-before/after extraction.
-  trigger-icon.ts  Small lens button beside the selection.
-  popover.ts       Sticky floating card; renders sections in sectionOrder.
-  prompt.ts        (pure) SYSTEM prompt + user prompt builder + output parser.
-  llm.ts           OpenAI-compatible client via Obsidian requestUrl (CORS-free),
-                   serialized queue.
-  dict.ts          (pure w/ injected loaders) ECDICT shard lookup + lemma fallback.
-  tokenize.ts      (pure) tokenize, stopwords, pickKeyWords scoring, mergeTerms.
-  lemma.ts         (pure) irregular table + suffix rules → lemma candidates.
-  canvas.ts        (pure) canvas node text, grid layout, de-dup, addCardsToDoc.
+  main.ts            插件入口:命令、视图注册、各项能力接线、词典下载触发
+  settings.ts        设置接口 + 设置页
+  selection.ts       (纯) 选区捕获、正文白名单、句子边界、上下文
+  trigger-icon.ts    选区旁的小图标
+  popover.ts         浮卡(选中一句)
+  view.ts            侧边栏分析面板
+  view-types.ts      视图类型常量(避免视图互相 import 造成循环依赖)
+  llm.ts             OpenAI 兼容客户端(requestUrl,串行队列,可选 reasoning_effort)
+  dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
+  dict-download.ts   词典自动下载/解压/校验
+  canvas.ts          (纯) Canvas 生词本读写、网格排布、去重
+  tokenize.ts        (纯) 分词、停用词、重点词打分
+  lemma.ts           (纯) 词形还原候选
+  prompt.ts          (纯) 单句分析 prompt 与解析
+  article/           整篇精读(见下)
+  library/           阅读库(见下)
+test/                单测(纯逻辑 + jsdom 集成),helper.mjs 负责把 .ts 打成临时 mjs
+tools/               build-dict.mjs / deploy.mjs
+docs/                screenshots(README 用)、social(分享图)
 ```
 
-### Key design points
-
-- **Pure modules for testability.** `selection`, `prompt`, `tokenize`, `lemma`,
-  `canvas`, and the lookup logic of `dict` do not import `obsidian`; they are
-  unit-tested by bundling each `.ts` with esbuild into a temp `.mjs` and running
-  `node --test`. `dict.ts` takes shard/lemma loaders as injected functions; the
-  real file reader lives in `main.ts` (`readJson`).
-- **CORS-free LLM.** Always use Obsidian `requestUrl` (main-process request),
-  never browser `fetch`. Non-streaming is fine for one-sentence analysis.
-- **Context-aware analysis.** `selection.ts` grabs N sentences before/after
-  (`contextBefore`/`contextAfter` settings). `prompt.ts` feeds them to the LLM
-  and asks for a `### 语境解读` section first — the primary requirement.
-- **Vocabulary is local-first.** `pickKeyWords` proposes candidates without
-  spending tokens; `dict.lookupMany` enriches with phonetic/POS/meaning. LLM
-  `keyTerms` (if any) are merged ahead of local candidates via `mergeTerms`.
-- **Canvas is pure.** All layout/de-dup is in `canvas.ts`; `main.ts` only does
-  file I/O (`vault.process` atomic read-modify-write) and maps `VocabItem`→`VocabCard`.
-- **Ordering & caching.** Sections render in `settings.sectionOrder` (default
-  `context, structure, grammar, vocab, translation`). Analysis results cached by
-  `sentence + context + model`; a generation counter drops stale async results.
-
-### Testing
-
-Tests live in `test/*.test.mjs`, run with `npm test` (`node --test`). Each test
-bundles a specific `src/*.ts` via esbuild to a temp ESM file and imports it —
-mirroring the Journal-partner project's pattern. When adding pure logic, put it
-in a DOM/obsidian-free module and add a matching `test/<name>.test.mjs`.
-
-## Reference
-
-UI/UX patterns are inspired by https://github.com/fire-university/wordfolio-obsidian
-(compact em-based sizing, theme CSS variables, `background-secondary` card,
-icon chips). Do NOT copy its vocabulary-as-markdown / FSRS review model — this
-plugin stores vocabulary in a Canvas instead.
-
-## 整篇文章分析(`src/article/`)
-
-设计见 `DESIGN-article.md`。当前进度:**A1~A4 全部完成**(纯逻辑 / 双栏视图 / 侧车持久化与失效重算 / 本地词典弱高亮 + 设置项)。
+### 整篇文章分析(`src/article/`)
 
 | 文件 | 职责 | 单测 |
 | --- | --- | --- |
-| `article/chunk.ts` | markdown 归一化、段落切分、按词数分块、FNV 哈希 | `test/article-chunk.test.mjs` |
-| `article/anchor.ts` | quote 定位:归一化精确 → token 窗口模糊(阈值 0.7) | `test/article-anchor.test.mjs` |
-| `article/prompt.ts` | 整篇分析 prompt + 稳健 JSON 抽取(括号配平) | `test/article-prompt.test.mjs` |
-| `article/store.ts` | 侧车 JSON(`.readlens/<笔记>.json`)、按块哈希失效 | `test/article-store.test.mjs` |
-| `article/vocab.ts` | 全文弱高亮候选(本地词典 + 难度过滤,不调 LLM) | `test/article-vocab.test.mjs` |
-| `article/domtext.ts` | DOM 文本索引、高亮包裹计划、卡片排布、连线路径 | `test/article-domtext.test.mjs` |
-| `article/runner.ts` | 分块并发分析编排(失败隔离、取消、进度回调) | `test/article-runner.test.mjs` |
-| `article/view.ts` | 双栏 `ItemView`:渲染、高亮、卡片、SVG 连线 | `test/article-dom-integration.test.mjs`(jsdom) |
+| `chunk.ts` | markdown 归一化、段落切分、按词数分块、FNV 哈希 | `article-chunk.test.mjs` |
+| `anchor.ts` | quote 定位:归一化精确 → **LCS 模糊**(阈值 0.7) | `article-anchor.test.mjs` |
+| `prompt.ts` | 整篇分析 prompt + 稳健 JSON 抽取(括号配平) | `article-prompt.test.mjs` |
+| `store.ts` | 侧车 JSON、按块哈希失效、手动词/删除词/删除难点句 | `article-store.test.mjs` |
+| `vocab.ts` | 全文弱高亮候选(本地词典 + 难度过滤,不调 LLM) | `article-vocab.test.mjs` |
+| `domtext.ts` | DOM 文本索引、包裹计划、卡片排布、连线(含纵向) | `article-domtext.test.mjs` |
+| `tree.ts` | 句中词归属判定、分组排布(`childrenBelow`)、折叠上限 | `article-tree.test.mjs` |
+| `runner.ts` | 分块并发编排(失败隔离、取消、进度) | `article-runner.test.mjs` |
+| `view.ts` | 双栏 `ItemView`:渲染、高亮、卡片、连线、搜索、主题 | `article-dom-integration.test.mjs` |
 
 要点:
-- **归一化后再送 LLM**:去掉 markdown 语法(尤其 `[text](url)` → `text`),
-  这样模型返回的 quote 与渲染后的 DOM 文本一致。实测在原始 markdown 上定位只有 4/6,
-  归一化后 **6/6 精确命中**。
-- **分块**按段落边界,每块约 900 词(实测 ~3-6 s/块);超长段落先按句子拆。
-- **锚定在「送给 LLM 的同一份文本」上**做精确匹配,模糊仅作兜底。
-- **模糊匹配用 LCS 对齐**(允许两边跳词),不是逐位窗口比对 —— 逐位比对在
-  「开头被替换 / 多一个词」时会完全失效(实测踩过)。用最稀有 token 作锚定位候选窗口,
-  1.3 万词全文上平均 2.7ms/条。
-- **清除高亮必须解包 `<mark>`**(把子节点提出来再删 mark),直接 `mark.remove()`
-  会连原文一起删掉。
-- **先规划分块再分析**,进度条从一开始就有正确总数。
-- 侧车放 vault 内 `.readlens/`(可随 iCloud 同步);按分块哈希判断失效,只重算变动块。
-- 单篇上限 20,000 词;弱高亮默认开(淡色);暂不做 Canvas 导出。
-- **A3 缓存语义**:按分块哈希判断失效,只重算变动块;每块完成立刻合并写盘(取消不丢);
-  模型变更则全部重算;失败的块不算缓存,下次自动重试。
-- **A4 弱高亮**纯本地(词典 + 难度过滤),不调 LLM、不建卡片、不连线;实测 1.3 万词
-  全文 minLevel=3 时约 393 个词(每千词 29 个),耗时 ~4ms。
+- **归一化后再送 LLM**:去掉 markdown 语法(尤其 `[text](url)` → `text`),模型的 quote 才能与 DOM 文本对上。
+- **锚定在渲染后的 DOM 文本上**,精确优先,LCS 模糊兜底(允许两边跳词;逐位窗口比对会在
+  「开头被替换/多一个词」时完全失效——踩过)。
+- **先算全部区间,再按起点降序统一包裹**(splitText 会让后续偏移失效——踩过越界报错)。
+- **清除高亮必须解包 `<mark>`**,直接 `mark.remove()` 会把原文一起删掉。
+- **句子优先于单词**:落在难点句内的词不重复高亮,改为挂在该句下的子卡片(缩进 + 纵向连线)。
+- **取第一个可测位置**:第一次出现可能在不可见元素里(笔记顶部属性区、折叠块),
+  测不到就换下一个出现位置;都不行才退化为「只有卡片」。
+- **主题规则必须带主题类名**:选中态规则若不带 `.read-lens-article--hl-*`,
+  会被后面的主题默认规则覆盖(选中时不变深——踩过)。
+- 侧车放 vault 内 `.readlens/`(可随 iCloud 同步);按分块哈希失效,只重算变动块;
+  每块完成立刻写盘(取消不丢);模型变更整体失效;失败块下次自动重试。
 
-## 阅读库 Gallery(`src/library/`)
-
-设计见 `DESIGN-library.md`。当前进度:**L1~L4 全部完成**。
+### 阅读库(`src/library/`)
 
 | 文件 | 职责 | 单测 |
 | --- | --- | --- |
-| `library/frontmatter.ts` | 极简 frontmatter 解析(标量/列表),`getField` 容忍非字符串值 | `test/library-frontmatter.test.mjs` |
-| `library/cover.ts` | 封面优先级(手动 → frontmatter → 正文首张非噪音图)+ 降级渐变 | `test/library-cover.test.mjs` |
-| `library/meta.ts` | 标题/作者/来源/词数提取 | `test/library-meta.test.mjs` |
-| `library/index.ts` | 清单 `.readlens/library.json` 增删改、排序、失效检测 | `test/library-index.test.mjs` |
-| `library/status.ts` | 由侧车判定 未分析/部分/已分析 + 统计 + 筛选 | `test/library-status.test.mjs` |
-| `library/view.ts` | Gallery `ItemView`:卡片墙、16:9 封面、徽标、筛选排序 | `test/library-view-cover.test.mjs`(jsdom) |
+| `frontmatter.ts` | 极简 frontmatter 解析;`getField` **容忍非字符串值** | `library-frontmatter.test.mjs` |
+| `cover.ts` | 封面优先级(手动 → frontmatter → 正文首张非噪音图)+ 降级渐变 | `library-cover.test.mjs` |
+| `meta.ts` | 标题/作者/来源/词数;标题优先 H1 并跳过 References 等结构词 | `library-meta.test.mjs` |
+| `index.ts` | 清单 `.readlens/library.json` 增删改、排序、失效检测、上下篇 | `library-index.test.mjs` |
+| `status.ts` | 由侧车判定 未分析/部分/已分析 + 统计 + 筛选 | `library-status.test.mjs` |
+| `mastered.ts` | 已掌握词汇表(Canvas 读写) | `library-mastered.test.mjs` |
+| `view.ts` | Gallery `ItemView`:卡片墙、封面、徽标、筛选排序 | `library-view-cover.test.mjs` |
 
 要点:
 - **分析结果不重复存**:清单只存成员关系 + 展示元信息,状态与统计直接读侧车。
-- **封面**按 `手动 → frontmatter → 正文首张非噪音图 → 降级渐变` 取;远程图加载失败(`onerror`)
-  自动移除 img 露出渐变,不留白。噪音图靠 URL 特征过滤(icon/avatar/emoji/timeline_card_small/logo…)。
-- **标题提取**优先 H1,并跳过 References/Metadata 等结构性小标题(实测踩过)。
-- **`getField` 必须容忍非字符串**:运行时传入 Obsidian metadataCache 的 frontmatter,
-  值可能是数组/数字/对象,直接 `.trim()` 会抛异常。
-- 侧栏入口:ribbon 图标 + 命令「打开阅读库(侧边栏)」;Gallery 是 `ItemView`,可放主区域或右侧边栏。
+- **卡片高度不能被压缩**:网格用 `grid-auto-rows: max-content`,封面与信息区都 `flex: 0 0 auto`
+  (否则窄侧栏里标题/徽标会被 `overflow: hidden` 裁掉——踩过)。
+- 封面 16:9 用 `aspect-ratio` + `min-height` 兜底;远程图 `onerror` 时移除 img 露出渐变。
+- 「已添加 / 已掌握」状态以 **Canvas 生词本 / 已掌握表** 为准,不能只存内存(重开会丢——踩过)。
+
+### 通用约定
+
+- **纯逻辑与 Obsidian 依赖分离**:`selection` / `prompt` / `tokenize` / `lemma` / `canvas` /
+  `dict` / `article/*`(除 view) / `library/*`(除 view) 都不 import `obsidian`,便于单测。
+- **LLM 一律走 `requestUrl`**(主进程,免 CORS),不要用浏览器 `fetch`。
+- **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:
+  否则图标与文字按基线排,SVG 会偏高(踩过)。
+- 三个卡片按钮用**不同图标**区分:`+`→`check`(已加生词本)、`graduation-cap`(已掌握)、`x`(删除)。
+
+## Testing
+
+- `npm test` = `node --test test/*.test.mjs`。
+- 每个测试用 `test/helper.mjs` 把目标 `src/*.ts` 用 esbuild 打成临时 `.mjs` 再 import。
+- 需要 DOM 的用 **jsdom**(`article-dom-integration.test.mjs`、`library-view-cover.test.mjs`)。
+- 视图层无法在 CI 里点,所以**关键行为要有集成测试兜底**(包裹/解包、父子排布、选区换算、封面降级)。
+- CI:`.github/workflows/ci.yml`,push/PR 到 main 跑测试 + 构建(Node 20/22)。
+
+## Reference
+
+UI/UX 参考 https://github.com/fire-university/wordfolio-obsidian
+(紧凑 em 尺寸、主题 CSS 变量、图标 chip)。**不要**照搬它的「单词一个 md + FSRS 复习」——
+本插件的词汇存成 Canvas。
