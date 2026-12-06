@@ -1,5 +1,15 @@
 # ReadLens
 
+Read English inside Obsidian with a **two-column reading view**, a **card-based reading library (Gallery)**,
+and a **Canvas vocabulary notebook**.
+
+ReadLens is a reading assistant for English learners. Select a sentence and get an LLM explanation of
+what makes it hard and what it means in context; key words are looked up in an offline ECDICT dictionary
+(phonetic, POS, Chinese translation). Chinese explanations never intrude on the original text — they live
+in cards on the right, connected to the text by curves. Whole-article analysis renders a MarginNote-style
+two-column view, and vocabulary is stored as an Obsidian Canvas (one card per word). The offline dictionary
+(about 17 MB, 770k entries) is downloaded automatically on first launch.
+
 在 Obsidian 里读英文的插件：**整篇精读（双栏）+ 阅读库（Gallery）+ 生词本（Canvas）**。
 
 [![CI](https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml)
