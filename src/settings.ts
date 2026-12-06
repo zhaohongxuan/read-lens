@@ -47,6 +47,8 @@ export interface ReadLensSettings {
 	hideLlmToolbar: boolean;
 	/** 已掌握词汇表(黑名单)笔记路径 */
 	masteredPath: string;
+	/** 首次启动时自动下载离线词典 */
+	autoDownloadDict: boolean;
 	/** 高亮主题(难点句与重点词共用):fill=整段/整词高亮;underline=实线下划线;dashed=虚线下划线 */
 	vocabHighlightStyle: "fill" | "underline" | "dashed";
 
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	articleCardAnchorOffset: 40,
 	hideLlmToolbar: false,
 	masteredPath: "已掌握词汇.canvas",
+	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
 
 	useContext: false,
@@ -329,6 +332,33 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					if (!v) this.plugin.settings.sectionOrder = order.filter((x) => x !== "context");
 					await this.plugin.saveSettings();
 				})
+			);
+
+		containerEl.createEl("h3", { text: "离线词典" });
+
+		new Setting(containerEl)
+			.setName("首次启动自动下载")
+			.setDesc("词典约 17MB(解压后 56MB),下载后重点词才有音标与释义。关闭后可手动下载。")
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.autoDownloadDict).onChange(async (v) => {
+					this.plugin.settings.autoDownloadDict = v;
+					await this.plugin.saveSettings();
+				})
+			);
+
+		new Setting(containerEl)
+			.setName("下载 / 修复")
+			.setDesc("重新下载并覆盖本地词典(网络异常或词典损坏时使用)。")
+			.addButton((b) =>
+				b
+					.setButtonText("重新下载")
+					.onClick(async () => {
+						b.setDisabled(true);
+						b.setButtonText("下载中…");
+						await this.plugin.downloadDictionary(true);
+						b.setDisabled(false);
+						b.setButtonText("重新下载");
+					})
 			);
 
 		containerEl.createEl("h3", { text: "整篇文章分析" });

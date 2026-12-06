@@ -61,11 +61,15 @@ git push origin main --tags
   `tools/build-dict.mjs` 从 `vendor/ecdict.csv` + `vendor/lemma.en.txt` 构建。
 - **发布形态**:打成 zip 放在独立的 GitHub Release(tag `dict-v1`,约 17MB):
   `https://github.com/zhaohongxuan/read-lens/releases/download/dict-v1/dict.zip`
-- **运行时**:`src/dict-download.ts` 负责首次启动自动下载 → `fflate` 解压 → 写入
-  `<pluginDir>/dict/` → 校验 `_meta.json`。
-  - 用 Obsidian `requestUrl`(主进程请求,不受 CORS 限制)。
-  - 下载失败时插件**仍可用**,只是重点词没有音标/释义;可随时重新下载。
-  - 也在设置页与命令面板提供「下载/修复离线词典」。
+- **运行时**分两层:
+  - `src/dict-install.ts`(**纯逻辑,可单测**):`fflate` 解压 → 校验 `_meta.json` 与必需文件
+    → 写入 `<pluginDir>/dict/`。**先校验再落盘**,包不对就一个文件都不写。
+  - `src/dict-download.ts`(依赖 obsidian):`requestUrl` 下载字节 → 交给 install;
+    另有 `ensureDict` / `redownloadDict` 与 Notice 提示。
+  - 触发:`main.ts` 在 `onload` 里按 `settings.autoDownloadDict` 自动下载;
+    命令「下载/修复离线词典」与设置页按钮可手动触发。
+  - 下载失败时插件**仍可用**(重点词没有音标/释义),可随时重试。
+  - 实测:17MB 下载约 6s,解压安装约 0.5s,29 个文件 / 77 万词条。
 - `src/dict.ts` 通过注入的 loader 读分片,所以它本身可单测;真实文件读取在 `main.ts` 的 `readJson`。
 - 词典来源:[ECDICT](https://github.com/skywind3000/ECDICT)(MIT),仓库不分发,需自行下载构建。
 
@@ -82,7 +86,8 @@ src/
   view-types.ts      视图类型常量(避免视图互相 import 造成循环依赖)
   llm.ts             OpenAI 兼容客户端(requestUrl,串行队列,可选 reasoning_effort)
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
-  dict-download.ts   词典自动下载/解压/校验
+  dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘
+  dict-download.ts   词典下载(requestUrl)、ensure/redownload、Notice 提示
   canvas.ts          (纯) Canvas 生词本读写、网格排布、去重
   tokenize.ts        (纯) 分词、停用词、重点词打分
   lemma.ts           (纯) 词形还原候选
@@ -156,6 +161,7 @@ docs/                screenshots(README 用)、social(分享图)
 - 每个测试用 `test/helper.mjs` 把目标 `src/*.ts` 用 esbuild 打成临时 `.mjs` 再 import。
 - 需要 DOM 的用 **jsdom**(`article-dom-integration.test.mjs`、`library-view-cover.test.mjs`)。
 - 视图层无法在 CI 里点,所以**关键行为要有集成测试兜底**(包裹/解包、父子排布、选区换算、封面降级)。
+- `dict-install.test.mjs` 用 `fflate` 在 node 里造 zip,验证解压/校验/落盘/失败不写半截。
 - CI:`.github/workflows/ci.yml`,push/PR 到 main 跑测试 + 构建(Node 20/22)。
 
 ## Reference

@@ -26,6 +26,13 @@ import { pickKeyWords, mergeTerms } from "./tokenize";
 import { ReadLensView, VIEW_TYPE_READLENS } from "./view";
 import { ArticleView, VIEW_TYPE_ARTICLE } from "./article/view";
 import {
+	ensureDict,
+	redownloadDict,
+	isDictInstalled,
+	notify,
+	type DictHost,
+} from "./dict-download";
+import {
 	addItem,
 	emptyLibrary,
 	parseLibrary,
@@ -275,6 +282,15 @@ export default class ReadLensPlugin extends Plugin {
 		});
 
 		this.addCommand({
+			id: "download-dict",
+			name: "下载/修复离线词典",
+			icon: "download",
+			callback: () => {
+				void this.downloadDictionary(true);
+			},
+		});
+
+		this.addCommand({
 			id: "open-library",
 			name: "打开阅读库",
 			icon: "library",
@@ -383,6 +399,11 @@ export default class ReadLensPlugin extends Plugin {
 		);
 
 		this.addSettingTab(new ReadLensSettingTab(this.app, this));
+
+		// 首次启动:词典不存在则自动下载(可在设置里关掉)
+		if (this.settings.autoDownloadDict) {
+			void this.downloadDictionary(false);
+		}
 	}
 
 	onunload() {
@@ -564,6 +585,46 @@ export default class ReadLensPlugin extends Plugin {
 			if (await adapter.exists(path)) await adapter.remove(path);
 		} catch (e) {
 			console.warn("[ReadLens] 删除侧车失败:", path, e);
+		}
+	}
+
+	// ------------------------------------------------------------------ 离线词典
+
+	/** 词典安装位置(插件目录下的 dict/)。 */
+	private dictHost(): DictHost {
+		const dir =
+			this.manifest.dir ?? `${this.app.vault.configDir}/plugins/read-lens`;
+		return { adapter: this.app.vault.adapter, pluginDir: dir };
+	}
+
+	/**
+	 * 下载离线词典。
+	 * @param force true=强制重新下载(修复);false=已安装则跳过
+	 */
+	async downloadDictionary(force = false): Promise<void> {
+		const host = this.dictHost();
+		if (!force && (await isDictInstalled(host))) return;
+
+		notify(
+			force ? "正在重新下载离线词典(约 17MB)…" : "首次使用:正在下载离线词典(约 17MB)…",
+			8000
+		);
+		const r = force
+			? await redownloadDict(host, (m) => notify(m, 3000))
+			: await ensureDict(host, (m) => notify(m, 3000));
+
+		if (r.ok) {
+			notify(
+				r.alreadyInstalled
+					? "离线词典已就绪"
+					: `离线词典已安装:${r.files} 个分片 / ${r.words ?? "?"} 词条`,
+				5000
+			);
+		} else {
+			notify(
+				`离线词典下载失败:${r.error ?? "未知错误"}(不影响使用,重点词暂无音标释义;可稍后在设置里重试)`,
+				8000
+			);
 		}
 	}
 
