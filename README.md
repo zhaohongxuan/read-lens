@@ -152,14 +152,18 @@ tools/                 构建词典、部署脚本
 
 ```bash
 # 发版流程
-npm version 0.2.0 --no-git-tag-version   # 改版本号(同步 package.json / manifest.json)
-# 手动把 manifest.json 的 version 改成一致
-git commit -am "chore: release v0.2.0"
-git tag v0.2.0
-git push origin main --tags              # 触发 Release workflow
+# 1. 改 manifest.json 与 package.json 的 version(如 0.2.0)
+# 2. 在 CHANGELOG.md 顶部加 ## [0.2.0] 章节
+git commit -am "chore: release 0.2.0"
+git tag 0.2.0                     # 注意:tag 不要带 v 前缀
+git push origin main --tags       # 触发 Release workflow
 ```
 
-Release workflow 会校验 **tag 版本与 `manifest.json` 一致**，不一致直接失败。
+> ⚠️ **tag 必须与 `manifest.json` 的 version 完全一致**（`0.2.0`，不是 `v0.2.0`）——
+> 这是 Obsidian 社区插件目录的要求，否则插件无法被扫描和分发。
+
+Release workflow 会校验 tag 与 `manifest.json` 一致，不一致直接失败；
+发布说明自动取 `CHANGELOG.md` 中对应版本的章节。
 
 ---
 

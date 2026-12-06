@@ -3,6 +3,9 @@ name: Release
 on:
   push:
     tags:
+      # Obsidian 社区插件要求 release tag 与 manifest.json 版本完全一致(不带 v 前缀),
+      # 因此两种写法都触发;校验步骤会去掉可能存在的 v 前缀。
+      - "[0-9]+.[0-9]+.[0-9]+"
       - "v*"
   workflow_dispatch:
     inputs:
