@@ -3,6 +3,25 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0] - 2026-12-06
+
+### 新增
+
+- **离线词典首次启动自动下载**:词典(约 17MB / 77 万词条)不再随插件分发,首次启动自动
+  从 GitHub Release 下载、解压、校验后安装到插件目录;失败不影响使用,可随时重试
+- 设置页新增「离线词典」区块(自动下载开关 + 重新下载按钮),命令面板新增「下载/修复离线词典」
+- 新增 ESLint 配置(对齐 Obsidian 社区插件审核规则),`npm run lint` 0 error;CI 增加 lint 步骤
+
+### 修复
+
+- 修复大量 Obsidian 审核规则问题(静态样式、innerHTML、promise 处理、设置页标题、
+  console 日志、正则 lookbehind 等 80+ 项)
+- `manifest.json`:`description` 不再包含 "Obsidian",补齐 `author`
+
+### 变更
+
+- 依赖:`builtin-modules` → `node:module` 的 `builtinModules`
+
 ## [0.1.0] - 2026-12-06
 
 首个公开版本。
