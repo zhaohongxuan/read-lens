@@ -3,6 +3,15 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.1] - 2026-12-06
+
+### 修复
+
+- 修复双栏精读**连线错位**:卡片定位改由 CSS 变量驱动后,连线仍读取内联 `style.top`(已为空),
+  导致所有连线从顶部出发、挤成一束。改为按元素真实位置(`getBoundingClientRect`)计算
+- 修复社区扫描器报的三类问题:动态样式改用 CSS 自定义属性、去掉 `workspace.revealLeaf()`
+  (需 1.7.2,保持 minAppVersion 1.4.0)、设置页标题去掉插件名
+
 ## [0.2.0] - 2026-12-06
 
 ### 新增

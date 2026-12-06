@@ -1,6 +1,6 @@
 {
   "name": "read-lens",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "ReadLens — read English in Obsidian with a selection card: key vocabulary (offline ECDICT), context-aware sentence analysis (LLM), and a Canvas vocabulary notebook.",
   "main": "main.js",
   "scripts": {
