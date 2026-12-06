@@ -65,6 +65,8 @@ export default defineConfig([
 			"obsidianmd/no-static-styles-assignment": "error",
 			"obsidianmd/prefer-file-manager-trash-file": "error",
 			"obsidianmd/no-misused-promises": "error",
+			// 社区扫描器额外启用的几条(本地也开,避免提交后被打回)
+			"obsidianmd/settings-tab/no-problematic-settings-headings": "error",
 			"no-alert": "error",
 		},
 	},

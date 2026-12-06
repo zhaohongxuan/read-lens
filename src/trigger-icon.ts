@@ -23,8 +23,10 @@ export class TriggerIcon {
 		// 贴着选区右下方,留 4px。坐标按视口算(fixed 定位)。
 		const x = Math.min(rect.right + 4, window.innerWidth - 32);
 		const y = Math.min(rect.bottom + 4, window.innerHeight - 32);
-		this.el.setCssProps({ "left": `${Math.max(4, x)}px` });
-		this.el.setCssProps({ "top": `${Math.max(4, y)}px` });
+		this.el.setCssProps({
+			"--read-lens-left": `${Math.max(4, x)}px`,
+			"--read-lens-top": `${Math.max(4, y)}px`,
+		});
 		this.el.addClass("read-lens-trigger--visible");
 		this.visible = true;
 	}

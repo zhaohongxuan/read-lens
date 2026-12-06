@@ -395,8 +395,10 @@ export class Popover {
 			const onMove = (e: MouseEvent) => {
 				const left = Math.max(0, Math.min(startLeft + (e.clientX - startX), window.innerWidth - el.offsetWidth));
 				const top = Math.max(0, Math.min(startTop + (e.clientY - startY), window.innerHeight - 40));
-				el.setCssProps({ "left": `${left}px` });
-				el.setCssProps({ "top": `${top}px` });
+				el.setCssProps({
+					"--read-lens-left": `${left}px`,
+					"--read-lens-top": `${top}px`,
+				});
 				el.dataset.userMoved = "1";
 			};
 			const onUp = () => {

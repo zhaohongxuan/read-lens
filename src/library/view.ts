@@ -249,7 +249,10 @@ export class LibraryView extends ItemView {
 		// 封面(16:9)
 		const cover = card.createDiv({ cls: "read-lens-lib-card__cover" });
 		const fb = fallbackCover(title);
-		cover.setCssProps({ "background": `linear-gradient(135deg, ${fb.from}, ${fb.to})` });
+		cover.setCssProps({
+			"--read-lens-cover-from": fb.from,
+			"--read-lens-cover-to": fb.to,
+		});
 		cover.createDiv({ cls: "read-lens-lib-card__initial", text: fb.initial });
 
 		if (it.cover) {

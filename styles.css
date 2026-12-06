@@ -1325,3 +1325,37 @@ body.theme-dark .read-lens-article--hl-dashed .read-lens-al-hl--strong.is-active
 .read-lens-popover--resized {
 	max-height: none;
 }
+
+/* ================= 动态定位/尺寸:通过 CSS 自定义属性驱动 =================
+   组件用 setCssProps({ "--read-lens-xxx": ... }) 写入计算值,
+   这里把它们落到真实样式上(遵循 obsidianmd/no-static-styles-assignment)。 */
+
+/* 阅读视图:卡片纵向定位、右栏最小高度 */
+.read-lens-article__right .read-lens-al-card,
+.read-lens-article__right .read-lens-al-card__toggle {
+	top: var(--read-lens-top, 0);
+}
+.read-lens-article__right {
+	min-height: var(--read-lens-min-h, 1px);
+}
+
+/* 阅读库:封面渐变(颜色来自条目) */
+.read-lens-lib-card__cover {
+	background: linear-gradient(
+		135deg,
+		var(--read-lens-cover-from, #667eea),
+		var(--read-lens-cover-to, #764ba2)
+	);
+}
+
+/* 浮卡拖动 */
+.read-lens-popover {
+	left: var(--read-lens-left, unset);
+	top: var(--read-lens-top, unset);
+}
+
+/* 选区旁小图标 */
+.read-lens-trigger {
+	left: var(--read-lens-left, 0);
+	top: var(--read-lens-top, 0);
+}

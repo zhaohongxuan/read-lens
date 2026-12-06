@@ -1580,7 +1580,7 @@ export class ArticleView extends ItemView {
 		parents.forEach((p, i) => {
 			const lay = layouts[i];
 			if (p.card) {
-				p.card.setCssProps({ "top": `${lay.parentTop}px` });
+				p.card.setCssProps({ "--read-lens-top": `${lay.parentTop}px` });
 				maxBottom = Math.max(maxBottom, lay.parentTop + (p.card.offsetHeight || 0));
 			}
 			// 句中词:同一列,紧跟父卡片下方(缩进由 CSS 处理)
@@ -1589,20 +1589,20 @@ export class ArticleView extends ItemView {
 			);
 			kids.forEach((k, ki) => {
 				if (!k.card) return;
-				k.card.setCssProps({ "top": `${lay.childTops[ki]}px` });
+				k.card.setCssProps({ "--read-lens-top": `${lay.childTops[ki]}px` });
 				maxBottom = Math.max(maxBottom, lay.childTops[ki] + (k.card.offsetHeight || 0));
 			});
 			// 「展开其余 / 收起」按钮排在子卡片之后
 			if (p.toggleEl) {
 				const ti = kids.length;
-				p.toggleEl.setCssProps({ "top": `${lay.childTops[ti]}px` });
+				p.toggleEl.setCssProps({ "--read-lens-top": `${lay.childTops[ti]}px` });
 				maxBottom = Math.max(
 					maxBottom,
 					lay.childTops[ti] + (p.toggleEl.offsetHeight || 0)
 				);
 			}
 		});
-		this.rightEl.setCssProps({ "min-height": `${maxBottom}px` });
+		this.rightEl.setCssProps({ "--read-lens-min-h": `${maxBottom}px` });
 		// 3) 连线
 		const w = this.innerEl.scrollWidth;
 		const h = Math.max(this.innerEl.scrollHeight, maxBottom) + 40;

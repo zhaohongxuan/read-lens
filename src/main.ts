@@ -467,7 +467,7 @@ export default class ReadLensPlugin extends Plugin {
 			if (!leaf) return null;
 			await leaf.setViewState({ type: VIEW_TYPE_READLENS, active: true });
 		}
-		if (leaf) void workspace.revealLeaf(leaf);
+		// 注:不用 workspace.revealLeaf()(需要 1.7.2),setViewState({active:true}) 已能激活
 		return (leaf?.view as ReadLensView) ?? null;
 	}
 
@@ -786,7 +786,6 @@ export default class ReadLensPlugin extends Plugin {
 			if (!leaf) return null;
 			await leaf.setViewState({ type: VIEW_TYPE_LIBRARY, active: true });
 		}
-		void workspace.revealLeaf(leaf);
 		const view = (leaf?.view as LibraryView) ?? null;
 		await view?.refresh();
 		return view;
@@ -803,7 +802,6 @@ export default class ReadLensPlugin extends Plugin {
 			leaf = workspace.getLeaf("tab");
 			await leaf.setViewState({ type: VIEW_TYPE_ARTICLE, active: true });
 		}
-		void workspace.revealLeaf(leaf);
 		return (leaf.view as ArticleView) ?? null;
 	}
 

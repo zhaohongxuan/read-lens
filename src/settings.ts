@@ -109,7 +109,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		containerEl.empty();
 
-		new Setting(containerEl).setName("ReadLens 设置").setHeading();
+		new Setting(containerEl).setName("阅读").setHeading();
 
 		new Setting(containerEl)
 			.setName("选中后显示分析按钮")
