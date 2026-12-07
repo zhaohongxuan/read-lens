@@ -33,7 +33,11 @@ export interface DictEntry {
  *
  * 判定要点(避免把 counter/form/different 这类基础词当难题):
  *   1) 取所有考试标签里**最低**的级别(被高考收录说明它是高考级基础词);
- *   2) **词频一票否决**:freq 很小(越常见)的词直接压到 1 级。
+ *   2) **词频参与定级**:标签级别与词频级别取较小者。
+ *      雅思/托福/考研词表里有很多中等常见词(dramatically / reflection / multiple),
+ *      只挂着一个 toefl 标签就被判成「进阶」是错的(实测:这类词占了弱高亮的 1/4~1/3)。
+ *   3) 词频缺失(词典里 94% 的词条没有词频)时**不参与**定级:既不当成「极其常见」,
+ *      也不当成高阶 —— 无标签无词频一律 2 级,不参与高亮(无词频的尾巴里人名/缩写很多)。
  */
 export function estimateLevel(e: { tag?: string; collins?: number; freq?: number }): number {
 	const tags = (e.tag || "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -51,18 +55,42 @@ export function estimateLevel(e: { tag?: string; collins?: number; freq?: number
 		if (l > 0 && (level === 0 || l < level)) level = l; // 取最低
 	}
 
-	// 词频一票否决:最高频的约 3000 词视为入门级
+	// 词频分档(0 = 无词频,不参与定级)
 	const f = e.freq ?? 0;
-	if (f > 0 && f < 3000) return 1;
+	const freqLevel = f <= 0 ? 0 : f < 3000 ? 1 : f < 6000 ? 2 : f < 12000 ? 3 : f < 20000 ? 4 : 5;
 
+	// 标签级别与词频级别取较小者
+	if (level > 0 && freqLevel > 0) return Math.min(level, freqLevel);
 	if (level > 0) return level;
+	if (freqLevel > 0) return freqLevel;
 
-	// 无考试标签:用词频兜底
-	if (f < 6000) return 2;
-	if (f < 12000) return 3;
-	if (f < 20000) return 4;
-	if (f > 0) return 5;
-	return e.collins ? 3 : 4;
+	// 无标签无词频:保持 2 级(不参与高亮)
+	return 2;
+}
+
+/** 词条的信息量:有词频 2 分,有考试标签 1 分(都没有则 0)。 */
+function infoScore(e: DictEntry | null): number {
+	if (!e) return -1;
+	return (e.freq && e.freq > 0 ? 2 : 0) + (e.tag ? 1 : 0);
+}
+
+/**
+ * 变形词在「原形词条」与「自身词条」之间二选一。
+ * 取信息量更大的那条;打平时优先原形(词条更规范)。
+ *
+ * 为什么不能一律用原形:lemma 表里有些映射反而更差 —— 例如 `data → datum`,
+ * 原形没有词频/标签,自己的词条却有(freq 552 + 一串考试标签)。
+ * 为什么不能一律用自身:变形词自己的词条常常是「无词频 + 单个 ielts 标签」
+ * (questions / skills / goals…),难度会被高估。
+ */
+export function pickBetterEntry(
+	base: DictEntry | null,
+	exact: DictEntry | null
+): DictEntry | null {
+	const sb = infoScore(base);
+	const se = infoScore(exact);
+	if (sb < 0 && se < 0) return null;
+	return sb >= se ? base : exact;
 }
 
 type ShardData = Record<string, [string, string, string, string, string, string]>; // [phonetic, translation, pos, tag, collins, freq]
@@ -94,7 +122,21 @@ export class Dictionary {
 
 	private async getLemma(): Promise<Record<string, string>> {
 		if (this.lemmaLoaded) return this.lemma ?? {};
-		this.lemma = (await this.loadLemma()) ?? {};
+		const raw = (await this.loadLemma()) ?? {};
+		// 兼容两种格式:
+		//   { 变体: "原形" }            —— 本仓库 build-dict 修好后的格式
+		//   { 变体: "原形/词次" }       —— 已发布的 dict-v1 实际格式(lemma.en.txt 的
+		//                                 `be/4109826 -> is,was,are…` 没去掉 /词次)
+		// 不去掉后缀的话,所有变形词(are/things/questions…)都查不到原形,只能退回
+		// 自己的词条 —— 而变形词词条常常是「无词频 + 单个 ielts 标签」,于是被当成
+		// 4 级高亮(实测踩过:be/goal/question/skill/idea… 全被高亮)。
+		const cleaned: Record<string, string> = {};
+		for (const [form, target] of Object.entries(raw)) {
+			if (typeof target !== "string") continue;
+			const base = target.split("/")[0].trim().toLowerCase();
+			if (base) cleaned[form.toLowerCase()] = base;
+		}
+		this.lemma = cleaned;
 		this.lemmaLoaded = true;
 		return this.lemma;
 	}
@@ -120,23 +162,24 @@ export class Dictionary {
 		};
 	}
 
-	/** 查词:优先 lemma 原形词条(更干净),再精确,再规则候选。 */
+	/**
+	 * 查词:变形词同时查「原形」和「自己」,取信息量更大的那条。
+	 * 信息量 = 有词频(2 分) + 有考试标签(1 分);打平时优先原形(词条更规范)。
+	 */
 	async lookup(word: string): Promise<DictEntry | null> {
 		const lower = word.toLowerCase();
 
-		// 1) 先尝试 lemma 原形(浮动卡显示原形词条更规范)
 		const lemmaMap = await this.getLemma();
 		const base = lemmaMap[lower];
 		if (base && base !== lower) {
-			const hit = await this.lookupExact(base);
-			if (hit) return hit;
+			const [baseHit, exactHit] = await Promise.all([
+				this.lookupExact(base),
+				this.lookupExact(lower),
+			]);
+			return pickBetterEntry(baseHit, exactHit);
 		}
 
-		// 2) 精确
-		const exact = await this.lookupExact(word);
-		if (exact) return exact;
-
-		return null;
+		return this.lookupExact(lower);
 	}
 
 	/**
