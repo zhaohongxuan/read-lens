@@ -3,3 +3,4 @@
 export const VIEW_TYPE_READLENS = "read-lens-sidebar";
 export const VIEW_TYPE_ARTICLE = "read-lens-article";
 export const VIEW_TYPE_LIBRARY = "read-lens-library";
+export const VIEW_TYPE_VOCAB = "read-lens-vocab";

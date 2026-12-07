@@ -184,3 +184,55 @@ test("analyzeChunks passes prompt with chunk text", async () => {
 	assert.equal(seenUser, "unique marker text");
 	assert.ok(seenSystem.includes('"vocab"'));
 });
+
+test("analyzeChunk injects vocabulary level and candidate words", async () => {
+	let seenUser = "";
+	let seenSystem = "";
+	const r = await R.analyzeChunk(chunk(0, "body text"), {
+		chat: async (sys, user) => {
+			seenSystem = sys;
+			seenUser = user;
+			return goodJson;
+		},
+		model: "m",
+		vocabLevel: 4000,
+		candidatesFor: () => ["jaggedness", "deferral"],
+	});
+	assert.ok(seenSystem.includes("最常用的 4000 个词"));
+	assert.ok(seenUser.startsWith("body text"));
+	assert.ok(seenUser.includes("【候选生词】jaggedness, deferral"));
+	assert.equal(r.vocab.length, 1);
+});
+
+test("analyzeChunk supports async candidatesFor", async () => {
+	let seenUser = "";
+	await R.analyzeChunk(chunk(0, "body"), {
+		chat: async (_s, user) => {
+			seenUser = user;
+			return goodJson;
+		},
+		model: "m",
+		candidatesFor: async () => ["alpha"],
+	});
+	assert.ok(seenUser.includes("【候选生词】alpha"));
+});
+
+test("vocabOnly asks only for vocab and returns no difficult sentences", async () => {
+	let seenSystem = "";
+	const r = await R.analyzeChunk(chunk(0), {
+		chat: async (sys) => {
+			seenSystem = sys;
+			return JSON.stringify({
+				vocab: [{ word: "alpha", reason: "r" }],
+				difficult: [{ quote: "q", explain: "e" }],
+			});
+		},
+		model: "m",
+		vocabOnly: true,
+		vocabLevel: 3000,
+	});
+	assert.ok(!seenSystem.includes('"difficult"'));
+	assert.ok(seenSystem.includes("最常用的 3000 个词"));
+	assert.equal(r.vocab.length, 1);
+	assert.deepEqual(r.difficult, [], "vocab-only must not touch difficult sentences");
+});

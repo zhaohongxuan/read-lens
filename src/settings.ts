@@ -37,8 +37,13 @@ export interface ReadLensSettings {
 	articleConcurrency: number;
 	/** 是否开启本地词典弱高亮(淡色) */
 	articleWeakHighlight: boolean;
-	/** 弱高亮最低难度 */
+	/** 弱高亮最低难度(仅作「查不到词频名次」的词的兜底) */
 	articleWeakMinLevel: number;
+	/**
+	 * 词汇水平:「我认识最常用的 N 个词」。
+	 * 弱高亮与浮卡重点词都按它过滤(名次 ≤ N 的词视为已知,不再高亮)。
+	 */
+	vocabLevel: number;
 	/** 右侧卡片排布:top=从顶部顺次堆叠(默认);anchor=对齐原文锚点 */
 	articleCardLayout: "top" | "anchor";
 	/** 「对齐原文」模式下卡片向上偏移的像素数(让卡片比锚点略高) */
@@ -83,6 +88,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	articleConcurrency: 2,
 	articleWeakHighlight: true,
 	articleWeakMinLevel: 3,
+	vocabLevel: 4000,
 	articleCardLayout: "top",
 	articleCardAnchorOffset: 40,
 	hideLlmToolbar: false,
@@ -285,9 +291,24 @@ export class ReadLensSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl).setName("词汇与语境").setHeading();
 
+		const levelSetting = new Setting(containerEl)
+			.setName("词汇水平")
+			.setDesc("「我认识最常用的 N 个词」。名次 ≤ N 的词视为已知,不再高亮;N~2N 是「学习中」,更高是「罕见」。")
+			.addButton((b) =>
+				b.setButtonText("调整").onClick(() => {
+					this.plugin.openVocabLevelModal(() => {
+						void this.display();
+					});
+				})
+			);
+		levelSetting.setDesc(
+			`当前:英语 ${this.plugin.settings.vocabLevel ?? 4000}。` +
+				"「我认识最常用的 N 个词」:名次 ≤ N 的词视为已知,不再高亮;N~2N 是「学习中」,更高是「罕见」。"
+		);
+
 		new Setting(containerEl)
 			.setName("单词难度下限")
-			.setDesc("只列出达到此难度的重点词(低于此级别的常见词会被过滤)。")
+			.setDesc("仅用于词典里查不到词频名次的词(约 3%):低于此难度的词不列出。")
 			.addDropdown((d) => {
 				const levels = [
 					{ v: "1", t: "1 · 入门(中考)" },
@@ -485,7 +506,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("弱高亮最低难度")
-			.setDesc("只标注达到此难度的词。3=四六级起,4=考研/托福/雅思起。")
+			.setDesc("仅用于词典里查不到词频名次的词:只标注达到此难度的词。")
 			.addDropdown((d) => {
 				const levels = [
 					{ v: "2", t: "2 · 高考起" },

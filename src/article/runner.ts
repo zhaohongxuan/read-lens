@@ -13,7 +13,9 @@ import type { Chunk } from "./chunk";
 import {
 	buildArticleSystemPrompt,
 	buildArticleUserPrompt,
+	buildVocabOnlySystemPrompt,
 	parseArticleAnalysis,
+	parseVocabOnly,
 } from "./prompt";
 import type { ChunkResult } from "./store";
 
@@ -24,6 +26,18 @@ export interface RunnerDeps {
 	model: string;
 	maxVocab?: number;
 	maxDifficult?: number;
+	/**
+	 * 用户词汇水平:「已掌握最常用的 N 个词」。
+	 * 给了就写进 system prompt,让模型别挑这些常见词。
+	 */
+	vocabLevel?: number;
+	/**
+	 * 候选生词:本块里超出用户水平的词(本地词典算出来,不花 token)。
+	 * 给了就拼进 user prompt,让模型优先从里面挑。
+	 */
+	candidatesFor?: (chunk: Chunk) => Promise<string[]> | string[];
+	/** 只重选重点词(不动难点句);结果里 difficult 为空数组 */
+	vocabOnly?: boolean;
 	/** 并发数,默认 2 */
 	concurrency?: number;
 	/** 每块最大输出 token,默认 2500 */
@@ -42,15 +56,20 @@ export async function analyzeChunk(
 	deps: RunnerDeps
 ): Promise<ChunkResult> {
 	try {
-		const raw = await deps.chat(
-			buildArticleSystemPrompt({
-				maxVocab: deps.maxVocab,
-				maxDifficult: deps.maxDifficult,
-			}),
-			buildArticleUserPrompt(chunk.text),
-			{ maxTokens: deps.maxTokens ?? 2500 }
-		);
-		const parsed = parseArticleAnalysis(raw);
+		const candidates = deps.candidatesFor ? await deps.candidatesFor(chunk) : undefined;
+		const system = deps.vocabOnly
+			? buildVocabOnlySystemPrompt({ maxVocab: deps.maxVocab, vocabLevel: deps.vocabLevel })
+			: buildArticleSystemPrompt({
+					maxVocab: deps.maxVocab,
+					maxDifficult: deps.maxDifficult,
+					vocabLevel: deps.vocabLevel,
+				});
+		const raw = await deps.chat(system, buildArticleUserPrompt(chunk.text, candidates), {
+			maxTokens: deps.maxTokens ?? 2500,
+		});
+		const parsed = deps.vocabOnly
+			? { vocab: parseVocabOnly(raw), difficult: [] }
+			: parseArticleAnalysis(raw);
 		return {
 			hash: chunk.hash,
 			words: chunk.words,

@@ -51,6 +51,18 @@ import {
 	removeMasteredFromDoc,
 } from "./library/mastered";
 import { LibraryView, VIEW_TYPE_LIBRARY } from "./library/view";
+import { VocabView, VIEW_TYPE_VOCAB } from "./vocab/view";
+import {
+	entriesFromDoc,
+	cardTextWithMeta,
+	withStage,
+	withTags,
+	type VocabEntry,
+	type VocabStage,
+} from "./vocab/book";
+import { findSentenceInSentences, sentencesFromMarkdown } from "./vocab/context";
+import { dropInflectedForms, type RankedWord } from "./vocab/level";
+import { VocabLevelModal } from "./vocab/level-modal";
 import {
 	chunkMarkdown,
 	countArticleWords,
@@ -59,6 +71,13 @@ import {
 } from "./article/chunk";
 import { analyzeChunks } from "./article/runner";
 import { collectWeakVocab } from "./article/vocab";
+import {
+	buildSentenceSystemPrompt,
+	buildSentenceUserPrompt,
+	parseSentenceAnalysis,
+	type SentenceAnalysis,
+	type SentenceContext,
+} from "./article/prompt";
 import {
 	parseStore,
 	serializeStore,
@@ -70,6 +89,9 @@ import {
 	addCardsToDoc,
 	existingWords,
 	parseCanvas,
+	parseCardMarkdown,
+	removeWordsFromDoc,
+	setCardText,
 	type CanvasDoc,
 	type VocabCard,
 } from "./canvas";
@@ -88,6 +110,8 @@ export default class ReadLensPlugin extends Plugin {
 	private gen = 0;
 	/** 最近一次有效的选区信息,供点图标时使用(点击可能清空选区)。 */
 	private lastSelection: SelectionInfo | null = null;
+	/** 词频名次表缓存(词汇水平面板用) */
+	private freqList: RankedWord[] | null = null;
 
 	onload(): void {
 		void this.init();
@@ -112,6 +136,12 @@ export default class ReadLensPlugin extends Plugin {
 		this.registerView(
 			VIEW_TYPE_LIBRARY,
 			(leaf) => new LibraryView(leaf, this)
+		);
+
+		// 生词本视图(表格管理 Canvas 生词本)
+		this.registerView(
+			VIEW_TYPE_VOCAB,
+			(leaf) => new VocabView(leaf, this)
 		);
 
 		this.llm = new LLMClient(
@@ -336,17 +366,29 @@ export default class ReadLensPlugin extends Plugin {
 		});
 
 		this.addCommand({
+			id: "set-vocab-level",
+			name: "设置词汇水平",
+			icon: "gauge",
+			callback: () => {
+				this.openVocabLevelModal();
+			},
+		});
+
+		this.addCommand({
+			id: "open-vocab-book",
+			name: "打开生词本",
+			icon: "bookmark",
+			callback: () => {
+				void this.activateVocabView();
+			},
+		});
+
+		this.addCommand({
 			id: "open-vocab-canvas",
 			name: "打开生词本 Canvas",
 			icon: "layout-dashboard",
 			callback: async () => {
-				const path = normalizePath(this.settings.canvasPath || "生词本.canvas");
-				const file = this.app.vault.getAbstractFileByPath(path);
-				if (file instanceof TFile) {
-					await this.app.workspace.getLeaf(true).openFile(file);
-				} else {
-					new Notice(`生词本还不存在:${path}(先给某个词点 [+] 即可创建)`);
-				}
+				await this.openVocabCanvas();
 			},
 		});
 
@@ -373,6 +415,9 @@ export default class ReadLensPlugin extends Plugin {
 		// 侧栏入口:ribbon 图标(左侧竖排按钮)
 		this.addRibbonIcon("library", "ReadLens 阅读库", () => {
 			void this.activateLibraryView(true);
+		});
+		this.addRibbonIcon("bookmark", "ReadLens 生词本", () => {
+			void this.activateVocabView();
 		});
 
 		// 文件列表右键:加入阅读库
@@ -826,6 +871,9 @@ export default class ReadLensPlugin extends Plugin {
 	/**
 	 * 对外:分析已规划好的分块(并发 LLM + 本地词典补充)。
 	 * 每块完成立刻回调,视图层可流式渲染。
+	 *
+	 * 挑重点词时会带上「词汇水平」约束:system prompt 里告诉模型用户已掌握哪些常见词,
+	 * user prompt 里附上本块超出用户水平的候选生词(本地词典算,不花 token)。
 	 */
 	async analyzeArticle(
 		chunks: Chunk[],
@@ -834,15 +882,27 @@ export default class ReadLensPlugin extends Plugin {
 			onChunkDone?: (i: number, r: ChunkResult) => void;
 			onChunkError?: (i: number, msg: string) => void;
 		},
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		vocabOnly = false
 	): Promise<ChunkResult[]> {
+		const level = this.settings.vocabLevel ?? 4000;
 		return analyzeChunks(
 			chunks,
 			{
 				chat: (system, user, opts) => this.llm.chat(system, user, opts),
 				model: this.settings.llmModel,
 				concurrency: this.settings.articleConcurrency ?? 2,
-				maxTokens: 2500,
+				maxTokens: vocabOnly ? 1200 : 2500,
+				vocabLevel: level,
+				vocabOnly,
+				candidatesFor: async (c) => {
+					const items = await collectWeakVocab(c.text, this.dict, {
+						minLevel: this.settings.articleWeakMinLevel ?? 3,
+						minRank: level,
+						limit: 40,
+					});
+					return items.map((i) => i.word);
+				},
 			},
 			{
 				onChunkStart: cb.onChunkStart,
@@ -861,6 +921,7 @@ export default class ReadLensPlugin extends Plugin {
 	async collectWeakWords(plainText: string) {
 		return collectWeakVocab(plainText, this.dict, {
 			minLevel: this.settings.articleWeakMinLevel ?? 3,
+			minRank: this.settings.vocabLevel ?? 4000,
 			limit: 800,
 		});
 	}
@@ -872,6 +933,29 @@ export default class ReadLensPlugin extends Plugin {
 		} catch {
 			return null;
 		}
+	}
+
+	/**
+	 * 对外:分析文章里选中的一句话(精读视图「手动添加句子分析」用)。
+	 * 只调 LLM,不查词典;失败抛 LLMError,由视图层提示。
+	 */
+	async analyzeSentenceForCard(
+		sentence: string,
+		ctx?: SentenceContext
+	): Promise<SentenceAnalysis> {
+		if (!this.llm.available) {
+			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
+		}
+		const raw = await this.llm.chat(
+			buildSentenceSystemPrompt(),
+			buildSentenceUserPrompt(sentence, ctx),
+			{ maxTokens: 900 }
+		);
+		const parsed = parseSentenceAnalysis(raw);
+		if (!parsed || !parsed.explain.trim()) {
+			throw new LLMError("模型没有返回可用的讲解");
+		}
+		return parsed;
 	}
 
 	/**
@@ -892,7 +976,8 @@ export default class ReadLensPlugin extends Plugin {
 	/** 对外:把文章里的一个词加入 Canvas 生词本(带来源文章与原句)。 */
 	async addArticleWordToCanvas(
 		v: { word: string; phonetic?: string; meaning?: string; tag?: string; reason?: string },
-		sourcePath: string
+		sourcePath: string,
+		sentence?: string
 	): Promise<void> {
 		const n = await this.addWordsToCanvas([
 			{
@@ -900,6 +985,7 @@ export default class ReadLensPlugin extends Plugin {
 				phonetic: v.phonetic,
 				pos: v.tag,
 				meaning: v.meaning ?? v.reason,
+				sentence: sentence?.trim() || undefined,
 				source: sourcePath.split("/").pop()?.replace(/\.md$/i, ""),
 			},
 		]);
@@ -971,16 +1057,21 @@ export default class ReadLensPlugin extends Plugin {
 			});
 	}
 
-	/** 本地挑重点词并查词典 -> 词汇条目(不依赖 LLM,总能出)。按 minWordLevel 过滤。 */
+	/** 本地挑重点词并查词典 -> 词汇条目(不依赖 LLM,总能出)。按「词汇水平」过滤,无词频名次的词退回 minWordLevel。 */
 	private async buildVocab(words: string[]): Promise<VocabItem[]> {
 		const entries: DictEntry[] = await this.dict.lookupMany(words);
 		const minLevel = this.settings.minWordLevel ?? 1;
+		const vocabLevel = this.settings.vocabLevel ?? 4000;
 		const seen = new Set<string>();
 		const items: VocabItem[] = [];
 		for (const e of entries) {
 			if (seen.has(e.word)) continue;
-			// 低于设定难度的词跳过(如入门词)
-			if (e.level < minLevel) continue;
+			// 有词频名次:名次 ≤ 词汇水平 = 已知;没有名次:按难度兜底
+			if (e.freq && e.freq > 0) {
+				if (e.freq <= vocabLevel) continue;
+			} else if (e.level < minLevel) {
+				continue;
+			}
 			seen.add(e.word);
 			items.push({
 				word: e.word,
@@ -1101,19 +1192,28 @@ export default class ReadLensPlugin extends Plugin {
 
 	/** 把词卡片写入 canvas 生词本,返回实际新增数量。 */
 	private async addWordsToCanvas(cards: VocabCard[]): Promise<number> {
-		const path = normalizePath(this.settings.canvasPath || "生词本.canvas");
+		const path = this.vocabCanvasPath();
 		const vault = this.app.vault;
 		const adapter = vault.adapter;
 		const file = vault.getAbstractFileByPath(path);
+
+		// 新词盖上加入时间(生词本视图按日期分组/排序要用)
+		const stamp = (doc: CanvasDoc, added: VocabCard[]): CanvasDoc => {
+			const at = new Date().toISOString();
+			let next = doc;
+			for (const c of added) {
+				next = setCardText(next, c.word, cardTextWithMeta(c, { at })).doc;
+			}
+			return next;
+		};
 
 		// 情况一:canvas 文件已存在 -> 原子读改写
 		if (file instanceof TFile) {
 			let added = 0;
 			await vault.process(file, (raw) => {
-				const doc = parseCanvas(raw);
-				const r = addCardsToDoc(doc, cards);
+				const r = addCardsToDoc(parseCanvas(raw), cards);
 				added = r.added.length;
-				return JSON.stringify(r.doc, null, 2);
+				return JSON.stringify(stamp(r.doc, r.added), null, 2);
 			});
 			return added;
 		}
@@ -1125,8 +1225,296 @@ export default class ReadLensPlugin extends Plugin {
 		if (dir && !(await adapter.exists(dir))) {
 			await vault.createFolder(dir).catch(() => undefined);
 		}
-		await adapter.write(path, JSON.stringify(doc, null, 2));
+		await adapter.write(path, JSON.stringify(stamp(doc, added), null, 2));
 		return added.length;
+	}
+
+	// ------------------------------------------------------------------ 生词本
+
+	/** 生词本 Canvas 路径。 */
+	private vocabCanvasPath(): string {
+		return normalizePath(this.settings.canvasPath || "生词本.canvas");
+	}
+
+	/** 打开生词本 Canvas(不存在则提示)。 */
+	async openVocabCanvas(): Promise<void> {
+		const path = this.vocabCanvasPath();
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (file instanceof TFile) {
+			await this.app.workspace.getLeaf(true).openFile(file);
+		} else {
+			new Notice(`生词本还不存在:${path}(先给某个词点 [+] 即可创建)`);
+		}
+	}
+
+	/** 打开(或聚焦)生词本视图。 */
+	async activateVocabView(): Promise<VocabView | null> {
+		const { workspace } = this.app;
+		const existing = workspace.getLeavesOfType(VIEW_TYPE_VOCAB);
+		let leaf: WorkspaceLeaf | null;
+		if (existing.length > 0) {
+			leaf = existing[0];
+		} else {
+			leaf = workspace.getLeaf("tab");
+			await leaf.setViewState({ type: VIEW_TYPE_VOCAB, active: true });
+		}
+		const view = (leaf?.view as VocabView) ?? null;
+		await view?.refresh();
+		return view;
+	}
+
+	/** 读出全部生词条目;Canvas 还不存在时 missing=true。 */
+	async loadVocabEntries(): Promise<{ entries: VocabEntry[]; missing: boolean }> {
+		const path = this.vocabCanvasPath();
+		const adapter = this.app.vault.adapter;
+		try {
+			if (!(await adapter.exists(path))) return { entries: [], missing: true };
+			return {
+				entries: entriesFromDoc(parseCanvas(await adapter.read(path))),
+				missing: false,
+			};
+		} catch {
+			return { entries: [], missing: false };
+		}
+	}
+
+	/** 原子读改写生词本 Canvas(文件不存在则什么都不做,返回 null)。 */
+	private async mutateVocabCanvas<T>(
+		fn: (doc: CanvasDoc) => { doc: CanvasDoc; result: T }
+	): Promise<T | null> {
+		const file = this.app.vault.getAbstractFileByPath(this.vocabCanvasPath());
+		if (!(file instanceof TFile)) return null;
+		let out: T | null = null;
+		await this.app.vault.process(file, (raw) => {
+			const r = fn(parseCanvas(raw));
+			out = r.result;
+			return JSON.stringify(r.doc, null, 2);
+		});
+		return out;
+	}
+
+	/** 从生词本删除若干词,返回实际删除数量。 */
+	async removeVocabWords(words: string[]): Promise<number> {
+		const n = await this.mutateVocabCanvas((doc) => {
+			const r = removeWordsFromDoc(doc, words);
+			return { doc: r.doc, result: r.removed.length };
+		});
+		return n ?? 0;
+	}
+
+	/** 改若干词的阶段(学习中 / 不学习),返回实际改动数量。 */
+	async setVocabStage(words: string[], stage: VocabStage): Promise<number> {
+		const keys = new Set(words.map((w) => w.trim().toLowerCase()).filter(Boolean));
+		if (keys.size === 0) return 0;
+		const n = await this.mutateVocabCanvas((doc) => {
+			let next = doc;
+			let count = 0;
+			for (const e of entriesFromDoc(doc)) {
+				if (!keys.has(e.word.toLowerCase())) continue;
+				next = setCardText(next, e.word, cardTextWithMeta(e, withStage(e.meta, stage))).doc;
+				count++;
+			}
+			return { doc: next, result: count };
+		});
+		return n ?? 0;
+	}
+
+	/** 给若干词追加标签,返回实际改动数量。 */
+	async addVocabTags(words: string[], tags: string[]): Promise<number> {
+		const keys = new Set(words.map((w) => w.trim().toLowerCase()).filter(Boolean));
+		if (keys.size === 0 || tags.length === 0) return 0;
+		const n = await this.mutateVocabCanvas((doc) => {
+			let next = doc;
+			let count = 0;
+			for (const e of entriesFromDoc(doc)) {
+				if (!keys.has(e.word.toLowerCase())) continue;
+				next = setCardText(next, e.word, cardTextWithMeta(e, withTags(e.meta, tags))).doc;
+				count++;
+			}
+			return { doc: next, result: count };
+		});
+		return n ?? 0;
+	}
+
+	/** 标记为已掌握:加入「已掌握词汇」表,并从生词本移除。 */
+	async masterVocabWords(words: string[]): Promise<number> {
+		const keys = Array.from(new Set(words.map((w) => w.trim().toLowerCase()).filter(Boolean)));
+		if (keys.length === 0) return 0;
+		for (const w of keys) await this.addMasteredWord(w);
+		return this.removeVocabWords(keys);
+	}
+
+	/**
+	 * 给生词本里没有上下文的词补上原句:按来源笔记找到该词所在的那一句。
+	 * 返回补全数量与跳过数量(无来源 / 笔记找不到 / 笔记里没有这个词)。
+	 */
+	async fillVocabContexts(): Promise<{ filled: number; skipped: number }> {
+		const { entries, missing } = await this.loadVocabEntries();
+		if (missing) return { filled: 0, skipped: 0 };
+		const todo = entries.filter((e) => !e.sentence);
+		if (todo.length === 0) return { filled: 0, skipped: 0 };
+
+		const vault = this.app.vault;
+		const files = vault.getMarkdownFiles();
+		/** 来源 -> 句子数组(null 表示笔记找不到) */
+		const cache = new Map<string, string[] | null>();
+		const found = new Map<string, string>();
+		let skipped = 0;
+
+		for (const e of todo) {
+			const src = (e.source ?? "").trim();
+			if (!src) {
+				skipped++;
+				continue;
+			}
+			let sentences = cache.get(src);
+			if (sentences === undefined) {
+				sentences = null;
+				try {
+					const file =
+						files.find((f) => f.basename === src) ?? vault.getAbstractFileByPath(src);
+					if (file instanceof TFile) {
+						sentences = sentencesFromMarkdown(await vault.read(file));
+					}
+				} catch {
+					sentences = null;
+				}
+				cache.set(src, sentences);
+			}
+			if (!sentences) {
+				skipped++;
+				continue;
+			}
+			const sentence = findSentenceInSentences(sentences, e.word);
+			if (sentence) found.set(e.word.toLowerCase(), sentence);
+			else skipped++;
+		}
+
+		if (found.size > 0) {
+			await this.mutateVocabCanvas((doc) => {
+				let next = doc;
+				let count = 0;
+				for (const e of entriesFromDoc(doc)) {
+					const sentence = found.get(e.word.toLowerCase());
+					if (!sentence || e.sentence) continue;
+					next = setCardText(
+						next,
+						e.word,
+						cardTextWithMeta({ ...e, sentence }, e.meta)
+					).doc;
+					count++;
+				}
+				return { doc: next, result: count };
+			});
+		}
+		return { filled: found.size, skipped };
+	}
+
+	// ------------------------------------------------------------------ 词汇水平
+
+	/**
+	 * 词频名次表(按名次升序),来自 ECDICT 的 freq 字段。
+	 * 首次使用时扫一遍词典分片(只留 [词, 名次]),并缓存到 vault 的 .readlens/_freq.json,
+	 * 之后打开词汇水平面板就是瞬时的。词典词条数变了会自动重建。
+	 */
+	async loadFreqList(): Promise<RankedWord[]> {
+		if (this.freqList) return this.freqList;
+		const adapter = this.app.vault.adapter;
+		const cachePath = ".readlens/_freq.json";
+
+		let dictCount = -1;
+		try {
+			const meta = await this.readJson<{ count?: number }>("dict/_meta.json");
+			if (typeof meta?.count === "number") dictCount = meta.count;
+		} catch {
+			/* 读不到就当作需要重建 */
+		}
+
+		// 1) 缓存可用就直接用
+		try {
+			if (await adapter.exists(cachePath)) {
+				const cached = JSON.parse(await adapter.read(cachePath)) as {
+					version?: number;
+					dictCount?: number;
+					entries?: [string, number][];
+				};
+				if (
+					cached?.version === 2 &&
+					cached.dictCount === dictCount &&
+					Array.isArray(cached.entries)
+				) {
+					this.freqList = cached.entries.map(([word, rank]) => ({ word, rank }));
+					return this.freqList;
+				}
+			}
+		} catch {
+			/* 缓存损坏 -> 重建 */
+		}
+
+		// 2) 扫分片重建
+		const raw: RankedWord[] = [];
+		const letters = "abcdefghijklmnopqrstuvwxyz".split("");
+		for (const key of [...letters, "_other"]) {
+			const shard = await this.readJson<Record<string, string[]>>(`dict/${key}.json`);
+			if (!shard) continue;
+			for (const [word, row] of Object.entries(shard)) {
+				const f = row?.[5] ? parseInt(row[5], 10) : 0;
+				if (f > 0) raw.push({ word: word.toLowerCase(), rank: f });
+			}
+		}
+		// 去掉变形词自己的名次(is=24648 / was=41040 这类离谱值),只留原形
+		const baseOf = new Map<string, string>();
+		try {
+			const lemmaRaw = await this.readJson<Record<string, string>>("dict/_lemma.json");
+			for (const [form, target] of Object.entries(lemmaRaw ?? {})) {
+				if (typeof target !== "string") continue;
+				const base = target.split("/")[0].trim().toLowerCase();
+				const f = form.toLowerCase();
+				if (base && base !== f) baseOf.set(f, base);
+			}
+		} catch {
+			/* 读不到 lemma 就不过滤 */
+		}
+		const list = dropInflectedForms(raw, baseOf).sort(
+			(a, b) => a.rank - b.rank || a.word.localeCompare(b.word)
+		);
+		this.freqList = list;
+
+		// 3) 写缓存(失败不影响使用)
+		try {
+			if (!(await adapter.exists(".readlens"))) {
+				await this.app.vault.createFolder(".readlens").catch(() => undefined);
+			}
+			await adapter.write(
+				cachePath,
+				JSON.stringify({
+					version: 2,
+					dictCount,
+					entries: list.map((w) => [w.word, w.rank]),
+				})
+			);
+		} catch {
+			/* 忽略 */
+		}
+		return list;
+	}
+
+	/** 打开「词汇水平」面板(设置页按钮 / 命令)。 */
+	openVocabLevelModal(onApplied?: () => void): void {
+		new VocabLevelModal(this, onApplied).open();
+	}
+
+	/** 重新应用所有已打开的精读视图的弱高亮(词汇水平变更后调用)。 */
+	async refreshArticleHighlights(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.applyWeakHighlight !== "function") continue;
+			try {
+				await view.applyWeakHighlight();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
 	}
 
 	// ------------------------------------------------------------------ 设置

@@ -24,6 +24,16 @@ export interface ChunkResult extends ArticleAnalysis {
 	error?: string;
 }
 
+/** 用户手动添加的句子分析(选中一句后手动分析,优先于 LLM 结果展示)。 */
+export interface ManualQuote {
+	/** 原文逐字片段(用户选中的那句) */
+	quote: string;
+	/** 中文讲解 */
+	explain: string;
+	/** 中文翻译(可选) */
+	translation?: string;
+}
+
 export interface ArticleStore {
 	version: number;
 	/** 笔记路径(相对 vault) */
@@ -38,6 +48,8 @@ export interface ArticleStore {
 	updatedAt?: string;
 	/** 用户手动添加的词(优先于 LLM 结果展示) */
 	manualVocab?: { word: string; reason?: string }[];
+	/** 用户手动添加的句子分析(选中句子后手动分析) */
+	manualQuotes?: ManualQuote[];
 	/** 用户删除(隐藏)的词 —— 渲染时跳过,重新分析也不会再出现 */
 	removedWords?: string[];
 	/** 用户删除(隐藏)的难点句(按 quote 原文匹配) */
@@ -80,6 +92,25 @@ export function parseStore(raw: string | null | undefined): ArticleStore | null 
 		// 清洗手动词与已删除词
 		j.manualVocab = Array.isArray(j.manualVocab)
 			? j.manualVocab.filter((v) => v && typeof v.word === "string" && v.word.trim())
+			: [];
+		// 清洗手动句子(只保留结构完整的条目,字段统一 trim)
+		j.manualQuotes = Array.isArray(j.manualQuotes)
+			? j.manualQuotes
+					.filter(
+						(q): q is ManualQuote =>
+							!!q &&
+							typeof q.quote === "string" &&
+							q.quote.trim().length > 0 &&
+							typeof q.explain === "string" &&
+							q.explain.trim().length > 0
+					)
+					.map((q) => {
+						const out: ManualQuote = { quote: q.quote.trim(), explain: q.explain.trim() };
+						if (typeof q.translation === "string" && q.translation.trim()) {
+							out.translation = q.translation.trim();
+						}
+						return out;
+					})
 			: [];
 		j.removedWords = Array.isArray(j.removedWords)
 			? j.removedWords.filter((w) => typeof w === "string" && w.trim())
@@ -143,6 +174,45 @@ export function mergeChunks(
 	const chunks = currentHashes
 		.map((h) => byHash.get(h))
 		.filter((c): c is ChunkResult => !!c && keep.has(c.hash));
+
+	return {
+		...store,
+		version: STORE_VERSION,
+		chunks,
+		updatedAt: new Date().toISOString(),
+	};
+}
+
+/**
+ * 只替换各块的**重点词**,保留已缓存的难点句(「按词汇水平重选重点词」用)。
+ * 块不存在时新建(难点句为空);过期块照样剪掉。
+ */
+export function mergeVocab(
+	store: ArticleStore,
+	results: { hash: string; vocab: ArticleAnalysis["vocab"]; model?: string; at?: string }[],
+	currentHashes: string[]
+): ArticleStore {
+	const byHash = new Map<string, ChunkResult>();
+	for (const c of store.chunks) byHash.set(c.hash, c);
+	const incoming = new Map(results.map((r) => [r.hash, r]));
+
+	const chunks = currentHashes
+		.map((h) => {
+			const existing = byHash.get(h);
+			const r = incoming.get(h);
+			if (!existing && !r) return undefined;
+			const base: ChunkResult = existing ?? { hash: h, vocab: [], difficult: [] };
+			if (!r) return base;
+			return {
+				...base,
+				vocab: r.vocab,
+				model: r.model ?? base.model,
+				at: r.at ?? base.at,
+				// 重选成功:清掉之前「整块失败」的标记
+				error: undefined,
+			};
+		})
+		.filter((c): c is ChunkResult => !!c);
 
 	return {
 		...store,
@@ -244,6 +314,9 @@ export function visibleVocab(store: ArticleStore | null): { word: string; reason
 /** 归一化 quote(忽略首尾空白与大小写差异)。 */
 const normQuote = (q: string): string => q.trim().replace(/\s+/g, " ").toLowerCase();
 
+/** 对外:quote 的比较键(视图层用它判断「是不是同一句」)。 */
+export const quoteKey = normQuote;
+
 /** 删除一个难点句(记入 removedQuotes,重新分析也不会再出现)。 */
 export function removeQuote(store: ArticleStore, quote: string): ArticleStore {
 	const key = normQuote(quote);
@@ -263,4 +336,89 @@ export function isQuoteRemoved(store: ArticleStore | null, quote: string): boole
 	const key = normQuote(quote);
 	if (!key) return false;
 	return (store.removedQuotes ?? []).some((q) => normQuote(q) === key);
+}
+
+// ---------------------------------------------------------------- 手动句子分析
+
+/** 找出侧车里手动添加的某句(按归一化 quote 匹配)。 */
+export function findManualQuote(
+	store: ArticleStore | null,
+	quote: string
+): ManualQuote | undefined {
+	if (!store) return undefined;
+	const key = normQuote(quote);
+	if (!key) return undefined;
+	return (store.manualQuotes ?? []).find((q) => normQuote(q.quote) === key);
+}
+
+/** 该句是否是用户手动添加的。 */
+export function isManualQuote(store: ArticleStore | null, quote: string): boolean {
+	return !!findManualQuote(store, quote);
+}
+
+/**
+ * 手动添加一句的分析(已存在则不重复加)。
+ * 若该句此前被删过,加回来时从删除列表里移除。
+ */
+export function addManualQuote(
+	store: ArticleStore,
+	quote: string,
+	explain: string,
+	translation?: string
+): { store: ArticleStore; added: boolean } {
+	const q = quote.trim();
+	const e = explain.trim();
+	if (!q || !e) return { store, added: false };
+	const key = normQuote(q);
+	const manual = store.manualQuotes ?? [];
+	if (manual.some((m) => normQuote(m.quote) === key)) return { store, added: false };
+	const entry: ManualQuote = { quote: q, explain: e };
+	if (translation?.trim()) entry.translation = translation.trim();
+	return {
+		store: {
+			...store,
+			manualQuotes: [...manual, entry],
+			removedQuotes: (store.removedQuotes ?? []).filter((x) => normQuote(x) !== key),
+			updatedAt: new Date().toISOString(),
+		},
+		added: true,
+	};
+}
+
+/** 覆盖更新某句手动分析(重新分析时用;不存在则追加)。 */
+export function updateManualQuote(
+	store: ArticleStore,
+	quote: string,
+	explain: string,
+	translation?: string
+): ArticleStore {
+	const q = quote.trim();
+	const e = explain.trim();
+	if (!q || !e) return store;
+	const key = normQuote(q);
+	const entry: ManualQuote = { quote: q, explain: e };
+	if (translation?.trim()) entry.translation = translation.trim();
+	const manual = store.manualQuotes ?? [];
+	const next = manual.some((m) => normQuote(m.quote) === key)
+		? manual.map((m) => (normQuote(m.quote) === key ? entry : m))
+		: [...manual, entry];
+	return {
+		...store,
+		manualQuotes: next,
+		removedQuotes: (store.removedQuotes ?? []).filter((x) => normQuote(x) !== key),
+		updatedAt: new Date().toISOString(),
+	};
+}
+
+/** 移除某句手动分析(只从 manualQuotes 里删,不影响 removedQuotes)。 */
+export function removeManualQuote(store: ArticleStore, quote: string): ArticleStore {
+	const key = normQuote(quote);
+	if (!key) return store;
+	const manual = store.manualQuotes ?? [];
+	if (!manual.some((m) => normQuote(m.quote) === key)) return store;
+	return {
+		...store,
+		manualQuotes: manual.filter((m) => normQuote(m.quote) !== key),
+		updatedAt: new Date().toISOString(),
+	};
 }

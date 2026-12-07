@@ -11,7 +11,7 @@ import {
 	addCardsToDoc,
 	existingWords,
 	parseCanvas,
-	wordFromNodeText,
+	removeWordsFromDoc,
 	type CanvasDoc,
 	type VocabCard,
 } from "../canvas";
@@ -34,21 +34,9 @@ export function addMasteredToDoc(
 	return { doc: r.doc, added: r.added.length > 0 };
 }
 
-/** 从 Canvas 文档里移除一个已掌握词(只删该词的卡片节点,不动连线以外的其它内容)。 */
+/** 从 Canvas 文档里移除一个已掌握词(只删该词的卡片节点,连同指向它的连线)。 */
 export function removeMasteredFromDoc(doc: CanvasDoc, word: string): CanvasDoc {
-	const key = word.trim().toLowerCase();
-	if (!key) return doc;
-	const removedIds = new Set(
-		doc.nodes
-			.filter((n) => n.type === "text" && wordFromNodeText(n.text) === key)
-			.map((n) => n.id)
-	);
-	if (removedIds.size === 0) return doc;
-	return {
-		nodes: doc.nodes.filter((n) => !removedIds.has(n.id)),
-		// 顺带清掉指向被删节点的连线,避免悬空边
-		edges: doc.edges.filter((e) => !removedIds.has(e.fromNode) && !removedIds.has(e.toNode)),
-	};
+	return removeWordsFromDoc(doc, [word]).doc;
 }
 
 /** 该词是否已掌握。 */

@@ -75,6 +75,64 @@ export function wordFromNodeText(text: string): string | null {
 	return null;
 }
 
+/**
+ * 把卡片文本解析回结构(生词本视图用)。只认本插件生成的格式:
+ *   **word** / phonetic /
+ *   *pos* meaning
+ *   > sentence
+ *   — [[source]]
+ * 认不出的字段留空;连词形都认不出则返回 null。
+ */
+export function parseCardMarkdown(text: string): VocabCard | null {
+	const word = wordFromNodeText(text);
+	if (!word) return null;
+	const lines = text.split(/\r?\n/);
+
+	// 音标:第一行 **word** 之后的 / ... /
+	let phonetic: string | undefined;
+	const head = lines[0] ?? "";
+	const ph = head.match(/\*\*[^*]+\*\*\s*\/\s*([^/]*?)\s*\//);
+	if (ph && ph[1].trim()) phonetic = ph[1].trim();
+
+	// 词性 + 释义:第一个非空、非引用、非来源、非元信息的行
+	let pos: string | undefined;
+	let meaning: string | undefined;
+	const sentenceLines: string[] = [];
+	let source: string | undefined;
+	for (let i = 1; i < lines.length; i++) {
+		const raw = lines[i];
+		const s = raw.trim();
+		if (!s) continue;
+		if (s.startsWith("%%")) continue; // 元信息行(见 vocab/book.ts)
+		if (s.startsWith(">")) {
+			sentenceLines.push(s.replace(/^>\s?/, ""));
+			continue;
+		}
+		const src = s.match(/^—\s*\[\[([^\]]+)\]\]/);
+		if (src) {
+			source = src[1].trim();
+			continue;
+		}
+		if (meaning === undefined) {
+			const pm = s.match(/^\*([^*]+)\*\s*(.*)$/);
+			if (pm) {
+				pos = pm[1].trim() || undefined;
+				meaning = pm[2].trim() || undefined;
+			} else {
+				meaning = s;
+			}
+		}
+	}
+	const sentence = sentenceLines.join(" ").trim() || undefined;
+	const card: VocabCard = { word };
+	if (phonetic) card.phonetic = phonetic;
+	if (pos) card.pos = pos;
+	if (meaning) card.meaning = meaning;
+	if (sentence) card.sentence = sentence;
+	if (source) card.source = source;
+	return card;
+}
+
 /** 画布中已有的所有词形(小写)。 */
 export function existingWords(doc: CanvasDoc): Set<string> {
 	const set = new Set<string>();
@@ -84,6 +142,50 @@ export function existingWords(doc: CanvasDoc): Set<string> {
 		if (w) set.add(w);
 	}
 	return set;
+}
+
+/** 从画布里删掉若干词(连同指向它们的连线);返回新文档与实际删除的词。 */
+export function removeWordsFromDoc(
+	doc: CanvasDoc,
+	words: string[]
+): { doc: CanvasDoc; removed: string[] } {
+	const targets = new Set(words.map((w) => w.trim().toLowerCase()).filter(Boolean));
+	if (targets.size === 0) return { doc, removed: [] };
+	const removedIds = new Set<string>();
+	const removed: string[] = [];
+	for (const n of doc.nodes) {
+		if (n.type !== "text") continue;
+		const w = wordFromNodeText(n.text);
+		if (w && targets.has(w)) {
+			removedIds.add(n.id);
+			removed.push(w);
+		}
+	}
+	if (removedIds.size === 0) return { doc, removed: [] };
+	return {
+		doc: {
+			nodes: doc.nodes.filter((n) => !removedIds.has(n.id)),
+			edges: doc.edges.filter((e) => !removedIds.has(e.fromNode) && !removedIds.has(e.toNode)),
+		},
+		removed,
+	};
+}
+
+/** 替换某个节点的文本(按词形定位);返回新文档与是否改动。 */
+export function setCardText(
+	doc: CanvasDoc,
+	word: string,
+	text: string
+): { doc: CanvasDoc; changed: boolean } {
+	const key = word.trim().toLowerCase();
+	if (!key) return { doc, changed: false };
+	let changed = false;
+	const nodes = doc.nodes.map((n) => {
+		if (n.type !== "text" || wordFromNodeText(n.text) !== key) return n;
+		changed = true;
+		return { ...n, text };
+	});
+	return changed ? { doc: { nodes, edges: doc.edges }, changed } : { doc, changed };
 }
 
 /** 生成不冲突的节点 id。 */

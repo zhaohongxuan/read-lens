@@ -90,12 +90,13 @@ src/
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
   dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘
   dict-download.ts   词典下载(requestUrl)、ensure/redownload、Notice 提示
-  canvas.ts          (纯) Canvas 生词本读写、网格排布、去重
+  canvas.ts          (纯) Canvas 生词本读写、卡片文本反向解析、删词/改文本、网格排布、去重
   tokenize.ts        (纯) 分词、停用词、重点词打分
   lemma.ts           (纯) 词形还原候选
   prompt.ts          (纯) 单句分析 prompt 与解析
   article/           整篇精读(见下)
   library/           阅读库(见下)
+  vocab/             生词本(book.ts 纯逻辑 + view.ts 表格视图,见下)
 test/                单测(纯逻辑 + jsdom 集成),helper.mjs 负责把 .ts 打成临时 mjs
 tools/               build-dict.mjs / deploy.mjs
 docs/                screenshots(README 用)、social(分享图)
@@ -148,10 +149,28 @@ docs/                screenshots(README 用)、social(分享图)
 - 封面 16:9 用 `aspect-ratio` + `min-height` 兜底;远程图 `onerror` 时移除 img 露出渐变。
 - 「已添加 / 已掌握」状态以 **Canvas 生词本 / 已掌握表** 为准,不能只存内存(重开会丢——踩过)。
 
+### 生词本(`src/vocab/`)
+
+| 文件 | 职责 | 单测 |
+| --- | --- | --- |
+| `book.ts` | (纯) 卡片元信息编解码、条目读取、搜索/筛选/排序、按日分组、分页 | `vocab-book.test.mjs` |
+| `view.ts` | 表格 `ItemView`:搜索、来源/阶段/标签筛选、排序、批量操作、分页 | — |
+
+要点:
+- **存储仍然是 Canvas 生词本**,这个视图只是它的管理界面;不要另起一份数据。
+- **元信息写在卡片文本末尾的一行隐藏注释里**:`%% rl:{"at":…,"stage":…,"tags":[…]} %%`。
+  Obsidian 渲染 Markdown 时会隐藏 `%%…%%`,不依赖 Canvas 的 JSON 字段(那些字段保存时可能丢)。
+  旧卡片没有这一行也能读(阶段默认 `learning`、无时间)。
+- 阶段只有 `learning` / `ignored`,**刻意不做间隔重复**(本插件是阅读助手,不是复习工具)。
+  「标记为已掌握」= 加入「已掌握词汇」Canvas 并从生词本移除。
+- 卡片文本必须能被 `parseCardMarkdown` 读回来(生词本视图靠它),改 `cardMarkdown` 时两边一起改。
+- 新词入库时由 `main.ts` 的 `addWordsToCanvas` 盖上 `at`,否则列表里没有日期分组。
+
 ### 通用约定
 
 - **纯逻辑与 Obsidian 依赖分离**:`selection` / `prompt` / `tokenize` / `lemma` / `canvas` /
-  `dict` / `article/*`(除 view) / `library/*`(除 view) 都不 import `obsidian`,便于单测。
+  `dict` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` 都不 import `obsidian`,
+  便于单测。
 - **LLM 一律走 `requestUrl`**(主进程,免 CORS),不要用浏览器 `fetch`。
 - **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:
   否则图标与文字按基线排,SVG 会偏高(踩过)。
@@ -181,7 +200,7 @@ npm run lint:fix
 | `validate-manifest` | description 不能含 "Obsidian"、author 不能为空 | 已修正 |
 | `depend/ban-dependencies` | `builtin-modules` | 改用 `node:module` 的 `builtinModules` |
 
-当前状态:**0 errors / 18 warnings**。剩余 warning 是需要架构改动或与其它规则互相冲突的
+当前状态:**0 errors / 20 warnings**。剩余 warning 是需要架构改动或与其它规则互相冲突的
 (`prefer-active-doc` 要求按窗口操作 document、`prefer-instanceof` 与 `no-deprecated` 对
 `instanceOf` 的说法相反、`prefer-setting-definitions` 是 1.13+ 的新 API)。
 

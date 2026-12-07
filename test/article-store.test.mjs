@@ -285,3 +285,145 @@ test("mergeChunks preserves removedQuotes", () => {
 	const out = S.mergeChunks(s, [chunk("c1")], ["c1"]);
 	assert.deepEqual(out.removedQuotes, ["q"]);
 });
+
+// ------------------------------------------------ 手动句子分析
+
+test("addManualQuote adds trimmed entry", () => {
+	const r = S.addManualQuote(storeWith(), "  The slow takeoff feels normal. ", "  讲清 takeoff 的隐喻  ", " 缓慢起飞显得很正常 ");
+	assert.equal(r.added, true);
+	assert.deepEqual(r.store.manualQuotes, [
+		{
+			quote: "The slow takeoff feels normal.",
+			explain: "讲清 takeoff 的隐喻",
+			translation: "缓慢起飞显得很正常",
+		},
+	]);
+});
+
+test("addManualQuote omits empty translation", () => {
+	const r = S.addManualQuote(storeWith(), "q", "e", "   ");
+	assert.equal(r.added, true);
+	assert.equal(r.store.manualQuotes[0].translation, undefined);
+});
+
+test("addManualQuote refuses empty quote or explain", () => {
+	assert.equal(S.addManualQuote(storeWith(), "  ", "e").added, false);
+	assert.equal(S.addManualQuote(storeWith(), "q", "  ").added, false);
+});
+
+test("addManualQuote refuses duplicates ignoring case and whitespace", () => {
+	const s = S.addManualQuote(storeWith(), "The  slow takeoff", "a").store;
+	const r = S.addManualQuote(s, "the slow   takeoff", "b");
+	assert.equal(r.added, false);
+	assert.equal(r.store.manualQuotes.length, 1);
+	assert.equal(r.store.manualQuotes[0].explain, "a");
+});
+
+test("addManualQuote un-removes a previously removed quote", () => {
+	let s = S.removeQuote(storeWith(), "same quote");
+	assert.equal(S.isQuoteRemoved(s, "same quote"), true);
+	s = S.addManualQuote(s, "Same Quote", "e").store;
+	assert.equal(S.isQuoteRemoved(s, "same quote"), false);
+	assert.equal(S.isManualQuote(s, "same quote"), true);
+});
+
+test("findManualQuote / isManualQuote handle null store and empty quote", () => {
+	assert.equal(S.findManualQuote(null, "q"), undefined);
+	assert.equal(S.isManualQuote(null, "q"), false);
+	assert.equal(S.isManualQuote(storeWith(), "  "), false);
+});
+
+test("updateManualQuote overwrites existing entry", () => {
+	const s = S.addManualQuote(storeWith(), "q", "old", "t1").store;
+	const out = S.updateManualQuote(s, "Q", "new", "t2");
+	assert.equal(out.manualQuotes.length, 1);
+	assert.equal(out.manualQuotes[0].explain, "new");
+	assert.equal(out.manualQuotes[0].translation, "t2");
+});
+
+test("updateManualQuote appends when missing", () => {
+	const out = S.updateManualQuote(storeWith(), "q", "e");
+	assert.equal(out.manualQuotes.length, 1);
+});
+
+test("updateManualQuote ignores empty input", () => {
+	const s = S.addManualQuote(storeWith(), "q", "old").store;
+	assert.equal(S.updateManualQuote(s, "q", "   ").manualQuotes[0].explain, "old");
+});
+
+test("removeManualQuote drops only that quote", () => {
+	let s = S.addManualQuote(storeWith(), "one", "e1").store;
+	s = S.addManualQuote(s, "two", "e2").store;
+	const out = S.removeManualQuote(s, "ONE");
+	assert.deepEqual(out.manualQuotes.map((q) => q.quote), ["two"]);
+	assert.deepEqual(out.removedQuotes ?? [], []);
+});
+
+test("removeManualQuote is a no-op for unknown quote", () => {
+	const s = S.addManualQuote(storeWith(), "one", "e1").store;
+	assert.equal(S.removeManualQuote(s, "nope"), s);
+});
+
+test("parseStore sanitizes manualQuotes", () => {
+	const raw = JSON.stringify({
+		version: S.STORE_VERSION,
+		source: "A.md",
+		chunks: [],
+		manualQuotes: [
+			{ quote: "  ok  ", explain: "  e  ", translation: "  t  " },
+			{ quote: "", explain: "e" },
+			{ quote: "q", explain: "" },
+			{ quote: "q2" },
+			null,
+			"nope",
+		],
+	});
+	assert.deepEqual(S.parseStore(raw).manualQuotes, [
+		{ quote: "ok", explain: "e", translation: "t" },
+	]);
+});
+
+test("parseStore defaults manualQuotes to empty array", () => {
+	const s = S.parseStore(JSON.stringify({ version: S.STORE_VERSION, source: "A.md", chunks: [] }));
+	assert.deepEqual(s.manualQuotes, []);
+});
+
+test("mergeChunks preserves manualQuotes", () => {
+	const s = S.addManualQuote(storeWith(), "q", "e").store;
+	const out = S.mergeChunks(s, [chunk("c1")], ["c1"]);
+	assert.equal(out.manualQuotes.length, 1);
+});
+
+// ------------------------------------------------ 只重选重点词
+
+test("mergeVocab replaces vocab and keeps cached difficult sentences", () => {
+	const s = storeWith({ chunks: [chunk("a", { difficult: [{ quote: "keep me", explain: "讲解" }] })] });
+	const out = S.mergeVocab(s, [{ hash: "a", vocab: [{ word: "new", reason: "r" }] }], ["a"]);
+	assert.deepEqual(out.chunks[0].vocab, [{ word: "new", reason: "r" }]);
+	assert.deepEqual(out.chunks[0].difficult, [{ quote: "keep me", explain: "讲解" }]);
+});
+
+test("mergeVocab creates a chunk when none was cached", () => {
+	const out = S.mergeVocab(storeWith(), [{ hash: "a", vocab: [{ word: "x" }] }], ["a"]);
+	assert.equal(out.chunks.length, 1);
+	assert.deepEqual(out.chunks[0].difficult, []);
+	assert.deepEqual(out.chunks[0].vocab, [{ word: "x" }]);
+});
+
+test("mergeVocab clears a previous chunk error and keeps order / prunes stale", () => {
+	const s = storeWith({ chunks: [chunk("stale"), chunk("a", { error: "boom" }), chunk("b")] });
+	const out = S.mergeVocab(s, [{ hash: "a", vocab: [{ word: "x" }] }], ["a", "b"]);
+	assert.deepEqual(out.chunks.map((c) => c.hash), ["a", "b"]);
+	assert.equal(out.chunks[0].error, undefined);
+	assert.deepEqual(out.chunks[1].vocab, [{ word: "alpha" }], "untouched chunk keeps its vocab");
+});
+
+test("mergeVocab preserves manual records", () => {
+	const s = S.addManualWord(storeWith(), "rigorous").store;
+	const out = S.mergeVocab(s, [{ hash: "a", vocab: [] }], ["a"]);
+	assert.equal(out.manualVocab.length, 1);
+});
+
+test("quoteKey normalizes whitespace and case", () => {
+	assert.equal(S.quoteKey("  The   Slow\tTakeoff "), "the slow takeoff");
+});
