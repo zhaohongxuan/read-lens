@@ -9,9 +9,11 @@
 // 本文件只做 DOM 操作与 Obsidian API 交互。
 
 import {
+	ButtonComponent,
 	ItemView,
 	MarkdownRenderer,
 	Menu,
+	Modal,
 	Notice,
 	setIcon,
 	TFile,
@@ -131,6 +133,10 @@ export class ArticleView extends ItemView {
 	private crumbTitleEl!: HTMLElement;
 	private toolbarEl!: HTMLElement;
 	private cancelBtn!: HTMLButtonElement;
+	/** 主操作按钮:随文章状态在「分析本文 / 重新分析」之间切换,分析进行中隐藏 */
+	private analyzeBtn!: HTMLButtonElement;
+	/** 主操作旁边的下拉(其余分析操作) */
+	private analyzeMenuBtn!: HTMLButtonElement;
 	private statusEl!: HTMLElement;
 	private addedEl!: HTMLElement;
 	private scrollEl!: HTMLElement;
@@ -215,12 +221,20 @@ export class ArticleView extends ItemView {
 
 		const backBtn = this.iconBtn(header, "library", "", "", "返回阅读库");
 		backBtn.addEventListener("click", () => this.goLibrary());
-		header.createSpan({ cls: "read-lens-article__crumb-sep", text: "/" });
-		this.crumbTitleEl = header.createSpan({ cls: "read-lens-article__crumb-title" });
-		this.crumbTitleEl.setText("未打开文章");
+		// 分隔符用 › 箭头(面包屑的常见写法),比斜杠柔和
+		setIcon(header.createSpan({ cls: "read-lens-article__crumb-sep" }), "chevron-right");
 
-		this.addedEl = header.createSpan({ cls: "read-lens-article__added" });
-		this.statusEl = header.createDiv({ cls: "read-lens-article__status" });
+		// 标题区:标题 + 打开本地笔记 + 加入时间 + 状态。
+		// 整组和右侧工具条按中线对齐;组内字号不同的文字按基线对齐(按中线会一高一低)。
+		const crumb = header.createDiv({ cls: "read-lens-article__heading" });
+		this.crumbTitleEl = crumb.createSpan({ cls: "read-lens-article__crumb-title" });
+		this.crumbTitleEl.setText("未打开文章");
+		const noteBtn = this.iconBtn(crumb, "file-text", "", "", "打开本地笔记");
+		noteBtn.addEventListener("click", () => {
+			void this.openNote();
+		});
+		this.addedEl = crumb.createSpan({ cls: "read-lens-article__added" });
+		this.statusEl = crumb.createDiv({ cls: "read-lens-article__status" });
 
 		const actions = header.createDiv({ cls: "read-lens-article__actions" });
 
@@ -228,38 +242,43 @@ export class ArticleView extends ItemView {
 		const searchBtn = this.iconBtn(actions, "search", "搜索", "", "搜索单词");
 		searchBtn.addEventListener("click", () => this.toggleSearch());
 
-		// 生词本
-		const vocabBtn = this.iconBtn(actions, "bookmark", "生词本", "", "打开生词本");
-		vocabBtn.addEventListener("click", () => {
-			void this.plugin.activateVocabView();
+		// 主操作:一个按钮,随文章状态变 —— 还有缺块「分析本文」/ 已全部分析「重新分析」/ 进行中「取消」
+		this.analyzeBtn = this.iconBtn(actions, "sparkles", "分析本文", "read-lens-btn--accent");
+		this.analyzeBtn.addEventListener("click", () => {
+			// 重新分析会覆盖已有结果,先二次确认
+			if (this.isFullyAnalyzed()) {
+				this.confirmReanalyze();
+				return;
+			}
+			void this.runAnalysis(false);
 		});
 
-		const analyzeBtn = this.iconBtn(actions, "sparkles", "分析本文", "read-lens-btn--accent read-lens-btn--llm");
-		analyzeBtn.addEventListener("click", () => {
-			void this.runAnalysis();
-		});
-
-		const weakToggle = this.iconBtn(actions, "highlighter", "弱高亮");
+		// 弱高亮开关(开启时强调色)
+		const weakToggle = this.iconBtn(
+			actions,
+			"highlighter",
+			"弱高亮",
+			"",
+			"弱高亮:用本地词典标出较难的词(不耗 AI)"
+		);
 		weakToggle.toggleClass("is-on", this.plugin.settings.articleWeakHighlight);
 		weakToggle.addEventListener("click", () => {
 			void this.toggleWeakHighlight(weakToggle);
 		});
 
-		const reanalyzeBtn = this.iconBtn(actions, "refresh-cw", "重新分析", "read-lens-btn--llm");
-		reanalyzeBtn.addEventListener("click", () => {
-			void this.runAnalysis(true);
-		});
-
-		// 只重选重点词(按当前词汇水平),不动难点句
-		const revocabBtn = this.iconBtn(
-			actions,
-			"list-filter",
-			"重选重点词",
-			"read-lens-btn--llm",
-			"按当前词汇水平重新挑选重点词(难点句沿用缓存)"
-		);
-		revocabBtn.addEventListener("click", () => {
-			void this.reanalyzeVocab();
+		// 更多(下拉):其余分析操作,放在工具条最后
+		this.analyzeMenuBtn = this.iconBtn(actions, "chevron-down", "", "read-lens-btn--icon", "更多分析操作");
+		this.analyzeMenuBtn.addEventListener("click", (ev) => {
+			const menu = new Menu();
+			menu.addItem((item) =>
+				item
+					.setTitle("按词汇水平重选重点词")
+					.setIcon("list-filter")
+					.onClick(() => {
+						void this.reanalyzeVocab();
+					})
+			);
+			menu.showAtMouseEvent(ev);
 		});
 
 		// 取消只在分析进行中出现,平时完全隐藏
@@ -674,6 +693,7 @@ export class ArticleView extends ItemView {
 		const hashes = this.chunks.map((c) => c.hash);
 		const pending = pendingHashes(this.store, hashes, model);
 		const cached = this.chunks.length - pending.length;
+		this.refreshAnalyzeButton();
 
 		// 先把命中缓存的块渲染出来(零成本)
 		// 手动添加的句子排在最前:这样 LLM 的重点词落在句内时会挂到它下面,而不是重复高亮
@@ -725,6 +745,18 @@ export class ArticleView extends ItemView {
 		this.crumbTitleEl?.setText(title || "未命名");
 	}
 
+	/** 在新标签页打开当前文章对应的本地笔记(方便直接编辑)。 */
+	private async openNote(): Promise<void> {
+		const file = this.sourcePath
+			? this.app.vault.getAbstractFileByPath(this.sourcePath)
+			: null;
+		if (!(file instanceof TFile)) {
+			new Notice("ReadLens:还没有打开文章");
+			return;
+		}
+		await this.app.workspace.getLeaf("tab").openFile(file);
+	}
+
 	/** 返回阅读库(同一 leaf 内切换,保持「一个视图」的连贯感)。 */
 	goLibrary(): void {
 		void this.leaf.setViewState({ type: VIEW_TYPE_LIBRARY, active: true });
@@ -763,20 +795,24 @@ export class ArticleView extends ItemView {
 			});
 		}
 		const line = head.createDiv({ cls: "read-lens-article__meta-line" });
-		const item = (text: string): void => {
-			line.createSpan({ cls: "read-lens-article__meta-item", text });
+		// 每项前面一个单色图标(跟文字同色)
+		const item = (icon: string, text: string): void => {
+			const it = line.createSpan({ cls: "read-lens-article__meta-item" });
+			setIcon(it.createSpan({ cls: "read-lens-article__meta-icon" }), icon);
+			it.createSpan({ text });
 		};
-		if (meta.author) item(meta.author);
-		if (meta.published) item(`发布于 ${shortDate(meta.published)}`);
-		if (meta.created) item(`创建于 ${shortDate(meta.created)}`);
-		item(`${words.toLocaleString("en-US")} 词`);
-		item(`约 ${minutes} 分钟`);
+		if (meta.author) item("user", meta.author);
+		if (meta.published) item("calendar", `发布于 ${shortDate(meta.published)}`);
+		item("file-text", `${words.toLocaleString("en-US")} 词`);
+		item("clock", `约 ${minutes} 分钟`);
 		if (meta.source) {
 			const url = meta.source.trim();
 			if (/^https?:\/\//i.test(url)) {
-				const link = line.createEl("a", {
-					cls: "read-lens-article__meta-link external-link",
-					attr: { href: url, target: "_blank", rel: "noopener", title: url },
+				const it = line.createSpan({ cls: "read-lens-article__meta-item" });
+				setIcon(it.createSpan({ cls: "read-lens-article__meta-icon" }), "external-link");
+				const link = it.createEl("a", {
+					cls: "read-lens-article__meta-link",
+					attr: { href: url, title: url },
 				});
 				link.setText(`来源 ${hostOf(url)}`);
 				link.addEventListener("click", (ev) => {
@@ -787,7 +823,7 @@ export class ArticleView extends ItemView {
 					if (typeof open === "function") open.call(this.app, url);
 				});
 			} else {
-				item(`来源 ${url}`);
+				item("link", `来源 ${url}`);
 			}
 		}
 		this.leftEl.insertBefore(head, this.leftEl.firstChild);
@@ -826,7 +862,7 @@ export class ArticleView extends ItemView {
 		const runContentHash = this.plugin.hashMarkdown(this.markdown);
 		this.running = true;
 		this.abort = new AbortController();
-		if (this.cancelBtn) this.cancelBtn.removeClass("read-lens-hidden");
+		this.refreshAnalyzeButton();
 		this.clearResults();
 
 		const model = this.plugin.settings.llmModel;
@@ -836,6 +872,7 @@ export class ArticleView extends ItemView {
 			this.setStatus("没有可分析的英文内容");
 			this.running = false;
 			this.abort = null;
+			this.refreshAnalyzeButton();
 			return;
 		}
 
@@ -929,7 +966,7 @@ export class ArticleView extends ItemView {
 			if (runId === this.runSeq) {
 				this.running = false;
 				this.abort = null;
-				if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+				this.refreshAnalyzeButton();
 			}
 		}
 	}
@@ -950,7 +987,58 @@ export class ArticleView extends ItemView {
 		this.abort?.abort();
 		this.abort = null;
 		this.running = false;
-		if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+		this.refreshAnalyzeButton();
+	}
+
+	/** 二次确认:重新分析会全部重算并覆盖已有结果。 */
+	private confirmReanalyze(): void {
+		const modal = new Modal(this.app);
+		modal.titleEl.setText("重新分析本文?");
+		modal.contentEl.createEl("p", {
+			text: "会重新分析全部段落,覆盖已有的讲解和重点词,并消耗 AI 额度。",
+		});
+		modal.contentEl.createEl("p", {
+			text: "手动添加的句子和词、已删除的记录会保留。",
+		});
+		const row = modal.contentEl.createDiv({ cls: "read-lens-confirm__buttons" });
+		new ButtonComponent(row).setButtonText("取消").onClick(() => modal.close());
+		new ButtonComponent(row)
+			.setButtonText("重新分析")
+			.setCta()
+			.onClick(() => {
+				modal.close();
+				void this.runAnalysis(true);
+			});
+		modal.open();
+	}
+
+	/** 是否所有分块都已分析(没有待分析 / 失败的块)。 */
+	private isFullyAnalyzed(): boolean {
+		if (!this.store || this.chunks.length === 0) return false;
+		const model = this.plugin.settings.llmModel;
+		return pendingHashes(this.store, this.chunks.map((c) => c.hash), model).length === 0;
+	}
+
+	/**
+	 * 刷新主操作按钮:有缺块 →「分析本文」(强调色);全部已分析 →「重新分析」;进行中 → 只显示「取消」。
+	 */
+	private refreshAnalyzeButton(): void {
+		if (!this.analyzeBtn || !this.cancelBtn) return;
+		const running = this.running;
+		this.analyzeBtn.toggleClass("read-lens-hidden", running);
+		this.analyzeMenuBtn?.toggleClass("read-lens-hidden", running);
+		this.cancelBtn.toggleClass("read-lens-hidden", !running);
+		if (running) return;
+		const done = this.isFullyAnalyzed();
+		this.setBtnText(this.analyzeBtn, done ? "重新分析" : "分析本文");
+		const iconSpan = this.analyzeBtn.querySelector(".read-lens-btn__icon");
+		if (iconSpan) setIcon(iconSpan as HTMLElement, done ? "refresh-cw" : "sparkles");
+		this.analyzeBtn.toggleClass("read-lens-btn--accent", !done);
+		const tip = done
+			? "重新分析本文(全部重算,会覆盖已有结果)"
+			: "分析本文(只算还没分析的段落)";
+		this.analyzeBtn.setAttribute("title", tip);
+		this.analyzeBtn.setAttribute("aria-label", tip);
 	}
 
 	/**
@@ -996,7 +1084,7 @@ export class ArticleView extends ItemView {
 		const runContentHash = this.plugin.hashMarkdown(this.markdown);
 		this.running = true;
 		this.abort = new AbortController();
-		if (this.cancelBtn) this.cancelBtn.removeClass("read-lens-hidden");
+		this.refreshAnalyzeButton();
 		this.clearResults();
 
 		this.chunks = this.plugin.planChunks(this.markdown);
@@ -1005,7 +1093,7 @@ export class ArticleView extends ItemView {
 			this.setStatus("没有可分析的英文内容");
 			this.running = false;
 			this.abort = null;
-			if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+			this.refreshAnalyzeButton();
 			return;
 		}
 		if (!this.store || this.store.model !== model) {
@@ -1068,7 +1156,7 @@ export class ArticleView extends ItemView {
 				this.skipVocab = false;
 				this.running = false;
 				this.abort = null;
-				if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+				this.refreshAnalyzeButton();
 			}
 		}
 	}

@@ -957,28 +957,45 @@ body.theme-dark .read-lens-article--hl-dashed .read-lens-al-hl--strong {
 	min-width: 0;
 }
 .read-lens-article__crumb-sep {
-	color: var(--text-faint);
+	display: inline-flex;
+	align-items: center;
 	flex: 0 0 auto;
+	color: var(--text-faint);
 }
-.read-lens-article__crumb-title {
+.read-lens-article__crumb-sep svg {
+	width: 0.9em;
+	height: 0.9em;
+}
+/* 标题区:一行内联排版。字号不同的文字在行内天然按基线对齐;不用 flex 的 baseline,
+   因为带省略号的容器(overflow: hidden)会被当成「基线 = 盒子底边」,标题会被抬高(踩过)。
+   整组在头部里按中线对齐,和右侧工具条一致。放不下时在行尾省略。
+   类名特意不叫 __crumb:样式表里旧版面包屑栏占用了那个类名,会继承它的 flex / 内边距 / 下边框。 */
+.read-lens-article__heading {
 	flex: 0 1 auto;
 	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.read-lens-article__crumb-title {
 	font-weight: 600;
 	font-size: 0.95em;
 	color: var(--text-normal);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+}
+/* 标题后面的「打开本地笔记」:做成和文字等高的紧凑按钮。
+   默认 32px 高的按钮会把行框撑大,标题相对右侧工具条上移约 2px(踩过)。 */
+.read-lens-article__header .read-lens-article__heading .read-lens-btn--icon {
+	min-height: 0;
+	height: 1.5em;
+	padding: 0 0.3em;
+	vertical-align: middle;
+	margin-left: 0.2em;
 }
 .read-lens-article__status {
-	flex: 1 1 auto;
-	min-width: 0;
+	display: inline;
+	margin-left: 0.4em;
 	color: var(--text-faint);
 	font-size: 0.8em;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	padding-left: 0.4em;
 }
 .read-lens-article__status:empty {
 	display: none;
@@ -1144,10 +1161,9 @@ body.theme-dark .read-lens-al-card--difficult .read-lens-al-card__badge {
 	font-size: 0.76em;
 }
 .read-lens-article__added {
-	flex: 0 0 auto;
+	margin-left: 0.35em;
 	color: var(--text-faint);
 	font-size: 0.78em;
-	white-space: nowrap;
 }
 .read-lens-article__added:empty {
 	display: none;
@@ -2541,11 +2557,28 @@ body.theme-dark .read-lens-vl {
 .read-lens-article__meta-line {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 0.25em 1.2em;
+	align-items: center;
+	gap: 0.3em 1.2em;
 	color: var(--text-muted);
 	font-size: 0.9em;
 	line-height: 1.6;
+}
+.read-lens-article__meta-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+}
+/* 单色图标:跟文字同色,不抢眼 */
+.read-lens-article__meta-icon {
+	display: inline-flex;
+	flex: 0 0 auto;
+	width: 1em;
+	height: 1em;
+	color: var(--text-faint);
+}
+.read-lens-article__meta-icon svg {
+	width: 1em;
+	height: 1em;
 }
 .read-lens-article__meta-link {
 	color: var(--text-accent);
@@ -2553,4 +2586,12 @@ body.theme-dark .read-lens-vl {
 }
 .read-lens-article__meta-link:hover {
 	text-decoration: underline;
+}
+
+/* 重新分析的二次确认弹窗:按钮靠右 */
+.read-lens-confirm__buttons {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.5em;
+	margin-top: 1.2em;
 }
