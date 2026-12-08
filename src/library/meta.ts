@@ -11,6 +11,10 @@ export interface NoteMeta {
 	title: string;
 	author?: string;
 	source?: string;
+	/** 发布时间(frontmatter 的 published / pubdate / date,原样字符串) */
+	published?: string;
+	/** 创建时间(frontmatter 的 created,原样字符串) */
+	created?: string;
 	/** 归一化后的英文词数 */
 	words: number;
 }
@@ -87,14 +91,18 @@ export function extractMeta(
 ): NoteMeta {
 	const fm = opts.frontmatter ?? parseFrontmatter(md);
 	const body = stripFrontmatter(md);
+	// 运行时传入的 frontmatter 可能因类型问题取不到某个字段(日期对象等),再用原文解析兜底
+	const raw = parseFrontmatter(md);
+	const field = (...names: string[]): string | undefined =>
+		getField(fm, ...names) ?? getField(raw, ...names);
 
 	const title =
-		getField(fm, "title") ??
+		field("title") ??
 		firstHeading(body) ??
 		(opts.path ? titleFromPath(opts.path) : "未命名");
 
 	// 作者:frontmatter 优先,其次正文元信息行
-	let author = getField(fm, "author", "authors", "by");
+	let author = field("author", "authors", "by");
 	if (author) {
 		// 形如 `- "[[某人]]"` 或 `"某人"` 时清理一下
 		author = cleanTitle(author.replace(/^-\s*/, ""));
@@ -103,14 +111,39 @@ export function extractMeta(
 
 	// 来源:frontmatter 的 source/url,其次正文 Reference 行,再其次正文首个链接
 	const source =
-		getField(fm, "source", "url", "link", "reference") ??
+		field("source", "url", "link", "reference") ??
 		metadataLine(body, "Reference") ??
 		firstUrl(body);
+
+	const published = field("published", "pubdate", "date");
+	const created = field("created");
 
 	return {
 		title: title || "未命名",
 		author: author || undefined,
 		source: source || undefined,
+		published: published || undefined,
+		created: created || undefined,
 		words: countArticleWords(md),
 	};
+}
+
+/**
+ * 正文开头是否已经有和标题相同的一级 / 二级标题。
+ * 有的话界面不再重复渲染标题(只补作者、时间等信息)。
+ * 只看开头:第一行标题之前不能有正文段落(图片、注释、分割线不算);
+ * 正文后面出现的同名小标题不算,否则会误判(实测有文章把小标题重复成标题)。
+ */
+export function bodyHasHeading(md: string, title: string): boolean {
+	const want = title.trim().toLowerCase();
+	if (!want) return false;
+	for (const line of stripFrontmatter(md).split(/\r?\n/)) {
+		const t = line.trim();
+		if (!t) continue;
+		const h = t.match(/^#{1,2}\s+(.+?)\s*$/);
+		if (h) return cleanTitle(h[1]).toLowerCase() === want;
+		if (/^(!\[|<|---|\*\*\*)/.test(t)) continue;
+		return false;
+	}
+	return false;
 }

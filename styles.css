@@ -2518,3 +2518,39 @@ body.theme-dark .read-lens-vl {
 	background: color-mix(in srgb, var(--interactive-accent) 40%, var(--background-primary));
 	color: var(--interactive-accent);
 }
+
+/* Obsidian 的 .workspace-leaf-content .view-content 自带 12/12/32/12 内边距,优先级高于
+   .read-lens-article 的 padding: 0;只去掉底部那 32px,否则滚动区下面会留一条白底 */
+.workspace-leaf-content .view-content.read-lens-article {
+	padding-bottom: 0;
+}
+
+/* 正文顶部的文章信息:标题 + 作者 / 时间 / 来源 / 篇幅 */
+.read-lens-article__meta {
+	margin: 0 0 1.4em;
+	padding-bottom: 0.9em;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+.read-lens-article__meta-title {
+	margin: 0 0 0.4em;
+	font-size: 1.9em;
+	font-weight: 700;
+	line-height: 1.3;
+	color: var(--text-normal);
+}
+.read-lens-article__meta-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25em 1.2em;
+	color: var(--text-muted);
+	font-size: 0.9em;
+	line-height: 1.6;
+}
+.read-lens-article__meta-link {
+	color: var(--text-accent);
+	text-decoration: none;
+}
+.read-lens-article__meta-link:hover {
+	text-decoration: underline;
+}
