@@ -1,0 +1,21 @@
+README.zh-CN.md
+  s_e204698e5fa839::t_c1a9492457cc3c 167-170,174
+AGENTS.md
+  s_e204698e5fa839::t_c1a9492457cc3c 53,55-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "e31f8a8a85ad5c4c8b0024b6f4975548d9486c62",
+  "prompts": {},
+  "sessions": {
+    "s_e204698e5fa839": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-a8998b30-45a8-4da6-af04-a7724ad35f2d",
+        "model": "kiro-custom/claude-opus-5.5"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
