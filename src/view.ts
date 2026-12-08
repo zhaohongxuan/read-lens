@@ -53,7 +53,6 @@ export class ReadLensView extends ItemView {
 		const container = this.containerEl.children[1] as HTMLElement;
 		container.empty();
 		container.addClass("read-lens-sidebar");
-		container.toggleClass("read-lens-sidebar--no-llm", this.plugin.settings.hideLlmToolbar);
 
 		const head = container.createDiv({ cls: "read-lens-sidebar__head" });
 		const title = head.createDiv({ cls: "read-lens-sidebar__title" });

@@ -18,6 +18,7 @@ import {
 	type VocabStage,
 } from "./book";
 import { VIEW_TYPE_VOCAB } from "../view-types";
+import { TAG_LABELS } from "../popover";
 export { VIEW_TYPE_VOCAB };
 
 const PAGE_SIZE = 100;
@@ -186,7 +187,7 @@ export class VocabView extends ItemView {
 		if (todo.length === 0) return;
 		await Promise.all(
 			todo.map(async (e) => {
-				const entry = await this.plugin.lookupWord(e.word);
+				const entry = await this.plugin.lookupWord(e.word, true);
 				this.ranks.set(e.word.toLowerCase(), entry?.freq && entry.freq > 0 ? entry.freq : undefined);
 			})
 		);
@@ -377,8 +378,17 @@ export class VocabView extends ItemView {
 			this.renderBulk();
 			this.renderRows(items);
 		});
-		for (const h of ["单词", "释义", "排名", "上下文", "阶段", "来源", ""]) {
-			head.createDiv({ cls: "read-lens-vb__cell", text: h });
+		const heads: [string, string][] = [
+			["单词", ""],
+			["释义", ""],
+			["排名", "read-lens-vb__rank"],
+			["上下文", ""],
+			["阶段", "read-lens-vb__stage"],
+			["来源", ""],
+			["", ""],
+		];
+		for (const [h, cls] of heads) {
+			head.createDiv({ cls: `read-lens-vb__cell ${cls}`.trim(), text: h });
 		}
 
 		for (const group of groupByDay(items)) {
@@ -415,9 +425,17 @@ export class VocabView extends ItemView {
 			wordCell.createSpan({ cls: "read-lens-vb__tag", text: `#${t}` });
 		}
 
-		// 释义
-		const meaning = [e.pos ? `${e.pos}.` : "", e.meaning ?? ""].join(" ").trim();
-		row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__meaning", text: meaning || "—" });
+		// 释义:考试标签显示成小徽标,词性与释义正文分开
+		const meaningCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__meaning" });
+		const { exams, pos, meaning } = splitMeaning(e.pos, e.meaning);
+		if (exams.length > 0) {
+			const examsEl = meaningCell.createDiv({ cls: "read-lens-vb__exams" });
+			for (const t of exams) examsEl.createSpan({ cls: "read-lens-exam", text: t });
+		}
+		const body = meaningCell.createDiv({ cls: "read-lens-vb__meaning-text" });
+		if (pos) body.createSpan({ cls: "read-lens-vb__pos", text: `${pos}.` });
+		body.appendText(meaning || (pos ? "" : "—"));
+		if (meaning) body.setAttribute("title", meaning);
 
 		// 词频名次
 		const rank = this.ranks.get(e.word.toLowerCase());
@@ -448,15 +466,19 @@ export class VocabView extends ItemView {
 		// 来源:能打开就点开精读
 		const srcCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__source" });
 		if (e.source) {
-			const btn = srcCell.createEl("button", {
+			// 不用 <button>:Obsidian 给按钮固定了高度和边框,两行省略会被截成半行(踩过)
+			const link = srcCell.createEl("a", {
 				cls: "read-lens-vb__link",
-				text: e.source,
-				attr: { title: "打开这篇文章" },
+				attr: { href: "#", title: `打开精读:${e.source}` },
 			});
-			btn.addEventListener("click", () => {
+			setIcon(link.createSpan({ cls: "read-lens-vb__link-icon" }), "file-text");
+			link.createSpan({ cls: "read-lens-vb__link-text", text: e.source });
+			link.addEventListener("click", (ev) => {
+				ev.preventDefault();
 				void this.openSource(e.source ?? "");
 			});
 		} else {
+			srcCell.addClass("read-lens-vb__muted");
 			srcCell.setText("—");
 		}
 
@@ -573,6 +595,37 @@ export class VocabView extends ItemView {
 		if (t) t.textContent = text;
 		else btn.setText(text);
 	}
+}
+
+/**
+ * 拆出释义里的考试标签。
+ * 旧版从文章加词时把词典的考试标签(cet4 cet6 ky…)写进了词性位置,
+ * 卡片文本就成了「*cet4 cet6 ky* n. 小部分…」;这里把它们识别成徽标,不当词性显示。
+ */
+function splitMeaning(
+	rawPos: string | undefined,
+	rawMeaning: string | undefined
+): { exams: string[]; pos?: string; meaning: string } {
+	const exams: string[] = [];
+	const addExam = (t: string): boolean => {
+		const label = TAG_LABELS[t.toLowerCase()];
+		if (!label) return false;
+		if (!exams.includes(label)) exams.push(label);
+		return true;
+	};
+	let pos: string | undefined;
+	if (rawPos) {
+		const rest = rawPos.split(/\s+/).filter((t) => t && !addExam(t.replace(/\.$/, "")));
+		pos = rest.join(" ").replace(/\.$/, "") || undefined;
+	}
+	let meaning = (rawMeaning ?? "").trim();
+	// 释义开头也可能残留考试标签(「ielts gre. n. 细微差别」)
+	const m = meaning.match(/^((?:[a-z0-9]+\s+)*[a-z0-9]+)\.\s+/i);
+	if (m && m[1].split(/\s+/).every((t) => TAG_LABELS[t.toLowerCase()])) {
+		m[1].split(/\s+/).forEach(addExam);
+		meaning = meaning.slice(m[0].length);
+	}
+	return { exams, pos, meaning };
 }
 
 /** 日期键 -> 「2026年12月7日」;空键表示没有时间记录。 */

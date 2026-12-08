@@ -31,6 +31,10 @@ npm run build:dict  # 可选:从 vendor/ 构建离线词典分片 → dict/
 npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
 ```
 
+- **每次改完代码都要部署(用户明确要求)**:`npm run build`、`npm test`、`npm run lint`(0 error)通过后,
+  立即执行 `npm run deploy` 部署到本地 vault,不必等用户再说「部署」。
+  部署后用 `cmp main.js "<vault>/.obsidian/plugins/read-lens/main.js"`(styles.css 同理)确认是最新产物,
+  并提醒用户在 Obsidian 里执行「Reload app without saving」生效。
 - Node 要求 **≥ 20**(CI 用 20.x / 22.x 矩阵)。
 - `deploy` 默认目标是主 iCloud vault;用 `--vault "/path"` 或 `READ_LENS_VAULT` 覆盖。
 - `deploy` 会把本地 `dict/` 一起拷进插件目录;**没有 `dict/` 也没关系**——插件首次启动会自动下载(见下)。

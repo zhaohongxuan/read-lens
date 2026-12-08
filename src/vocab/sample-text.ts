@@ -1,12 +1,19 @@
-// 词汇水平功能的内置样例段落(覆盖率与预览都用它)。
-// 自己写的通用英文段落,避免版权问题;约 350 词,词汇分布接近日常非虚构文章。
+// 词汇水平面板的样例段落(覆盖率与预览都用它)。自己写的,避免版权问题;约 180 词,正好填满预览框。
+//
+// 刻意让生词分布在各个档位:常见词撑起主体,再放入名次 4000~20000 的词
+// (sway、treacherous、divulge、laconic、capricious…),这样每一档都能看到高亮变化。
+// 旧样例几乎全是 8000 以内的词,选 8000 只剩 1 个高亮,看不出区别(踩过)。
+// 实测(按词次的已掌握占比 / 高亮的不同词数):
+//   1000: 59% / 71   3000: 72% / 49   5000: 80% / 36   8000: 87% / 24
 
-export const SAMPLE_PASSAGE = `Most people underestimate how much of reading is a matter of vocabulary rather than grammar. A sentence can be short, its structure perfectly ordinary, and still stop you cold because two or three of its words are unfamiliar. When that happens often enough, the reader stops enjoying the text and starts avoiding it, which is a loss that has nothing to do with intelligence and everything to do with exposure.
+export const SAMPLE_PASSAGE = `The old harbour town wakes slowly. Fishing boats sway against the pier, gulls circle the market, and the smell of salt drifts through narrow streets.
 
-The trouble is that difficulty is personal. A word that one reader never questions is, for another, a small wall. Dictionaries try to solve this with labels: this word belongs to a school exam, that one appears in advanced tests, a third is so rare that nobody bothers to list it. Those labels are useful, but they describe the word, not the person reading it, and the two are frequently out of step. A word can sit on an exam list and still be perfectly familiar; another can be absent from every list and yet be the one that actually blocks comprehension.
+For centuries the harbour was a haven for smugglers, who exploited the treacherous coastline. Locals are courteous to strangers, yet reluctant to divulge much about their neighbours.
 
-A more honest approach is to ask the reader what they already know, approximately, and then highlight whatever lies beyond that boundary. You do not need to test every word. Knowing the most common few thousand words already covers the overwhelming majority of what you read, and the remaining words are exactly the ones worth your attention. As your level rises, the highlighted region shrinks, until only genuinely unusual words remain.
+Tourism has largely supplanted fishing. Some welcome the prosperity; others lament that the town is becoming a picturesque replica of itself, its character slowly eroded by souvenir shops.
 
-This is deliberately approximate. No setting will ever match a reader exactly, and a word you know may still be highlighted while a word you do not know slips through. The point is not precision but proportion: to keep the amount of new vocabulary small enough that you keep reading, and large enough that you keep learning. Adjust the level until the page feels slightly demanding but not exhausting, then leave it alone for a few weeks.
+On the headland, the cliffs are riddled with caves and the heather is a muted purple. The wind carries an incessant, melancholy murmur from the reef below.
 
-Reading widely is what moves the boundary. Every unfamiliar word you meet in context teaches you something that a list cannot: how it is used, what it implies, and which other words it keeps company with. Highlight, look up, move on. The words will wait for you the next time they appear, and the second meeting is always easier than the first.`;
+At dusk, an elderly fisherman offers a laconic verdict: the sea is capricious rather than cruel, and deserves a wary reverence. He has nearly drowned twice and sees no reason to embellish the story.
+
+In the pub, the talk drifts from football to folklore. Someone mentions a ghostly ship that appears before storms; someone else dismisses the tale as apocryphal. Outside, the lighthouse sweeps its beam across the dark water, steadfast as ever.`;

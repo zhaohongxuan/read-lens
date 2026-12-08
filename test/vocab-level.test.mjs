@@ -16,10 +16,13 @@ test("LEVEL_BANDS starts at 0 and is ascending", () => {
 test("nearestBand snaps to the closest band", () => {
 	assert.equal(L.nearestBand(0), 0);
 	assert.equal(L.nearestBand(-5), 0);
-	assert.equal(L.nearestBand(90), 100);
-	assert.equal(L.nearestBand(4000), 4000);
-	assert.equal(L.nearestBand(4300), 4000);
+	assert.equal(L.nearestBand(400), 0);
+	assert.equal(L.nearestBand(900), 1000);
+	assert.equal(L.nearestBand(4000), 3000);
+	assert.equal(L.nearestBand(4300), 5000);
 	assert.equal(L.nearestBand(7000), 8000);
+	assert.equal(L.nearestBand(10000), 8000);
+	assert.equal(L.nearestBand(10500), 12000);
 	assert.equal(L.nearestBand(NaN), 0);
 });
 
@@ -154,4 +157,51 @@ test("dropInflectedForms ignores self-mappings and unknown forms", () => {
 	const baseOf = new Map([["alpha", "alpha"], ["gamma", "delta"]]);
 	assert.equal(L.dropInflectedForms(l, baseOf).length, 2);
 	assert.equal(L.dropInflectedForms(l, new Map()).length, 2);
+});
+
+test("every band has a note", () => {
+	for (const b of L.LEVEL_BANDS) assert.ok(L.BAND_NOTES[b], `missing note for ${b}`);
+});
+
+test("buildExamRanks groups ranks by exam tag and skips phrases", () => {
+	const r = L.buildExamRanks({
+		run: ["", "", "", "zk gk cet4", "", "300"],
+		sway: ["", "", "", "cet6 ielts", "", "7824"],
+		odd: ["", "", "", "gre", "", ""],
+		"give up": ["", "", "", "cet4", "", "900"],
+		plain: ["", "", "", "", "", "100"],
+	});
+	assert.deepEqual(r.get("cet4"), [300]);
+	assert.deepEqual(r.get("cet6"), [7824]);
+	assert.deepEqual(r.get("gre"), [Infinity]);
+	assert.deepEqual(r.get("toefl"), []);
+});
+
+test("examCoverage counts ranks within the level", () => {
+	const ranks = [100, 900, 3000, 9000, Infinity];
+	assert.equal(L.examCoverage(ranks, 0), 0);
+	assert.equal(L.examCoverage(ranks, 900), 0.4);
+	assert.equal(L.examCoverage(ranks, 10000), 0.8);
+	assert.equal(L.examCoverage([], 5000), 0);
+});
+
+test("examBadges groups exams by their syllabus band", () => {
+	const m = L.examBadges();
+	const labels = (b) => (m.get(b) ?? []).map((e) => e.label);
+	assert.deepEqual(labels(3000), ["高考"]);
+	assert.deepEqual(labels(5000), ["四级", "考研"]);
+	assert.deepEqual(labels(8000), ["六级", "雅思", "托福"]);
+	assert.deepEqual(labels(12000), ["GRE"]);
+});
+
+test("every exam badge sits on a real band", () => {
+	for (const e of L.EXAMS) assert.ok(L.LEVEL_BANDS.includes(e.band), `${e.label} -> ${e.band}`);
+});
+
+test("isProperNameGloss flags surnames and place names only", () => {
+	assert.equal(L.isProperNameGloss("n. 理查兹（姓氏）"), true);
+	assert.equal(L.isProperNameGloss("n. 辛格（印度总理）；查理·拉杰（电影名）"), true);
+	assert.equal(L.isProperNameGloss("n. 关节炎；[医] 关节炎"), false);
+	assert.equal(L.isProperNameGloss("n. 中国, 瓷器；a. 中国的"), false);
+	assert.equal(L.isProperNameGloss(undefined), false);
 });

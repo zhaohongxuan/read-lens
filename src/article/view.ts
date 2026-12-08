@@ -106,6 +106,9 @@ const BLOCK_TAGS = new Set([
 	"BLOCKQUOTE", "TD", "TH", "PRE", "DIV", "SECTION", "ARTICLE",
 ]);
 
+/** 卡片比原文锚点上移的像素数,让卡片视觉上贴近对应的句子。 */
+const CARD_ANCHOR_LIFT = 40;
+
 export class ArticleView extends ItemView {
 	private plugin: ReadLensPlugin;
 
@@ -281,7 +284,6 @@ export class ArticleView extends ItemView {
 			void this.onArticleContextMenu(ev);
 		});
 
-		this.applyLlmToolbarVisibility();
 		this.applyHighlightTheme();
 
 		this.resizeObs = new ResizeObserver(() => this.relayout());
@@ -571,14 +573,6 @@ export class ArticleView extends ItemView {
 		this.contentEl.toggleClass("read-lens-article--hl-dashed", style === "dashed");
 	}
 
-	/** 按设置隐藏/显示 LLM 工具条(开关在设置页)。 */
-	applyLlmToolbarVisibility(): void {
-		this.contentEl.toggleClass(
-			"read-lens-article--no-llm",
-			this.plugin.settings.hideLlmToolbar
-		);
-	}
-
 	// ------------------------------------------------------------------ 入口
 
 	/** 打开某篇笔记做精读:渲染原文,并尽量从侧车缓存恢复结果。 */
@@ -587,7 +581,6 @@ export class ArticleView extends ItemView {
 		// 让 Obsidian 把新路径存进布局(否则重载后恢复的还是旧文章)
 		void this.app.workspace.requestSaveLayout();
 		this.updateBreadcrumb(file.basename);
-		this.applyLlmToolbarVisibility();
 		this.applyHighlightTheme();
 		void this.updateAddedAt();
 		// 「已添加」状态以生词本为准,重开文章后不会丢
@@ -1996,10 +1989,8 @@ export class ArticleView extends ItemView {
 
 		// 2) 分组排布:一组 = 父卡片(难点/独立词) + 它的句中词卡片
 		const parents = [...measured, ...unmeasured];
-		// 排布方式:默认「从顶部堆叠」(右栏顶部不留空);设置里可切回「对齐原文锚点」
-		const alignToAnchor = this.plugin.settings.articleCardLayout === "anchor";
-		// 对齐原文时,卡片比锚点略高一些(可调),视觉上更贴近对应的句子
-		const lift = Math.max(0, this.plugin.settings.articleCardAnchorOffset ?? 40);
+		// 卡片对齐原文锚点,并比锚点略高一些,视觉上更贴近对应的句子
+		const lift = CARD_ANCHOR_LIFT;
 		const specs = parents.map((p) => {
 			const kids = this.anchors.filter(
 				(k) => k.parentId === p.id && k.card && !k.hidden
@@ -2007,8 +1998,7 @@ export class ArticleView extends ItemView {
 			const hs = kids.map((k) => k.card?.offsetHeight ?? 0);
 			if (p.toggleEl) hs.push(p.toggleEl.offsetHeight || 0);
 			return {
-				anchorTop:
-					alignToAnchor && p.geom ? Math.max(0, p.geom.top - lift) : null,
+				anchorTop: p.geom ? Math.max(0, p.geom.top - lift) : null,
 				parentH: p.card?.offsetHeight ?? 0,
 				childHs: hs,
 			};

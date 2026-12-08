@@ -3,14 +3,111 @@
 //
 // 模型(与 Language Reactor 的做法一致):
 //   已知   rank ≤ N
-//   学习中 N < rank ≤ 2N
-//   罕见   rank > 2N
+//   稍难   N < rank ≤ 2N   (代码里叫 learning;界面不叫「学习中」,避免和生词本阶段撞名)
+//   生僻   rank > 2N        (代码里叫 rare)
 // rank 来自 ECDICT 的词频名次;查不到名次的词由调用方决定(默认当已知,避免把人名/缩写全标出来)。
 
-/** 可选档位(与截图一致:0 表示「还没有」)。 */
-export const LEVEL_BANDS: readonly number[] = [
-	0, 100, 200, 300, 500, 700, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 8000, 10000,
+/**
+ * 可选档位(0 表示「还没有」),参考词汇量研究的通行分档:
+ *   - Nation & Schmitt 的 Vocabulary Levels Test 用 1000 / 2000 / 3000 / 5000 / 10000 档;
+ *   - Nation (2006):读懂一般书面语约需 8000~9000 词族(98% 覆盖),口语约 6000~7000。
+ * 低段按 1000 一档(高频词差异大),高段按约 1.6 倍递增(词频越低,多认识 1000 个词带来的覆盖率越少)。
+ * 注意:这里的名次来自 ECDICT 的词频排名(单词,不是词族),同等水平下数字会比文献里的词族数大一些。
+ * 一个档位可能同时挂多个考试徽标(例如 8000 = 高考 · 四级 · 考研),比切得很细更好选。
+ */
+export const LEVEL_BANDS: readonly number[] = [0, 1000, 2000, 3000, 5000, 8000, 12000, 20000];
+
+/** 每档一句话说明(大致对应能读的材料,只是参考)。 */
+export const BAND_NOTES: Readonly<Record<number, string>> = {
+	0: "刚开始学",
+	1000: "最常用的基础词",
+	2000: "简单的日常交流",
+	3000: "日常对话、分级读物",
+	5000: "通俗文章、社交媒体",
+	8000: "新闻报道、大部分原版书",
+	12000: "专业文章、文学作品",
+	20000: "接近母语者的阅读量",
+};
+
+// ------------------------------------------------------------------ 考试词表
+
+export interface ExamInfo {
+	/** ECDICT 的考试标签 */
+	tag: string;
+	label: string;
+	/** 大纲 / 常见说法的词汇量要求(约数) */
+	words: number;
+	/** 档位列表上挂徽标的档位 */
+	band: number;
+}
+
+/**
+ * 考试词表,按难度排序。
+ *
+ * 档位徽标按**大纲词汇量**挂,不按词频推算:
+ * 曾用「词频名次 ≤ N 覆盖该词表 80%」来定档,结果高考、四级都落到 8000 档,明显偏高(踩过)——
+ * 考试词表里有大量课本常见、但成人语料里少见的词(goldfish、hamburger、thermometer、punctual…),
+ * 以及按小写统计、名次被压到很后面的专名(french、shanghai),会把 80% 线拖高。
+ * 「最常用的 N 个词」和「考试大纲词汇」口径不同,不能互相推。
+ *
+ * words 为常见说法的约数(待按最新大纲核对),band 取与之对应的档位。
+ * 右侧「考试词汇覆盖」百分比仍按词频估算,只作参考。
+ */
+export const EXAMS: readonly ExamInfo[] = [
+	{ tag: "zk", label: "中考", words: 1600, band: 2000 },
+	{ tag: "gk", label: "高考", words: 3500, band: 3000 },
+	{ tag: "cet4", label: "四级", words: 4500, band: 5000 },
+	{ tag: "ky", label: "考研", words: 5500, band: 5000 },
+	{ tag: "cet6", label: "六级", words: 6000, band: 8000 },
+	{ tag: "ielts", label: "雅思", words: 7000, band: 8000 },
+	{ tag: "toefl", label: "托福", words: 8000, band: 8000 },
+	{ tag: "gre", label: "GRE", words: 12000, band: 12000 },
 ];
+
+/** 某考试词表里每个词的词频名次(升序;没有名次的记 Infinity,永远算「没覆盖」)。 */
+export type ExamRanks = Map<string, number[]>;
+
+/**
+ * 从词典行(`[音标, 释义, 词性, 考试标签, 柯林斯, 词频]`)汇总各考试词表的名次分布。
+ * 只统计纯字母词(去掉词组与缩写)。
+ */
+export function buildExamRanks(rows: Record<string, readonly string[]>): ExamRanks {
+	const out: ExamRanks = new Map(EXAMS.map((e) => [e.tag, [] as number[]]));
+	for (const [word, row] of Object.entries(rows)) {
+		const tags = row?.[3];
+		if (!tags || !/^[a-z]+$/.test(word)) continue;
+		const f = row[5] ? parseInt(row[5], 10) : 0;
+		const rank = f > 0 ? f : Infinity;
+		for (const t of tags.toLowerCase().split(/\s+/)) out.get(t)?.push(rank);
+	}
+	for (const list of out.values()) list.sort((a, b) => a - b);
+	return out;
+}
+
+/** 词汇水平 N 覆盖了该词表的多少(0~1):名次 ≤ N 的词占比。 */
+export function examCoverage(sortedRanks: readonly number[], level: number): number {
+	if (sortedRanks.length === 0) return 0;
+	// 二分:第一个 > level 的位置
+	let lo = 0;
+	let hi = sortedRanks.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (sortedRanks[mid] <= level) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo / sortedRanks.length;
+}
+
+/** 档位 -> 挂在该档的考试(按大纲词汇量,见 EXAMS)。 */
+export function examBadges(exams: readonly ExamInfo[] = EXAMS): Map<number, ExamInfo[]> {
+	const out = new Map<number, ExamInfo[]>();
+	for (const e of exams) {
+		const arr = out.get(e.band) ?? [];
+		arr.push(e);
+		out.set(e.band, arr);
+	}
+	return out;
+}
 
 export type WordStatus = "known" | "learning" | "rare";
 
@@ -46,7 +143,7 @@ export function classifyWord(
 	return "rare";
 }
 
-/** 该词是否需要高亮(未知 = 学习中 + 罕见)。 */
+/** 该词是否需要高亮(未知 = 稍难 + 生僻)。 */
 export function isUnknown(rank: number | undefined, level: number, unknownIsKnown = true): boolean {
 	return classifyWord(rank, level, unknownIsKnown) !== "known";
 }
@@ -69,6 +166,15 @@ export function bandSamples(
 	const out: string[] = [];
 	for (let i = 0; i < inBand.length && out.length < max; i += step) out.push(inBand[i].word);
 	return out;
+}
+
+/**
+ * 词典释义是否只是专名(人名 / 地名 / 品牌):如「n. 理查兹（姓氏）」「n. 辛格（印度总理）」。
+ * 这类词有词频名次,却不适合当「此等级的词汇」样例。
+ */
+export function isProperNameGloss(translation: string | undefined): boolean {
+	if (!translation) return false;
+	return /（[^）]*(姓氏|人名|男子名|女子名|男名|女名|地名|城市|首都|州名|品牌|公司|总理|总统|国王|电影名|歌手|演员)[^）]*）/.test(translation);
 }
 
 export interface PreviewSegment {

@@ -169,3 +169,79 @@ test("lookup fills level on entry", async () => {
 	const e = await dict.lookup("rigorous");
 	assert.equal(e.level, 3);
 });
+
+test("concurrent lookups load each shard and the lemma only once", async () => {
+	let shardReads = 0;
+	let lemmaReads = 0;
+	const shards = {
+		r: { rigorous: ["x", "严谨的", "adj", "cet6", "2", "7073"], run: ["x", "跑", "v", "zk", "5", "300"] },
+		s: { sway: ["x", "摇摆", "v", "", "", "7824"] },
+	};
+	const dict = new D.Dictionary(
+		async (key) => {
+			shardReads++;
+			await new Promise((r) => setTimeout(r, 5));
+			return shards[key] ?? null;
+		},
+		async () => {
+			lemmaReads++;
+			await new Promise((r) => setTimeout(r, 5));
+			return { running: "run/100" };
+		}
+	);
+	const words = ["rigorous", "run", "running", "sway", "rigorous", "sway"];
+	const out = await Promise.all(words.map((w) => dict.lookup(w)));
+	assert.equal(out[2].word, "run");
+	assert.equal(lemmaReads, 1);
+	assert.equal(shardReads, 2);
+});
+
+test("a missing shard is not cached, so it loads after the dictionary is installed", async () => {
+	let installed = false;
+	const dict = new D.Dictionary(
+		async (key) => (installed && key === "r" ? { rigorous: ["x", "严谨的", "adj", "", "", "7073"] } : null),
+		async () => ({})
+	);
+	assert.equal(await dict.lookup("rigorous"), null);
+	installed = true;
+	assert.equal((await dict.lookup("rigorous")).word, "rigorous");
+});
+
+test("isCoreRow keeps words with a frequency rank or an exam tag", () => {
+	assert.equal(D.isCoreRow(["", "", "", "", "", "7073"]), true);
+	assert.equal(D.isCoreRow(["", "", "", "cet6", "", ""]), true);
+	assert.equal(D.isCoreRow(["", "人名", "", "", "", ""]), false);
+	assert.equal(D.isCoreRow(["", "", "", "", "", "0"]), false);
+});
+
+test("coreOnly lookups use the core index and never load shards", async () => {
+	let shardReads = 0;
+	const core = {};
+	D.addCoreRows(core, {
+		sway: ["x", "摇摆", "v", "", "", "7824"],
+		smith: ["x", "史密斯", "n", "", "", ""],
+	});
+	const dict = new D.Dictionary(
+		async () => {
+			shardReads++;
+			return { smith: ["x", "史密斯", "n", "", "", ""] };
+		},
+		async () => ({ swayed: "sway/10" }),
+		async () => core
+	);
+	assert.equal((await dict.lookup("swayed", { coreOnly: true })).freq, 7824);
+	assert.equal(await dict.lookup("smith", { coreOnly: true }), null);
+	assert.equal(shardReads, 0);
+	// 完整查词时,核心索引里没有的词仍然去分片找
+	assert.equal((await dict.lookup("smith")).translation, "史密斯");
+	assert.equal(shardReads, 1);
+});
+
+test("without a core index, coreOnly lookups fall back to shards", async () => {
+	const dict = new D.Dictionary(
+		async () => ({ sway: ["x", "摇摆", "v", "", "", "7824"] }),
+		async () => ({}),
+		async () => null
+	);
+	assert.equal((await dict.lookup("sway", { coreOnly: true })).freq, 7824);
+});

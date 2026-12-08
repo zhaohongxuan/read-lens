@@ -10,18 +10,25 @@ import {
 	normalizePath,
 	requestUrl,
 	WorkspaceLeaf,
+	ItemView,
 } from "obsidian";
 import {
 	ReadLensSettings,
 	DEFAULT_SETTINGS,
 	ReadLensSettingTab,
+	SELECTION_SETTLE_MS,
+	CONTEXT_SENTENCES_BEFORE,
+	CONTEXT_SENTENCES_AFTER,
+	ARTICLE_CHUNK_WORDS,
+	FALLBACK_MIN_LEVEL,
+	REMOVED_SETTING_KEYS,
 } from "./settings";
 import { readSelection, type SelectionInfo } from "./selection";
 import { TriggerIcon } from "./trigger-icon";
 import { Popover, type PopoverContent, type VocabItem } from "./popover";
 import { LLMClient, LLMError } from "./llm";
 import { buildSystemPrompt, buildUserPrompt, parseAnalysis } from "./prompt";
-import { Dictionary, type DictEntry } from "./dict";
+import { Dictionary, addCoreRows, type DictEntry, type ShardData } from "./dict";
 import { pickKeyWords, mergeTerms } from "./tokenize";
 import { ReadLensView, VIEW_TYPE_READLENS } from "./view";
 import { ArticleView, VIEW_TYPE_ARTICLE } from "./article/view";
@@ -61,7 +68,7 @@ import {
 	type VocabStage,
 } from "./vocab/book";
 import { findSentenceInSentences, sentencesFromMarkdown } from "./vocab/context";
-import { dropInflectedForms, type RankedWord } from "./vocab/level";
+import { buildExamRanks, dropInflectedForms, isProperNameGloss, type ExamRanks, type RankedWord } from "./vocab/level";
 import { VocabLevelModal } from "./vocab/level-modal";
 import {
 	chunkMarkdown,
@@ -112,6 +119,8 @@ export default class ReadLensPlugin extends Plugin {
 	private lastSelection: SelectionInfo | null = null;
 	/** 词频名次表缓存(词汇水平面板用) */
 	private freqList: RankedWord[] | null = null;
+	/** 考试词表名次分布缓存(词汇水平面板用) */
+	private examRanks: ExamRanks | null = null;
 
 	onload(): void {
 		void this.init();
@@ -192,7 +201,8 @@ export default class ReadLensPlugin extends Plugin {
 		// 词典:从插件目录的 dict/ 读分片
 		this.dict = new Dictionary(
 			async (shard) => this.readJson(`dict/${shard}.json`),
-			async () => this.readJson(`dict/_lemma.json`)
+			async () => this.readJson(`dict/_lemma.json`),
+			() => this.loadCoreIndex()
 		);
 
 		this.popover = new Popover({
@@ -440,10 +450,14 @@ export default class ReadLensPlugin extends Plugin {
 
 		this.addSettingTab(new ReadLensSettingTab(this.app, this));
 
-		// 首次启动:词典不存在则自动下载(可在设置里关掉)
-		if (this.settings.autoDownloadDict) {
-			void this.downloadDictionary(false);
-		}
+		// 等 Obsidian 布局就绪后再碰词典,不拖慢启动:
+		// 1) 首次启动词典不存在则自动下载(可在设置里关掉);2) 建核心索引(只在首次 / 词典变更后建一次)
+		this.app.workspace.onLayoutReady(() => {
+			void (async () => {
+				if (this.settings.autoDownloadDict) await this.downloadDictionary(false);
+				await this.ensureCoreIndex();
+			})();
+		});
 	}
 
 	onunload() {
@@ -469,7 +483,7 @@ export default class ReadLensPlugin extends Plugin {
 			}
 			this.lastSelection = info;
 			this.icon.show(info.rect);
-		}, this.settings.selectionSettleMs);
+		}, SELECTION_SETTLE_MS);
 	}
 
 	private iconElContains(node: Node): boolean {
@@ -495,9 +509,28 @@ export default class ReadLensPlugin extends Plugin {
 
 	/** 读取选区并附上来源笔记(用于生词本关联)。 */
 	private readSelectionWithSource(): SelectionInfo | null {
-		const info = readSelection(this.settings.contextBefore, this.settings.contextAfter);
+		const info = readSelection(CONTEXT_SENTENCES_BEFORE, CONTEXT_SENTENCES_AFTER);
 		if (info) info.sourceFile = this.app.workspace.getActiveFile()?.basename;
 		return info;
+	}
+
+	/**
+	 * 取出 leaf 上的真实视图。
+	 * Obsidian 1.7+ 启动时恢复的标签页是「延迟加载」的,leaf.view 只是占位的 DeferredView
+	 * (没有 refresh 等方法,直接调用会抛 TypeError)。先 loadIfDeferred() 再按类型校验;
+	 * 旧版本没有该方法,特性检测即可(minAppVersion 仍是 1.4.0)。
+	 * 同时把已存在的 leaf 切到前台(revealLeaf 同样做特性检测)。
+	 */
+	private async resolveLeafView<T extends ItemView>(
+		leaf: WorkspaceLeaf | null,
+		ctor: new (...args: never[]) => T
+	): Promise<T | null> {
+		if (!leaf) return null;
+		const deferred = leaf as WorkspaceLeaf & { loadIfDeferred?: () => Promise<void> };
+		if (typeof deferred.loadIfDeferred === "function") await deferred.loadIfDeferred();
+		const ws = this.app.workspace as { revealLeaf?: (l: WorkspaceLeaf) => Promise<void> | void };
+		if (typeof ws.revealLeaf === "function") await ws.revealLeaf(leaf);
+		return leaf.view instanceof ctor ? leaf.view : null;
 	}
 
 	/** 打开(或聚焦)侧边栏视图。 */
@@ -512,8 +545,7 @@ export default class ReadLensPlugin extends Plugin {
 			if (!leaf) return null;
 			await leaf.setViewState({ type: VIEW_TYPE_READLENS, active: true });
 		}
-		// 注:不用 workspace.revealLeaf()(需要 1.7.2),setViewState({active:true}) 已能激活
-		return (leaf?.view as ReadLensView) ?? null;
+		return this.resolveLeafView(leaf, ReadLensView);
 	}
 
 	/** 从当前选区分析到侧边栏。 */
@@ -651,6 +683,12 @@ export default class ReadLensPlugin extends Plugin {
 			: await ensureDict(host, (m) => notify(m, 3000));
 
 		if (r.ok) {
+			if (!r.alreadyInstalled) {
+				this.dict.resetCore();
+				this.freqList = null;
+				this.examRanks = null;
+				void this.ensureCoreIndex();
+			}
 			notify(
 				r.alreadyInstalled
 					? "离线词典已就绪"
@@ -699,7 +737,7 @@ export default class ReadLensPlugin extends Plugin {
 		const r = addMasteredToDoc(doc, {
 			word: w,
 			phonetic: entry?.phonetic,
-			pos: entry?.tag,
+			// 释义(translation)本身已带词性前缀;tag 是考试标签,不能写进词性位
 			meaning: entry?.translation,
 		});
 		if (!r.added) return;
@@ -831,7 +869,7 @@ export default class ReadLensPlugin extends Plugin {
 			if (!leaf) return null;
 			await leaf.setViewState({ type: VIEW_TYPE_LIBRARY, active: true });
 		}
-		const view = (leaf?.view as LibraryView) ?? null;
+		const view = await this.resolveLeafView(leaf, LibraryView);
 		await view?.refresh();
 		return view;
 	}
@@ -847,7 +885,7 @@ export default class ReadLensPlugin extends Plugin {
 			leaf = workspace.getLeaf("tab");
 			await leaf.setViewState({ type: VIEW_TYPE_ARTICLE, active: true });
 		}
-		return (leaf.view as ArticleView) ?? null;
+		return this.resolveLeafView(leaf, ArticleView);
 	}
 
 	/** 打开当前笔记的精读视图;analyze=true 时立刻开始分析。 */
@@ -865,7 +903,7 @@ export default class ReadLensPlugin extends Plugin {
 
 	/** 规划分块(视图层用它显示进度总数)。 */
 	planChunks(md: string): Chunk[] {
-		return chunkMarkdown(md, this.settings.articleChunkWords ?? 900);
+		return chunkMarkdown(md, ARTICLE_CHUNK_WORDS);
 	}
 
 	/**
@@ -896,8 +934,8 @@ export default class ReadLensPlugin extends Plugin {
 				vocabLevel: level,
 				vocabOnly,
 				candidatesFor: async (c) => {
-					const items = await collectWeakVocab(c.text, this.dict, {
-						minLevel: this.settings.articleWeakMinLevel ?? 3,
+					const items = await collectWeakVocab(c.text, this.coreDict, {
+						minLevel: FALLBACK_MIN_LEVEL,
 						minRank: level,
 						limit: 40,
 					});
@@ -919,20 +957,85 @@ export default class ReadLensPlugin extends Plugin {
 	 * 对外:收集全文里值得弱高亮的词(本地词典 + 难度过滤,不调 LLM)。
 	 */
 	async collectWeakWords(plainText: string) {
-		return collectWeakVocab(plainText, this.dict, {
-			minLevel: this.settings.articleWeakMinLevel ?? 3,
+		return collectWeakVocab(plainText, this.coreDict, {
+			minLevel: FALLBACK_MIN_LEVEL,
 			minRank: this.settings.vocabLevel ?? 4000,
 			limit: 800,
 		});
 	}
 
-	/** 对外:查一个词的词典条目(文章视图手动添加词时用)。 */
-	async lookupWord(word: string): Promise<DictEntry | null> {
+	/** 只查核心索引的词典视图:批量判断难度 / 词频名次时用,不加载大分片。 */
+	private get coreDict(): { lookupMany(words: string[]): Promise<DictEntry[]> } {
+		return { lookupMany: (words) => this.dict.lookupMany(words, { coreOnly: true }) };
+	}
+
+	/**
+	 * 对外:查一个词的词典条目。
+	 * @param rankOnly 只关心词频名次 / 难度(生词本排名、词汇水平面板):只查核心索引,更快
+	 */
+	async lookupWord(word: string, rankOnly = false): Promise<DictEntry | null> {
 		try {
-			return await this.dict.lookup(word.trim());
+			return await this.dict.lookup(word.trim(), { coreOnly: rankOnly });
 		} catch {
 			return null;
 		}
+	}
+
+	// ------------------------------------------------------------------ 词典核心索引
+	//
+	// 词典 77 万词条分在 27 个 1~5MB 的分片里;在 Obsidian 里读一片 + JSON.parse 要 0.2~0.5 秒,
+	// 一篇文章的弱高亮要碰到几乎所有分片,启动时(精读视图 + 生词本一起恢复)要等 7 秒以上。
+	// 但真正影响难度判断的只有「有词频或有考试标签」的约 4.8 万词(3.3MB)。
+	// 这里把它们抽成一个核心索引 dict/_core.json,只在首次 / 词典变更后建一次;
+	// 之后批量查难度只读这一个文件,分片只在需要完整释义时按需加载。
+
+	private corePath = "dict/_core.json";
+	private coreBuilding: Promise<void> | null = null;
+
+	private async dictCount(): Promise<number> {
+		const meta = await this.readJson<{ count?: number }>("dict/_meta.json");
+		return typeof meta?.count === "number" ? meta.count : -1;
+	}
+
+	/** 读核心索引;不存在或与当前词典不匹配时返回 null(查词退回分片)。 */
+	private async loadCoreIndex(): Promise<ShardData | null> {
+		const core = await this.readJson<{ version?: number; dictCount?: number; entries?: ShardData }>(this.corePath);
+		if (!core || core.version !== 1 || !core.entries) return null;
+		if (core.dictCount !== (await this.dictCount())) return null;
+		return core.entries;
+	}
+
+	/** 核心索引不存在 / 过期时,逐片扫描重建(后台进行,不阻塞查词)。 */
+	ensureCoreIndex(): Promise<void> {
+		if (!this.coreBuilding) {
+			this.coreBuilding = this.buildCoreIndex().finally(() => {
+				this.coreBuilding = null;
+			});
+		}
+		return this.coreBuilding;
+	}
+
+	private async buildCoreIndex(): Promise<void> {
+		const count = await this.dictCount();
+		if (count < 0) return; // 词典还没装
+		if (await this.loadCoreIndex()) return;
+		const entries: ShardData = {};
+		for (const key of [..."abcdefghijklmnopqrstuvwxyz".split(""), "_other"]) {
+			const shard = await this.readJson<ShardData>(`dict/${key}.json`);
+			if (shard) addCoreRows(entries, shard);
+			// 让出主线程,避免长时间卡住界面
+			await new Promise((r) => window.setTimeout(r, 0));
+		}
+		const base = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/read-lens`;
+		try {
+			await this.app.vault.adapter.write(
+				`${base}/${this.corePath}`,
+				JSON.stringify({ version: 1, dictCount: count, entries })
+			);
+		} catch {
+			return; // 写不了就继续用分片
+		}
+		this.dict.resetCore();
 	}
 
 	/**
@@ -983,7 +1086,6 @@ export default class ReadLensPlugin extends Plugin {
 			{
 				word: v.word,
 				phonetic: v.phonetic,
-				pos: v.tag,
 				meaning: v.meaning ?? v.reason,
 				sentence: sentence?.trim() || undefined,
 				source: sourcePath.split("/").pop()?.replace(/\.md$/i, ""),
@@ -1057,10 +1159,10 @@ export default class ReadLensPlugin extends Plugin {
 			});
 	}
 
-	/** 本地挑重点词并查词典 -> 词汇条目(不依赖 LLM,总能出)。按「词汇水平」过滤,无词频名次的词退回 minWordLevel。 */
+	/** 本地挑重点词并查词典 -> 词汇条目(不依赖 LLM,总能出)。按「词汇水平」过滤,无词频名次的词退回 FALLBACK_MIN_LEVEL。 */
 	private async buildVocab(words: string[]): Promise<VocabItem[]> {
 		const entries: DictEntry[] = await this.dict.lookupMany(words);
-		const minLevel = this.settings.minWordLevel ?? 1;
+		const minLevel = FALLBACK_MIN_LEVEL;
 		const vocabLevel = this.settings.vocabLevel ?? 4000;
 		const seen = new Set<string>();
 		const items: VocabItem[] = [];
@@ -1258,7 +1360,7 @@ export default class ReadLensPlugin extends Plugin {
 			leaf = workspace.getLeaf("tab");
 			await leaf.setViewState({ type: VIEW_TYPE_VOCAB, active: true });
 		}
-		const view = (leaf?.view as VocabView) ?? null;
+		const view = await this.resolveLeafView(leaf, VocabView);
 		await view?.refresh();
 		return view;
 	}
@@ -1417,6 +1519,22 @@ export default class ReadLensPlugin extends Plugin {
 	 * 首次使用时扫一遍词典分片(只留 [词, 名次]),并缓存到 vault 的 .readlens/_freq.json,
 	 * 之后打开词汇水平面板就是瞬时的。词典词条数变了会自动重建。
 	 */
+	/**
+	 * 各考试词表(四级 / 六级 / 雅思…)的词频名次分布,词汇水平面板算「覆盖了多少考试词汇」用。
+	 * 来自核心索引(考试词都有标签,一定在核心索引里);核心索引没建好时现场建一次。
+	 */
+	async loadExamRanks(): Promise<ExamRanks> {
+		if (this.examRanks) return this.examRanks;
+		// 与查词共用 Dictionary 里已加载的核心索引,不再单独读一遍 4MB 文件
+		let core = await this.dict.coreEntries();
+		if (!core) {
+			await this.ensureCoreIndex();
+			core = await this.dict.coreEntries();
+		}
+		this.examRanks = buildExamRanks(core ?? {});
+		return this.examRanks;
+	}
+
 	async loadFreqList(): Promise<RankedWord[]> {
 		if (this.freqList) return this.freqList;
 		const adapter = this.app.vault.adapter;
@@ -1439,7 +1557,7 @@ export default class ReadLensPlugin extends Plugin {
 					entries?: [string, number][];
 				};
 				if (
-					cached?.version === 2 &&
+					cached?.version === 4 &&
 					cached.dictCount === dictCount &&
 					Array.isArray(cached.entries)
 				) {
@@ -1459,7 +1577,12 @@ export default class ReadLensPlugin extends Plugin {
 			if (!shard) continue;
 			for (const [word, row] of Object.entries(shard)) {
 				const f = row?.[5] ? parseInt(row[5], 10) : 0;
-				if (f > 0) raw.push({ word: word.toLowerCase(), rank: f });
+				// 名次表只用来挑「此等级的词汇」样例:只留有考试标签或柯林斯星级的词,
+				// 并去掉专名 —— 否则 smith、singh、mozambique 这类人名地名会混进来(踩过)
+				const curated = !!row[3] || parseInt(row[4] || "0", 10) > 0;
+				if (f > 0 && curated && !isProperNameGloss(row[1])) {
+					raw.push({ word: word.toLowerCase(), rank: f });
+				}
 			}
 		}
 		// 去掉变形词自己的名次(is=24648 / was=41040 这类离谱值),只留原形
@@ -1488,7 +1611,7 @@ export default class ReadLensPlugin extends Plugin {
 			await adapter.write(
 				cachePath,
 				JSON.stringify({
-					version: 2,
+					version: 4,
 					dictCount,
 					entries: list.map((w) => [w.word, w.rank]),
 				})
@@ -1522,6 +1645,9 @@ export default class ReadLensPlugin extends Plugin {
 	async loadSettings() {
 		const loaded = await this.loadData();
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+		// 已移除的设置项:不再写回 data.json
+		const s = this.settings as unknown as Record<string, unknown>;
+		for (const k of REMOVED_SETTING_KEYS) delete s[k];
 
 		// 迁移:旧版本默认 sectionOrder 含 context 且顺序翻译在最后。若用户没开启 useContext,
 		// 且是小节顺序仍是旧默认,则切到新默认(翻译最前、去掉语境)。
