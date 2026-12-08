@@ -1,0 +1,31 @@
+src/main.ts
+  s_e204698e5fa839::t_ae39671cb51617 241-245,487-505
+src/settings.ts
+  s_e204698e5fa839::t_7dba2537f2020c 3-13,109-113,122-128,131-134,137-139,144-145,162-172,175-186,188-189,200-201,204-215,217-218,223-224,226-227,235-236,239-250,253-268,270-271,284-306,308-318,320-321,323-342,344-347,358-359,361-362,368-371,374-418,420-422,444,453,455-458,461,467,482
+src/trigger-icon.ts
+  s_e204698e5fa839::t_ae39671cb51617 74-77
+AGENTS.md
+  s_e204698e5fa839::t_eedf2d4b15cb51 36,204-207,217,221
+src/selection.ts
+  s_e204698e5fa839::t_f1b1dc2eec12fc 90-92
+  s_e204698e5fa839::t_ae39671cb51617 28-38,41,49,122
+src/popover.ts
+  s_e204698e5fa839::t_ae39671cb51617 477-480
+  s_e204698e5fa839::t_d570617b78f37b 452-457,462-464,468
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "a47a35680be10593df8c27330653ef2df4392310",
+  "prompts": {},
+  "sessions": {
+    "s_e204698e5fa839": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-a8998b30-45a8-4da6-af04-a7724ad35f2d",
+        "model": "kiro-custom/claude-opus-5.5"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
