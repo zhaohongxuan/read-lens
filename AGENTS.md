@@ -27,11 +27,14 @@ npm run build       # tsc 类型检查 + esbuild 打包 → main.js
 npm test            # node --test 跑全部单测(350+)
 npm run lint        # ESLint(对齐 Obsidian 社区插件审核规则),必须 0 error
 npm run lint:fix    # 自动修复可修的部分
+npm run check       # build + test + lint 一次跑完(提交 / 部署前用这个)
 npm run build:dict  # 可选:从 vendor/ 构建离线词典分片 → dict/
 npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
 ```
 
-- **每次改完代码都要部署(用户明确要求)**:`npm run build`、`npm test`、`npm run lint`(0 error)通过后,
+- **每次改完代码都要跑 lint(用户明确要求)**:用 `npm run check`(= build + test + lint),
+  必须 **0 error**,且 **warning 数不能比改动前多**;新增的 warning 要么修掉,要么在汇报里说明原因。
+- **每次改完代码都要部署(用户明确要求)**:`npm run check` 通过后,
   立即执行 `npm run deploy` 部署到本地 vault,不必等用户再说「部署」。
   部署后用 `cmp main.js "<vault>/.obsidian/plugins/read-lens/main.js"`(styles.css 同理)确认是最新产物,
   并提醒用户在 Obsidian 里执行「Reload app without saving」生效。
@@ -206,7 +209,13 @@ npm run lint:fix
 | `validate-manifest` | description 不能含 "Obsidian"、author 不能为空 | 已修正 |
 | `depend/ban-dependencies` | `builtin-modules` | 改用 `node:module` 的 `builtinModules` |
 
-当前状态:**0 errors / 20 warnings**。剩余 warning 是需要架构改动或与其它规则互相冲突的
+规则(提交前必须满足):
+- `npm run lint` **0 error**;error 不允许用 `eslint-disable` 绕过,除非像上表那样有具体理由并写在注释里。
+- **warning 只减不增**:改动前后对比 warning 总数,新增的 warning(未使用的变量 / import 等)当场修掉。
+- 用到 `minAppVersion`(当前 1.4.0)之后才有的 API 会报 `no-unsupported-api` error:
+  用 `requireApiVersion("x.y.z")` 做版本判断并给旧版本兜底,不要随手抬 `minAppVersion`。
+
+当前状态:**0 errors / 18 warnings**。剩余 warning 是需要架构改动或与其它规则互相冲突的
 (`prefer-active-doc` 要求按窗口操作 document、`prefer-instanceof` 与 `no-deprecated` 对
 `instanceOf` 的说法相反、`prefer-setting-definitions` 是 1.13+ 的新 API)。
 

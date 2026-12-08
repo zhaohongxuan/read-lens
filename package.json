@@ -10,7 +10,8 @@
     "deploy": "node tools/deploy.mjs",
     "test": "node --test test/*.test.mjs",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "check": "npm run build && npm test && npm run lint"
   },
   "keywords": [
     "obsidian",

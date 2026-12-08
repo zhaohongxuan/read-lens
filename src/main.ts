@@ -98,9 +98,7 @@ import {
 } from "./article/store";
 import {
 	addCardsToDoc,
-	existingWords,
 	parseCanvas,
-	parseCardMarkdown,
 	removeWordsFromDoc,
 	setCardText,
 	type CanvasDoc,
