@@ -50,15 +50,35 @@ npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
   带前缀会扫不到(踩过:首次提交时发了 `v0.1.0`,被拒)。
 - release 资产必须包含:`main.js`、`manifest.json`、`styles.css`(可额外带 zip)。
 - 发布说明由 `CHANGELOG.md` 中对应版本章节生成(workflow 自动提取;取不到才回退 git log)。
-- 发版流程:
+- **发版流程**(按顺序;用户说「发版 / release」时照此执行):
 
-```bash
-# 1. 改 manifest.json 与 package.json 的 version
-# 2. 在 CHANGELOG.md 顶部加 ## [0.2.0] 章节
-git commit -am "chore: release 0.2.0"
-git tag 0.2.0
-git push origin main --tags
-```
+  1. **发版前检查**(在 PR 分支上):
+     - `npm run check` 通过(0 error、0 warning),`git status` 干净,本地与远端分支一致;
+     - `manifest.json`、`package.json`、`package-lock.json` 版本一致,`versions.json` 有该版本 → `minAppVersion`;
+     - `CHANGELOG.md` 顶部有 `## [x.y.z] - YYYY-MM-DD` 章节,写清新增 / 变更 / 修复;
+     - 远端还没有同名 tag:`git ls-remote --tags origin x.y.z` 为空;
+     - PR 的 CI(Node 20 / 22)全绿,`gh pr view <n> --json mergeable,mergeStateStatus` 为 `MERGEABLE` / `CLEAN`。
+  2. **合并 PR**:`gh pr merge <n> --merge`(保留提交历史,不 squash);合并后 `git fetch` 并确认
+     `origin/main` 的 `manifest.json` 是目标版本。
+  3. **打 tag 并推送**(tag 打在 `origin/main` 的合并提交上,**不带 v**):
+
+     ```bash
+     git tag x.y.z origin/main
+     git push origin x.y.z
+     ```
+
+  4. **等 release workflow 跑完**:`gh run watch`(或 `gh run list --workflow release.yml`),
+     确认 Release 已创建,资产齐全:`read-lens.zip`、`main.js`、`manifest.json`、`styles.css`。
+  5. **改写 release note**:workflow 生成的说明 = 安装说明 + CHANGELOG 原文,偏开发者口吻。
+     用 `gh release edit x.y.z --notes-file <file>` 改成面向用户的版本:
+     - 开头一两句说这个版本的重点;
+     - 按「新增 / 改进 / 修复」分组,每条说**用户能感知到的变化**,不写内部实现(文件名、函数名、类名);
+     - 有**升级注意事项**(数据迁移、默认值变化、设置项删除)单独一节放在前面;
+     - 保留安装说明(解压后放进 `<vault>/.obsidian/plugins/read-lens/`,词典首次启动自动下载)。
+  6. **本地同步**:切回 `main` 并 `git pull`,部署一次(`npm run deploy`)确认发布版本可用。
+
+- 不要在 tag 上打 `v` 前缀;不要手动上传资产(由 workflow 负责);需要重新发布同一版本时用
+  workflow 的 `workflow_dispatch`(输入 tag),它会覆盖资产。
 
 - `.github/workflows/release.yml` 同时匹配 `v*` 与纯版本号 tag(校验步骤会去掉 `v` 前缀),
   并校验 tag 与 manifest 一致,不一致直接失败。

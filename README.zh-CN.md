@@ -164,14 +164,14 @@ tools/                 构建词典、部署脚本
 
 ```bash
 # 发版流程
-# 1. 改 manifest.json 与 package.json 的 version(如 0.2.0)
-# 2. 在 CHANGELOG.md 顶部加 ## [0.2.0] 章节
-git commit -am "chore: release 0.2.0"
-git tag 0.2.0                     # 注意:tag 不要带 v 前缀
+# 1. 改 manifest.json 与 package.json 的 version(如 0.3.0)
+# 2. 在 CHANGELOG.md 顶部加 ## [0.3.0] 章节
+git commit -am "chore: release 0.3.0"
+git tag 0.3.0                     # 注意:tag 不要带 v 前缀
 git push origin main --tags       # 触发 Release workflow
 ```
 
-> ⚠️ **tag 必须与 `manifest.json` 的 version 完全一致**（`0.2.0`，不是 `v0.2.0`）——
+> ⚠️ **tag 必须与 `manifest.json` 的 version 完全一致**（`0.3.0`，不是 `v0.3.0`）——
 > 这是 Obsidian 社区插件目录的要求，否则插件无法被扫描和分发。
 
 Release workflow 会校验 tag 与 `manifest.json` 一致，不一致直接失败；
