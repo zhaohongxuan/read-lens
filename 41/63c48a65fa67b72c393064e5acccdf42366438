@@ -1,0 +1,19 @@
+CHANGELOG.md
+  s_e204698e5fa839::t_2fdd715017fb01 15-17,25-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "4163c48a65fa67b72c393064e5acccdf42366438",
+  "prompts": {},
+  "sessions": {
+    "s_e204698e5fa839": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-a8998b30-45a8-4da6-af04-a7724ad35f2d",
+        "model": "kiro-custom/claude-opus-5.5"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
