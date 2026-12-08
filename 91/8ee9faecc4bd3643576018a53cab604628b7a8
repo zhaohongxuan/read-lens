@@ -1,0 +1,27 @@
+versions.json
+  s_e204698e5fa839::t_3d82781df54884 4-5
+package.json
+  s_e204698e5fa839::t_3d82781df54884 3
+package-lock.json
+  s_e204698e5fa839::t_e2a3dafb1cfda4 3,9-10
+manifest.json
+  s_e204698e5fa839::t_3d82781df54884 4
+CHANGELOG.md
+  s_e204698e5fa839::t_3d82781df54884 6-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "918ee9faecc4bd3643576018a53cab604628b7a8",
+  "prompts": {},
+  "sessions": {
+    "s_e204698e5fa839": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-a8998b30-45a8-4da6-af04-a7724ad35f2d",
+        "model": "kiro-custom/claude-opus-5.5"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
