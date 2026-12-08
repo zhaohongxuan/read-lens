@@ -1,0 +1,21 @@
+src/selection.ts
+  s_e204698e5fa839::t_703b9279880f43 45-50,64
+test/selection.test.mjs
+  s_e204698e5fa839::t_6100ebb8bea703 1-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "136c2ca9f080d508b089147d27d70699f9f16a9e",
+  "prompts": {},
+  "sessions": {
+    "s_e204698e5fa839": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-a8998b30-45a8-4da6-af04-a7724ad35f2d",
+        "model": "kiro-custom/claude-opus-5.5"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
