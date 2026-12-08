@@ -42,7 +42,12 @@ export function inNoteContent(node: Node | null): boolean {
 	return !!el?.closest?.(CONTENT_SELECTOR);
 }
 
-/** 从起点的祖先链判断是否落在要跳过的上下文(代码块等)。 */
+/**
+ * 从起点的祖先链判断是否落在要跳过的上下文(代码块等)。
+ * 只查到正文容器(.cm-content / .markdown-preview-view / .markdown-rendered)为止:
+ * 再往上是 Obsidian 的界面壳,主题和 Style Settings 会往 <body> 加 `code-default`、
+ * `metadata-default` 之类的类名,一路查到 body 会把所有选区都判成「代码」而跳过(踩过)。
+ */
 export function inSkippedContext(start: Node | null): boolean {
 	let n: Node | null = start;
 	while (n) {
@@ -56,6 +61,7 @@ export function inSkippedContext(start: Node | null): boolean {
 					}
 				}
 			}
+			if (n.matches?.(CONTENT_SELECTOR)) return false; // 到正文容器为止
 		}
 		n = n.parentElement;
 	}
