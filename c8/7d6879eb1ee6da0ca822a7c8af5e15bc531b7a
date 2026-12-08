@@ -1,0 +1,63 @@
+src/vocab/view.ts
+  s_e204698e5fa839::t_a614d76b1e4246 36,240,300
+  s_e204698e5fa839::t_628e92c1898b01 409,456-462,464,491-498,500
+src/article/prompt.ts
+  s_e204698e5fa839::t_df84a741a7f911 151-209
+src/article/view.ts
+  s_e204698e5fa839::t_ff10d60a177fa8 46-47,49,114-117,171-179,611-612,747-752,854,943-944,1883-2034,2146-2153,2193,2195,2412-2418
+  s_e204698e5fa839::t_e6b9f716bc6a29 157,1243,1527,1560
+src/article/tree.ts
+  s_e204698e5fa839::t_df84a741a7f911 87,95,99-100,102
+test/article-store.test.mjs
+  s_e204698e5fa839::t_b5814e60a7b79c 430-454
+src/settings.ts
+  s_e204698e5fa839::t_628e92c1898b01 3,84,224,351-390,403-404,406-414
+  s_e204698e5fa839::t_2e03244e65658c 391-402,405
+styles.css
+  s_e204698e5fa839::t_b5814e60a7b79c 2096-2212
+test/article-prompt.test.mjs
+  s_e204698e5fa839::t_b5814e60a7b79c 235-266
+test/article-tree.test.mjs
+  s_e204698e5fa839::t_b5814e60a7b79c 134-146
+src/vocab/book.ts
+  s_e204698e5fa839::t_9230218511139d 10,13,18-26,31,53,69,137,156-158,199-205,208,210-212,215-264
+test/vocab-book.test.mjs
+  s_e204698e5fa839::t_e6b9f716bc6a29 264-313
+  s_e204698e5fa839::t_557cbfe49df1d2 231
+src/library/mastered.ts
+  s_e204698e5fa839::t_e6b9f716bc6a29 1,3-4,6
+AGENTS.md
+  s_e204698e5fa839::t_2e03244e65658c 14,146,154,168-171
+src/article/store.ts
+  s_e204698e5fa839::t_df84a741a7f911 10,37-44,65-66,131,436-470
+test/library-mastered.test.mjs
+  s_e204698e5fa839::t_e6b9f716bc6a29 7,9
+README.zh-CN.md
+  s_e204698e5fa839::t_2e03244e65658c 63,124
+README.md
+  s_e204698e5fa839::t_2e03244e65658c 130
+  s_e204698e5fa839::t_c626b4ddf1e329 69
+src/main.ts
+  s_e204698e5fa839::t_c747ab979f1b72 76,84-85,87-88,1090-1104
+  s_e204698e5fa839::t_c542248f8b9136 61-63
+  s_e204698e5fa839::t_ca359faa519a5c 464,717-718,720,722-723,726-728,732-736,738,740-742,745-751,753-755,761,763-764,766-771,773-778,784-794,798-804,1113,1333,1344,1363-1364,1371-1407,1510,1512
+  s_e204698e5fa839::t_a614d76b1e4246 110-112,757-760
+  s_e204698e5fa839::t_557cbfe49df1d2 12,779-783
+  s_e204698e5fa839::t_e6b9f716bc6a29 1714-1721
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "c87d6879eb1ee6da0ca822a7c8af5e15bc531b7a",
+  "prompts": {},
+  "sessions": {
+    "s_e204698e5fa839": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-a8998b30-45a8-4da6-af04-a7724ad35f2d",
+        "model": "kiro-custom/claude-opus-5.5"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
