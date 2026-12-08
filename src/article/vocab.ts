@@ -17,8 +17,13 @@ export interface WeakVocabItem {
 }
 
 export interface CollectOptions {
-	/** 最低难度(低于此等级的不高亮),默认取设置值 */
+	/** 最低难度(低于此等级的不高亮),默认取设置值。仅用于「查不到词频名次」的词 */
 	minLevel?: number;
+	/**
+	 * 词汇水平 N:词频名次 ≤ N 的词视为已知,不高亮。
+	 * 不传则不按名次过滤(只按难度)。
+	 */
+	minRank?: number;
 	/** 最多收集多少个(防止超长文章产生过多高亮),默认 800 */
 	limit?: number;
 }
@@ -38,6 +43,7 @@ export async function collectWeakVocab(
 	opts: CollectOptions = {}
 ): Promise<WeakVocabItem[]> {
 	const minLevel = opts.minLevel ?? 3;
+	const minRank = opts.minRank;
 	const limit = opts.limit ?? 800;
 
 	const words = contentWords(text);
@@ -47,7 +53,12 @@ export async function collectWeakVocab(
 	const out: WeakVocabItem[] = [];
 	const seen = new Set<string>();
 	for (const e of entries) {
-		if (e.level < minLevel) continue;
+		// 有词频名次:按「词汇水平」过滤(名次 ≤ N = 已知);没有名次:退回难度过滤
+		if (minRank !== undefined && e.freq && e.freq > 0) {
+			if (e.freq <= minRank) continue;
+		} else if (e.level < minLevel) {
+			continue;
+		}
 		const key = e.word.toLowerCase();
 		if (seen.has(key)) continue;
 		seen.add(key);

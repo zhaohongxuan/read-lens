@@ -1,16 +1,48 @@
-// 插件设置。M0 阶段只放骨架需要的字段;后续 milestone 再逐步补齐
-// (LLM、词典、Canvas 路径等)。
+// 插件设置。只放用户真正需要调的项;实现细节固定成下面的常量。
 
-import { App, Notice, PluginSettingTab, requestUrl, Setting } from "obsidian";
+import {
+	App,
+	Notice,
+	PluginSettingTab,
+	requestUrl,
+	requireApiVersion,
+	Setting,
+	type SettingDefinitionGroup,
+	type SettingDefinitionItem,
+	type SettingDefinitionRender,
+} from "obsidian";
 import type ReadLensPlugin from "./main";
+
+/** 选区去抖:拖选停顿多久后才响应(ms)。 */
+export const SELECTION_SETTLE_MS = 350;
+/** 送给 LLM 做语境解读的上文 / 下文句子数(仅「结合上下文分析」开启时使用)。 */
+export const CONTEXT_SENTENCES_BEFORE = 2;
+export const CONTEXT_SENTENCES_AFTER = 1;
+/** 整篇分析每块送多少词给 LLM(实测约 3~6 秒/块)。 */
+export const ARTICLE_CHUNK_WORDS = 900;
+/**
+ * 词典里查不到词频名次的词(约 3%)的难度兜底:低于此难度不高亮、不列为重点词。
+ * 3 = 四六级。
+ */
+export const FALLBACK_MIN_LEVEL = 3;
+
+/** 已移除的设置项:加载时从 data.json 里清掉。 */
+export const REMOVED_SETTING_KEYS = [
+	"triggerMode",
+	"hideLlmToolbar",
+	"articleCardLayout",
+	"articleCardAnchorOffset",
+	"selectionSettleMs",
+	"contextBefore",
+	"contextAfter",
+	"articleChunkWords",
+	"articleWeakMinLevel",
+	"minWordLevel",
+];
 
 export interface ReadLensSettings {
 	/** 选中文字后是否浮出小「分析」按钮。 */
 	selectionIcon: boolean;
-	/** 选区去抖:最后一次变动后等多久才动作(ms)。 */
-	selectionSettleMs: number;
-	/** 是否显示「分析」小图标(与 selectionIcon 同义,保留给后续命令/工具栏用)。 */
-	triggerMode: "select" | "command";
 
 	// --- LLM(OpenAI 兼容)。默认端点留空,由用户自行填写。--- //
 	llmBaseUrl: string;
@@ -19,10 +51,6 @@ export interface ReadLensSettings {
 	llmTemperature: number;
 	/** 推理强度:空=不传;none=关闭思维链(快);high/xhigh=更强。 */
 	llmReasoningEffort: string;
-	/** 送多少上文句子给 LLM 做语境解读。 */
-	contextBefore: number;
-	/** 送多少下文句子。 */
-	contextAfter: number;
 
 	// --- Canvas 生词本 ---
 	/** vault 根目录下的 canvas 文件名。 */
@@ -31,22 +59,15 @@ export interface ReadLensSettings {
 	// --- 整篇文章分析 ---
 	/** 单篇文章词数上限,超过则拒绝分析(避免超长耗时/成本)。 */
 	articleMaxWords: number;
-	/** 分块目标词数 */
-	articleChunkWords: number;
 	/** 整篇分析并发块数 */
 	articleConcurrency: number;
 	/** 是否开启本地词典弱高亮(淡色) */
 	articleWeakHighlight: boolean;
-	/** 弱高亮最低难度 */
-	articleWeakMinLevel: number;
-	/** 右侧卡片排布:top=从顶部顺次堆叠(默认);anchor=对齐原文锚点 */
-	articleCardLayout: "top" | "anchor";
-	/** 「对齐原文」模式下卡片向上偏移的像素数(让卡片比锚点略高) */
-	articleCardAnchorOffset: number;
-	/** 隐藏 LLM 工具条(分析/重新分析/取消/复制译文等按钮) */
-	hideLlmToolbar: boolean;
-	/** 已掌握词汇表(黑名单)笔记路径 */
-	masteredPath: string;
+	/**
+	 * 词汇水平:「我认识最常用的 N 个词」。
+	 * 弱高亮与浮卡重点词都按它过滤(名次 ≤ N 的词视为已知,不再高亮)。
+	 */
+	vocabLevel: number;
 	/** 首次启动时自动下载离线词典 */
 	autoDownloadDict: boolean;
 	/** 高亮主题(难点句与重点词共用):fill=整段/整词高亮;underline=实线下划线;dashed=虚线下划线 */
@@ -54,8 +75,6 @@ export interface ReadLensSettings {
 
 	/** 是否让 LLM 结合上下文分析(慢);默认 false 只做翻译+结构,更快。 */
 	useContext: boolean;
-	/** 重点词最低难度 1~5:低于此等级的词不列入(1=入门 5=高阶)。 */
-	minWordLevel: number;
 	/** 重点词汇默认展示数量,超出可展开。 */
 	maxVocab: number;
 
@@ -65,37 +84,32 @@ export interface ReadLensSettings {
 
 export const DEFAULT_SETTINGS: ReadLensSettings = {
 	selectionIcon: true,
-	selectionSettleMs: 350,
-	triggerMode: "select",
 
 	llmBaseUrl: "http://127.0.0.1:3425/v1",
 	llmApiKey: "",
 	llmModel: "auto/deepseek-v4.1-flash",
 	llmTemperature: 0.3,
 	llmReasoningEffort: "none",
-	contextBefore: 2,
-	contextAfter: 1,
 
-	canvasPath: "生词本.canvas",
+	canvasPath: "Vocabulary.canvas",
 
 	articleMaxWords: 20000,
-	articleChunkWords: 900,
 	articleConcurrency: 2,
 	articleWeakHighlight: true,
-	articleWeakMinLevel: 3,
-	articleCardLayout: "top",
-	articleCardAnchorOffset: 40,
-	hideLlmToolbar: false,
-	masteredPath: "已掌握词汇.canvas",
+	vocabLevel: 4000,
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
 
 	useContext: false,
-	minWordLevel: 3,
 	maxVocab: 5,
 
 	sectionOrder: ["translation", "structure", "vocab"],
 };
+
+/** 设置页的一行:分组标题,或一个设置项(build 往 Obsidian 建好的 Setting 里加控件)。 */
+type SettingRow =
+	| { heading: string }
+	| { name: string; desc: string; build: (s: Setting) => void; cls?: string };
 
 export class ReadLensSettingTab extends PluginSettingTab {
 	plugin: ReadLensPlugin;
@@ -105,422 +119,494 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	display(): void {
-		const { containerEl } = this;
-		containerEl.empty();
+	/**
+	 * 设置页由一份「行定义」驱动,两种渲染方式共用:
+	 *   - Obsidian 1.13+:getSettingDefinitions(),设置项能被全局设置搜索搜到;
+	 *   - 更老的版本:display() 按同一份定义逐行渲染。
+	 * 每行的 build 接收 Obsidian 建好的 Setting,只负责往里加控件。
+	 */
+	private rows(): SettingRow[] {
+		const st = this.plugin.settings;
+		const save = () => this.plugin.saveSettings();
+		const rows: SettingRow[] = [];
+		const heading = (name: string) => rows.push({ heading: name });
+		const row = (name: string, desc: string, build: (s: Setting) => void, cls?: string) =>
+			rows.push({ name, desc, build, cls });
 
-		new Setting(containerEl).setName("阅读").setHeading();
-
-		new Setting(containerEl)
-			.setName("选中后显示分析按钮")
-			.setDesc("选中英文后,在选区旁浮出一个小按钮,点击才弹出分析卡片。")
-			.addToggle((t) =>
-				t.setValue(this.plugin.settings.selectionIcon).onChange(async (v) => {
-					this.plugin.settings.selectionIcon = v;
-					await this.plugin.saveSettings();
-				})
-			);
-
-		new Setting(containerEl)
-			.setName("选区去抖 (ms)")
-			.setDesc("拖选停顿多久后才响应,避免拖曳中途频繁触发。")
-			.addText((t) =>
-				t
-					.setPlaceholder("350")
-					.setValue(String(this.plugin.settings.selectionSettleMs))
-					.onChange(async (v) => {
-						const n = parseInt(v, 10);
-						if (!isNaN(n) && n >= 0) {
-							this.plugin.settings.selectionSettleMs = n;
-							await this.plugin.saveSettings();
-						}
-					})
-			);
-
-		new Setting(containerEl).setName("LLM(OpenAI 兼容)").setHeading();
-
-		new Setting(containerEl)
-			.setName("Base URL")
-			.setDesc("默认指向本机 DSH 网关 http://127.0.0.1:3425/v1(无需 key,需 DSH 在运行)。也可改为 DeepSeek 官方 https://api.deepseek.com/v1 并填 API Key,或本地 Ollama。留空则不启用 LLM 句子分析。")
-			.addText((t) =>
-				t
-					.setPlaceholder("http://127.0.0.1:3425/v1")
-					.setValue(this.plugin.settings.llmBaseUrl)
-					.onChange(async (v) => {
-						this.plugin.settings.llmBaseUrl = v.trim();
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("API Key")
-			.setDesc("本地 Ollama 可留空。")
-			.addText((t) => {
-				t.setValue(this.plugin.settings.llmApiKey).onChange(async (v) => {
-					this.plugin.settings.llmApiKey = v.trim();
-					await this.plugin.saveSettings();
-				});
-				t.inputEl.type = "password";
-			});
-
-		new Setting(containerEl)
-			.setName("模型")
-			.setDesc("本机网关推荐 auto/deepseek-v4.1-flash(快);官方云用 deepseek-chat;Ollama 用 qwen2.5:7b 等。")
-			.addText((t) =>
-				t
-					.setPlaceholder("auto/deepseek-v4.1-flash")
-					.setValue(this.plugin.settings.llmModel)
-					.onChange(async (v) => {
-						this.plugin.settings.llmModel = v.trim();
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("推理强度 (reasoning_effort)")
-			.setDesc("none=关闭思维链,响应最快(推荐本机网关);留空=不传;high/xhigh=更强但更慢。")
-			.addText((t) =>
-				t
-					.setPlaceholder("none")
-					.setValue(this.plugin.settings.llmReasoningEffort)
-					.onChange(async (v) => {
-						this.plugin.settings.llmReasoningEffort = v.trim();
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("上下文字数")
-			.setDesc("送多少上文/下文的句子给 LLM 做语境解读。")
-			.addText((t) =>
-				t.setValue(String(this.plugin.settings.contextBefore)).onChange(async (v) => {
-					const n = parseInt(v, 10);
-					if (!isNaN(n) && n >= 0) {
-						this.plugin.settings.contextBefore = n;
-						await this.plugin.saveSettings();
-					}
+		// ------------------------------------------------ 选句分析(浮卡)
+		heading("选句分析");
+		row("选中后显示分析按钮", "选中英文后,在选区旁浮出一个小按钮,点击才弹出分析卡片。", (s) =>
+			s.addToggle((t) =>
+				t.setValue(st.selectionIcon).onChange(async (v) => {
+					st.selectionIcon = v;
+					await save();
 				})
 			)
-			.addText((t) =>
-				t.setValue(String(this.plugin.settings.contextAfter)).onChange(async (v) => {
-					const n = parseInt(v, 10);
-					if (!isNaN(n) && n >= 0) {
-						this.plugin.settings.contextAfter = n;
-						await this.plugin.saveSettings();
-					}
-				})
-			);
-
-		// 测试连接
-		const testSetting = new Setting(containerEl)
-			.setName("测试连接")
-			.setDesc("分别用 requestUrl 与 fetch 试连一次,结果显示在下方(8 秒超时)。");
-		const resultEl = containerEl.createEl("pre", { cls: "read-lens-test-result" });
-		resultEl.addClass("read-lens-hidden");
-		testSetting.addButton((btn) =>
-			btn.setButtonText("测试").onClick(async () => {
-				btn.setDisabled(true);
-				btn.setButtonText("测试中…");
-				resultEl.removeClass("read-lens-hidden");
-				resultEl.setText("测试中…");
-				const lines: string[] = [];
-				const base = this.plugin.settings.llmBaseUrl.replace(/\/+$/, "");
-				if (!base) {
-					lines.push("❌ 未填写 Base URL");
-				} else {
-					const url = `${base}/chat/completions`;
-					const body = JSON.stringify({
-						model: this.plugin.settings.llmModel,
-						messages: [{ role: "user", content: "说OK" }],
-						max_tokens: 5,
-					});
-					const headers: Record<string, string> = { "Content-Type": "application/json" };
-					if (this.plugin.settings.llmApiKey.trim())
-						headers["Authorization"] = `Bearer ${this.plugin.settings.llmApiKey.trim()}`;
-
-					const race = <T>(p: Promise<T>, ms: number) =>
-						Promise.race([
-							p,
-							new Promise<T>((_, rej) => window.setTimeout(() => rej(new Error(`超时${ms / 1000}s`)), ms)),
-						]);
-
-					const t1 = Date.now();
-					try {
-						const r = await race(requestUrl({ url, method: "POST", headers, body }), 8000);
-						lines.push(`✅ requestUrl: ${Date.now() - t1}ms status=${r.status}`);
-					} catch (e) {
-						lines.push(`❌ requestUrl: ${(e as Error).message}`);
-					}
-
-					const t2 = Date.now();
-					try {
-						const r = await race(window.fetch(url, { method: "POST", headers, body }), 8000);
-						lines.push(`✅ fetch: ${Date.now() - t2}ms status=${r.status}`);
-					} catch (e) {
-						lines.push(`❌ fetch: ${(e as Error).message}`);
-					}
-				}
-				const msg = lines.join("\n");
-				resultEl.setText(msg);
-				new Notice("ReadLens 测试:\n" + msg, 12000);
-				btn.setDisabled(false);
-				btn.setButtonText("测试");
-			})
 		);
 
-		new Setting(containerEl).setName("生词本").setHeading();
-
-		new Setting(containerEl)
-			.setName("Canvas 生词本路径")
-			.setDesc("相对 vault 的路径,默认在根目录。")
-			.addText((t) =>
-				t
-					.setPlaceholder("生词本.canvas")
-					.setValue(this.plugin.settings.canvasPath)
-					.onChange(async (v) => {
-						this.plugin.settings.canvasPath = v.trim() || "生词本.canvas";
-						await this.plugin.saveSettings();
-					})
+		const SECTIONS = [
+			{ id: "translation", label: "翻译" },
+			{ id: "structure", label: "难点讲解" },
+			{ id: "grammar", label: "语法点" },
+			{ id: "vocab", label: "重点词汇" },
+		];
+		// 「语境解读」小节由「结合上下文分析」控制,不单独列开关
+		const ORDER = ["translation", "context", "structure", "grammar", "vocab"];
+		const setSection = async (id: string, on: boolean) => {
+			const set = new Set(st.sectionOrder);
+			if (on) set.add(id);
+			else set.delete(id);
+			st.sectionOrder = ORDER.filter((x) => set.has(x));
+			await save();
+		};
+		row("显示的小节", "浮卡与侧边栏里显示哪些内容。", () => undefined);
+		for (const sec of SECTIONS) {
+			row(
+				sec.label,
+				"",
+				(s) =>
+					s.addToggle((t) =>
+						t.setValue(st.sectionOrder.includes(sec.id)).onChange((v) => setSection(sec.id, v))
+					),
+				"read-lens-setting--sub"
 			);
+		}
 
-		new Setting(containerEl).setName("词汇与语境").setHeading();
+		row(
+			"结合上下文分析",
+			`开启后把前 ${CONTEXT_SENTENCES_BEFORE} 句、后 ${CONTEXT_SENTENCES_AFTER} 句一起送给 LLM,` +
+				"多出一节「语境解读」,更准但更慢。",
+			(s) =>
+				s.addToggle((t) =>
+					t.setValue(st.useContext).onChange(async (v) => {
+						st.useContext = v;
+						await setSection("context", v);
+					})
+				)
+		);
 
-		new Setting(containerEl)
-			.setName("单词难度下限")
-			.setDesc("只列出达到此难度的重点词(低于此级别的常见词会被过滤)。")
-			.addDropdown((d) => {
-				const levels = [
-					{ v: "1", t: "1 · 入门(中考)" },
-					{ v: "2", t: "2 · 初阶(高考)" },
-					{ v: "3", t: "3 · 中阶(四六级)" },
-					{ v: "4", t: "4 · 进阶(考研/托福/雅思)" },
-					{ v: "5", t: "5 · 高阶(GRE/冷僻)" },
-				];
-				for (const l of levels) d.addOption(l.v, l.t);
-				d.setValue(String(this.plugin.settings.minWordLevel ?? 2)).onChange(async (v) => {
-					this.plugin.settings.minWordLevel = parseInt(v, 10) || 1;
-					await this.plugin.saveSettings();
-				});
-			});
-
-		new Setting(containerEl)
-			.setName("重点词汇显示数量")
-			.setDesc("浮卡默认展示几个词,超出部分点「展开」查看。")
-			.addText((t) =>
+		row("重点词汇显示数量", "默认展示几个词,超出部分点「展开」查看。", (s) =>
+			s.addText((t) =>
 				t
 					.setPlaceholder("5")
-					.setValue(String(this.plugin.settings.maxVocab ?? 5))
+					.setValue(String(st.maxVocab ?? 5))
 					.onChange(async (v) => {
 						const n = parseInt(v, 10);
 						if (!isNaN(n) && n >= 1) {
-							this.plugin.settings.maxVocab = n;
-							await this.plugin.saveSettings();
+							st.maxVocab = n;
+							await save();
 						}
 					})
-			);
+			)
+		);
 
-		new Setting(containerEl)
-			.setName("结合上下文分析")
-			.setDesc("开启后 LLM 会读前后句给出「语境解读」,更准但更慢;默认关闭,只出翻译与结构。")
-			.addToggle((t) =>
-				t.setValue(this.plugin.settings.useContext).onChange(async (v) => {
-					this.plugin.settings.useContext = v;
-					// 同步 语境解读 小节的显隐
-					const order = this.plugin.settings.sectionOrder;
-					if (v && !order.includes("context")) order.unshift("context");
-					if (!v) this.plugin.settings.sectionOrder = order.filter((x) => x !== "context");
-					await this.plugin.saveSettings();
+		// ------------------------------------------------ 词汇与高亮
+		heading("词汇与高亮");
+		row(
+			"词汇水平",
+			`当前:英语 ${st.vocabLevel ?? 4000}。` +
+				"「我认识最常用的 N 个词」:名次 ≤ N 的词视为已知,不再高亮、不列为重点词。",
+			(s) =>
+				s.addButton((b) =>
+					b.setButtonText("调整").onClick(() => {
+						this.plugin.openVocabLevelModal(() => this.rerender());
+					})
+				)
+		);
+
+		row("精读弱高亮", "整篇精读时,用本地词典把超出词汇水平的词标出来(不调 LLM、不建卡片)。", (s) =>
+			s.addToggle((t) =>
+				t.setValue(st.articleWeakHighlight).onChange(async (v) => {
+					st.articleWeakHighlight = v;
+					await save();
 				})
-			);
+			)
+		);
 
-		new Setting(containerEl).setName("离线词典").setHeading();
+		row("高亮样式", "难点句与重点词在正文里的高亮方式。", (s) =>
+			s.addDropdown((d) => {
+				d.addOption("fill", "背景高亮");
+				d.addOption("underline", "下划线");
+				d.addOption("dashed", "虚线");
+				d.setValue(st.vocabHighlightStyle ?? "fill").onChange(async (v) => {
+					st.vocabHighlightStyle = v === "underline" || v === "dashed" ? v : "fill";
+					await save();
+				});
+			})
+		);
 
-		new Setting(containerEl)
-			.setName("首次启动自动下载")
-			.setDesc("词典约 17MB(解压后 56MB),下载后重点词才有音标与释义。关闭后可手动下载。")
-			.addToggle((t) =>
-				t.setValue(this.plugin.settings.autoDownloadDict).onChange(async (v) => {
-					this.plugin.settings.autoDownloadDict = v;
-					await this.plugin.saveSettings();
+		// ------------------------------------------------ 生词本
+		heading("生词本");
+		const path = this.plugin.vocabCanvasPath();
+		const exists = !!this.plugin.app.vault.getAbstractFileByPath(path);
+		row(
+			"生词本",
+			`当前:${path}${exists ? "" : "(还不存在,加入第一个词时自动创建)"}。` +
+				"已掌握的词也存在这里,用状态区分。",
+			(s) => this.buildVocabCanvasRow(s, path)
+		);
+		row("关联其他 Canvas", "改用 vault 里已有的另一个 Canvas 作为生词本(原文件不动)。", (s) =>
+			this.buildLinkCanvasRow(s, path)
+		);
+
+		// ------------------------------------------------ LLM
+		heading("LLM(OpenAI 兼容)");
+		row(
+			"Base URL",
+			"默认指向本机 DSH 网关(无需 key,需 DSH 在运行)。也可填 DeepSeek 官方 https://api.deepseek.com/v1 或本地 Ollama。留空则不启用 LLM。",
+			(s) =>
+				s.addText((t) => {
+					t.setPlaceholder("http://127.0.0.1:3425/v1")
+						.setValue(st.llmBaseUrl)
+						.onChange(async (v) => {
+							st.llmBaseUrl = v.trim();
+							await save();
+						});
+					// 改完地址(失焦)再刷新模型列表,避免每敲一个字就请求一次
+					t.inputEl.addEventListener("blur", () => this.refreshModels?.());
 				})
-			);
+		);
 
-		new Setting(containerEl)
-			.setName("下载 / 修复")
-			.setDesc("重新下载并覆盖本地词典(网络异常或词典损坏时使用)。")
-			.addButton((b) =>
-				b
-					.setButtonText("重新下载")
-					.onClick(async () => {
+		row("API Key", "本机网关与本地 Ollama 可留空。", (s) =>
+			s.addText((t) => {
+				t.setValue(st.llmApiKey).onChange(async (v) => {
+					st.llmApiKey = v.trim();
+					await save();
+				});
+				t.inputEl.type = "password";
+				t.inputEl.addEventListener("blur", () => {
+					this.modelCache = null;
+					this.refreshModels?.();
+				});
+			})
+		);
+
+		row("模型", "从当前 Base URL 获取可用模型。", (s) => this.buildModelRow(s));
+
+		row(
+			"推理强度",
+			"reasoning_effort。none 关闭思维链,响应最快;越高越准也越慢。部分服务不支持时选「不传」。",
+			(s) =>
+				s.addDropdown((d) => {
+					const opts: [string, string][] = [
+						["", "不传"],
+						["none", "none(最快)"],
+						["low", "low"],
+						["medium", "medium"],
+						["high", "high"],
+						["xhigh", "xhigh"],
+					];
+					const cur = st.llmReasoningEffort ?? "";
+					// 旧版是手填文本,保留不在列表里的值
+					if (!opts.some(([v]) => v === cur)) opts.push([cur, cur]);
+					for (const [v, label] of opts) d.addOption(v, label);
+					d.setValue(cur).onChange(async (v) => {
+						st.llmReasoningEffort = v;
+						await save();
+					});
+				})
+		);
+
+		row("测试连接", "用当前配置发一个最小请求(8 秒超时)。", (s) =>
+			s.addButton((btn) =>
+				btn.setButtonText("测试").onClick(async () => {
+					btn.setDisabled(true);
+					btn.setButtonText("测试中…");
+					const msg = await this.testConnection();
+					s.setDesc(msg);
+					btn.setDisabled(false);
+					btn.setButtonText("测试");
+				})
+			)
+		);
+
+		// ------------------------------------------------ 离线词典
+		heading("离线词典");
+		row("首次启动自动下载", "词典约 17MB(解压后 56MB),下载后重点词才有音标与释义。", (s) =>
+			s
+				.addToggle((t) =>
+					t.setValue(st.autoDownloadDict).onChange(async (v) => {
+						st.autoDownloadDict = v;
+						await save();
+					})
+				)
+				.addButton((b) =>
+					b.setButtonText("重新下载").onClick(async () => {
 						b.setDisabled(true);
 						b.setButtonText("下载中…");
 						await this.plugin.downloadDictionary(true);
 						b.setDisabled(false);
 						b.setButtonText("重新下载");
 					})
-			);
+				)
+		);
 
-		new Setting(containerEl).setName("整篇文章分析").setHeading();
-
-		new Setting(containerEl)
-			.setName("单篇词数上限")
-			.setDesc("超过此词数的文章不会分析(避免超长耗时与成本)。")
-			.addText((t) =>
+		// ------------------------------------------------ 高级
+		heading("高级");
+		row("整篇分析词数上限", "超过此词数的文章不分析,避免超长耗时与成本。", (s) =>
+			s.addText((t) =>
 				t
 					.setPlaceholder("20000")
-					.setValue(String(this.plugin.settings.articleMaxWords ?? 20000))
+					.setValue(String(st.articleMaxWords ?? 20000))
 					.onChange(async (v) => {
 						const n = parseInt(v, 10);
 						if (!isNaN(n) && n >= 100) {
-							this.plugin.settings.articleMaxWords = n;
-							await this.plugin.saveSettings();
+							st.articleMaxWords = n;
+							await save();
 						}
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("分块词数")
-			.setDesc("每块送多少词给 LLM。越大越省请求、越慢;默认 900(实测约 3~6 秒/块)。")
-			.addText((t) =>
-				t
-					.setPlaceholder("900")
-					.setValue(String(this.plugin.settings.articleChunkWords ?? 900))
-					.onChange(async (v) => {
-						const n = parseInt(v, 10);
-						if (!isNaN(n) && n >= 200 && n <= 4000) {
-							this.plugin.settings.articleChunkWords = n;
-							await this.plugin.saveSettings();
-						}
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("并发块数")
-			.setDesc("同时分析几块。网关是共享资源,建议 2~3。")
-			.addDropdown((d) => {
-				for (const n of [1, 2, 3, 4]) d.addOption(String(n), String(n));
-				d.setValue(String(this.plugin.settings.articleConcurrency ?? 2)).onChange(async (v) => {
-					this.plugin.settings.articleConcurrency = parseInt(v, 10) || 2;
-					await this.plugin.saveSettings();
-				});
-			});
-
-		new Setting(containerEl)
-			.setName("弱高亮(本地词典)")
-			.setDesc("用本地词典标注全文里够难的词(淡色虚线),不调 LLM、不建卡片。")
-			.addToggle((t) =>
-				t.setValue(this.plugin.settings.articleWeakHighlight).onChange(async (v) => {
-					this.plugin.settings.articleWeakHighlight = v;
-					await this.plugin.saveSettings();
-				})
-			);
-
-		new Setting(containerEl)
-			.setName("已掌握词汇表")
-			.setDesc("表里的词不会出现在单词卡片与弱高亮里。存成 Canvas(一个词一张卡片),可在 Canvas 里直接增删。")
-			.addText((t) =>
-				t
-					.setPlaceholder("已掌握词汇.canvas")
-					.setValue(this.plugin.settings.masteredPath)
-					.onChange(async (v) => {
-						this.plugin.settings.masteredPath = v.trim() || "已掌握词汇.canvas";
-						await this.plugin.saveSettings();
 					})
 			)
-			.addButton((b) =>
-				b.setButtonText("打开").onClick(() => this.plugin.openMasteredNote())
-			);
+		);
 
-		new Setting(containerEl)
-			.setName("高亮主题")
-			.setDesc("难点句与重点词在正文里的高亮方式。")
-			.addDropdown((d) => {
-				d.addOption("fill", "整段/整词高亮");
-				d.addOption("underline", "下划线");
-				d.addOption("dashed", "虚线");
-				d.setValue(this.plugin.settings.vocabHighlightStyle ?? "fill").onChange(async (v) => {
-					this.plugin.settings.vocabHighlightStyle =
-						v === "underline" || v === "dashed" ? v : "fill";
-					await this.plugin.saveSettings();
+		row("整篇分析并发数", "同时分析几块。网关是共享资源,建议 2~3。", (s) =>
+			s.addDropdown((d) => {
+				for (const n of [1, 2, 3, 4]) d.addOption(String(n), String(n));
+				d.setValue(String(st.articleConcurrency ?? 2)).onChange(async (v) => {
+					st.articleConcurrency = parseInt(v, 10) || 2;
+					await save();
 				});
-			});
+			})
+		);
 
-		new Setting(containerEl)
-			.setName("隐藏 LLM 工具条")
-			.setDesc("隐藏「分析本文 / 重新分析 / 取消」以及侧边栏底部的「复制译文 / 加入全部生词」等按钮,只保留阅读与词汇操作。")
-			.addToggle((t) =>
-				t.setValue(this.plugin.settings.hideLlmToolbar).onChange(async (v) => {
-					this.plugin.settings.hideLlmToolbar = v;
-					await this.plugin.saveSettings();
+		return rows;
+	}
+
+	/** Obsidian 1.13+:声明式设置(可被设置搜索搜到)。按标题分组,每行用 render 复用同一份 build。 */
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		const out: SettingDefinitionItem[] = [];
+		let group: SettingDefinitionGroup | null = null;
+		for (const r of this.rows()) {
+			if ("heading" in r) {
+				group = { type: "group", heading: r.heading, items: [] };
+				out.push(group);
+				continue;
+			}
+			const item: SettingDefinitionRender = {
+				name: r.name,
+				desc: r.desc || undefined,
+				render: (setting) => {
+					if (r.cls) setting.setClass(r.cls);
+					r.build(setting);
+				},
+			};
+			if (group) group.items?.push(item);
+			else out.push(item);
+		}
+		return out;
+	}
+
+	/** 旧版 Obsidian(< 1.13)的命令式渲染,和 getSettingDefinitions 用同一份行定义。 */
+	display(): void {
+		const { containerEl } = this;
+		containerEl.empty();
+		for (const r of this.rows()) {
+			if ("heading" in r) {
+				new Setting(containerEl).setName(r.heading).setHeading();
+				continue;
+			}
+			const s = new Setting(containerEl).setName(r.name);
+			if (r.desc) s.setDesc(r.desc);
+			if (r.cls) s.setClass(r.cls);
+			r.build(s);
+		}
+	}
+
+	/** 数据变了(重命名生词本、调了词汇水平)后重画设置页。 */
+	private rerender(): void {
+		if (requireApiVersion("1.13.0")) this.update();
+		else this.display();
+	}
+
+	/** 生词本这一行:重命名输入框 + 按钮 + 在 Canvas 里打开。 */
+	private buildVocabCanvasRow(setting: Setting, path: string): void {
+		const plugin = this.plugin;
+		// 重命名:输入新名字,回车或点按钮生效
+		let nameInput: HTMLInputElement | null = null;
+		setting.addText((t) => {
+			nameInput = t.inputEl;
+			t.setPlaceholder("Vocabulary").setValue(path.replace(/^.*\//, "").replace(/\.canvas$/i, ""));
+			t.inputEl.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter") {
+					ev.preventDefault();
+					void doRename();
+				}
+			});
+		});
+		const doRename = async () => {
+			const v = nameInput?.value.trim() ?? "";
+			if (!v) return;
+			try {
+				const np = await plugin.renameVocabCanvas(v);
+				new Notice(`生词本已重命名为 ${np}`);
+			} catch (e) {
+				new Notice(`ReadLens:重命名失败:${(e as Error).message || e}`);
+			}
+			this.rerender();
+		};
+		setting.addButton((b) => b.setButtonText("重命名").onClick(() => void doRename()));
+		setting.addExtraButton((b) =>
+			b
+				.setIcon("external-link")
+				.setTooltip("在 Canvas 里打开")
+				.onClick(() => void plugin.openVocabCanvas())
+		);
+	}
+
+	/** 关联到 vault 里另一个已有的 Canvas。 */
+	private buildLinkCanvasRow(setting: Setting, path: string): void {
+		const plugin = this.plugin;
+		setting.addDropdown((d) => {
+			d.selectEl.addClass("read-lens-canvas-select");
+			d.addOption("", "选择 Canvas…");
+			for (const f of plugin.listCanvasFiles()) if (f.path !== path) d.addOption(f.path, f.path);
+			d.setValue("");
+			d.onChange(async (v) => {
+				if (!v) return;
+				await plugin.linkVocabCanvas(v);
+				new Notice(`已关联生词本:${v}`);
+				this.rerender();
+			});
+		});
+	}
+
+	/** 模型列表缓存:key = Base URL(换了地址才重新拉)。 */
+	private modelCache: { base: string; models: string[] } | null = null;
+	/** 重新填充模型下拉(Base URL / API Key 改动后调用)。 */
+	private refreshModels: (() => void) | null = null;
+
+	/**
+	 * 模型:只从当前 Base URL 的 `GET /models`(OpenAI 兼容)列表里选,不提供手填。
+	 * 当前模型不在列表里(已下线)时显示「请选择模型」占位,不擅自改设置;
+	 * 拉不到列表时下拉框置灰并在说明里给出原因,可点刷新重试。
+	 */
+	private buildModelRow(setting: Setting): void {
+		const st = this.plugin.settings;
+		const descEl = setting.descEl;
+		let dropdownEl: HTMLSelectElement | null = null;
+
+		setting.addDropdown((d) => {
+			dropdownEl = d.selectEl;
+			d.selectEl.addClass("read-lens-model-select");
+			d.onChange(async (v) => {
+				if (!v) return; // 占位项
+				st.llmModel = v;
+				await this.plugin.saveSettings();
+				dropdownEl?.querySelector("option[data-placeholder]")?.remove();
+				setDesc(`共 ${dropdownEl?.options.length ?? 0} 个可用模型。`, false);
+			});
+		});
+		setting.addExtraButton((b) =>
+			b
+				.setIcon("refresh-cw")
+				.setTooltip("重新获取模型列表")
+				.onClick(() => {
+					this.modelCache = null;
+					void fill();
 				})
+		);
+
+		const setDesc = (text: string, warn: boolean) => {
+			descEl.setText(text);
+			descEl.toggleClass("mod-warning", warn);
+		};
+		const placeholder = (sel: HTMLSelectElement, text: string) => {
+			const o = sel.createEl("option", { text, attr: { value: "", "data-placeholder": "" } });
+			o.disabled = true;
+			return o;
+		};
+
+		const fill = async () => {
+			const sel = dropdownEl;
+			if (!sel) return;
+			sel.empty();
+			placeholder(sel, "正在获取模型列表…");
+			sel.value = "";
+			sel.disabled = true;
+			setDesc("从当前 Base URL 获取可用模型。", false);
+
+			const r = await this.fetchModels();
+			sel.empty();
+			const cur = st.llmModel;
+			const models = r.models;
+			if (models.length === 0) {
+				placeholder(sel, "无法获取模型列表");
+				sel.value = "";
+				setDesc(`获取模型列表失败(${r.error ?? "无结果"}),请检查 Base URL / API Key 后点刷新。`, true);
+				return;
+			}
+			sel.disabled = false;
+			const missing = !models.includes(cur);
+			if (missing) placeholder(sel, "请选择模型");
+			for (const m of models) sel.createEl("option", { text: m, attr: { value: m } });
+			sel.value = missing ? "" : cur;
+			setDesc(
+				missing
+					? cur
+						? `⚠ 当前模型 ${cur} 不在网关的 ${models.length} 个模型里,可能已下线,请重新选择。`
+						: `请从 ${models.length} 个可用模型中选择一个。`
+					: `共 ${models.length} 个可用模型。`,
+				missing
 			);
+		};
 
-		new Setting(containerEl)
-			.setName("右侧卡片排布")
-			.setDesc("从顶部顺次堆叠(默认,右栏顶部不留空);或对齐原文锚点位置。")
-			.addDropdown((d) => {
-				d.addOption("top", "从顶部堆叠");
-				d.addOption("anchor", "对齐原文");
-				d.setValue(this.plugin.settings.articleCardLayout ?? "top").onChange(async (v) => {
-					this.plugin.settings.articleCardLayout = v === "anchor" ? "anchor" : "top";
-					await this.plugin.saveSettings();
-				});
-			});
+		this.refreshModels = () => void fill();
+		void fill();
+	}
 
-		new Setting(containerEl)
-			.setName("对齐原文时的上移量")
-			.setDesc("「对齐原文」模式下,卡片比锚点位置向上偏移多少像素(默认 40)。")
-			.addText((t) =>
-				t
-					.setPlaceholder("40")
-					.setValue(String(this.plugin.settings.articleCardAnchorOffset ?? 40))
-					.onChange(async (v) => {
-						const n = parseInt(v, 10);
-						if (!isNaN(n) && n >= 0 && n <= 400) {
-							this.plugin.settings.articleCardAnchorOffset = n;
-							await this.plugin.saveSettings();
-						}
-					})
-			);
+	/** 拉取 `GET {base}/models`,返回模型 id 列表(按服务端顺序)。 */
+	private async fetchModels(): Promise<{ models: string[]; error?: string }> {
+		const st = this.plugin.settings;
+		const base = st.llmBaseUrl.replace(/\/+$/, "");
+		if (!base) return { models: [], error: "未填写 Base URL" };
+		if (this.modelCache?.base === base) return { models: this.modelCache.models };
+		const headers: Record<string, string> = {};
+		if (st.llmApiKey.trim()) headers["Authorization"] = `Bearer ${st.llmApiKey.trim()}`;
+		try {
+			const r = await Promise.race([
+				requestUrl({ url: `${base}/models`, method: "GET", headers, throw: false }),
+				new Promise<never>((_, rej) => window.setTimeout(() => rej(new Error("超时 8s")), 8000)),
+			]);
+			if (r.status < 200 || r.status >= 300) return { models: [], error: `HTTP ${r.status}` };
+			const data = (r.json as { data?: { id?: unknown }[] } | null)?.data;
+			const models = Array.isArray(data)
+				? Array.from(new Set(data.map((m) => m?.id).filter((id): id is string => typeof id === "string" && !!id)))
+				: [];
+			if (models.length > 0) this.modelCache = { base, models };
+			return { models };
+		} catch (e) {
+			return { models: [], error: (e as Error).message || String(e) };
+		}
+	}
 
-		new Setting(containerEl)
-			.setName("弱高亮最低难度")
-			.setDesc("只标注达到此难度的词。3=四六级起,4=考研/托福/雅思起。")
-			.addDropdown((d) => {
-				const levels = [
-					{ v: "2", t: "2 · 高考起" },
-					{ v: "3", t: "3 · 四六级起" },
-					{ v: "4", t: "4 · 考研/托福/雅思起" },
-					{ v: "5", t: "5 · GRE/冷僻起" },
-				];
-				for (const l of levels) d.addOption(l.v, l.t);
-				d.setValue(String(this.plugin.settings.articleWeakMinLevel ?? 3)).onChange(async (v) => {
-					this.plugin.settings.articleWeakMinLevel = parseInt(v, 10) || 3;
-					await this.plugin.saveSettings();
-				});
-			});
-
-		new Setting(containerEl).setName("浮卡显示").setHeading();
-
-		const ALL = [
-			{ id: "translation", label: "翻译" },
-			{ id: "context", label: "语境解读" },
-			{ id: "structure", label: "难点讲解" },
-			{ id: "grammar", label: "语法点" },
-			{ id: "vocab", label: "重点词汇" },
-		];
-		for (const s of ALL) {
-			new Setting(containerEl).setName(s.label).addToggle((t) =>
-				t.setValue(this.plugin.settings.sectionOrder.includes(s.id)).onChange(async (v) => {
-					const cur = this.plugin.settings.sectionOrder.filter((x) => ALL.some((a) => a.id === x));
-					// 保持固定顺序(翻译在前),按 ALL 顺序重建
-					const set = new Set(cur);
-					if (v) set.add(s.id);
-					else set.delete(s.id);
-					this.plugin.settings.sectionOrder = ALL.map((a) => a.id).filter((id) => set.has(id));
-					await this.plugin.saveSettings();
-				})
-			);
+	/** 测试 LLM 连接,返回一行结果文字。 */
+	private async testConnection(): Promise<string> {
+		const st = this.plugin.settings;
+		const base = st.llmBaseUrl.replace(/\/+$/, "");
+		if (!base) return "❌ 未填写 Base URL";
+		const headers: Record<string, string> = { "Content-Type": "application/json" };
+		if (st.llmApiKey.trim()) headers["Authorization"] = `Bearer ${st.llmApiKey.trim()}`;
+		const t0 = Date.now();
+		try {
+			const r = await Promise.race([
+				requestUrl({
+					url: `${base}/chat/completions`,
+					method: "POST",
+					headers,
+					body: JSON.stringify({
+						model: st.llmModel,
+						messages: [{ role: "user", content: "说OK" }],
+						max_tokens: 5,
+					}),
+					throw: false,
+				}),
+				new Promise<never>((_, rej) => window.setTimeout(() => rej(new Error("超时 8s")), 8000)),
+			]);
+			const ms = Date.now() - t0;
+			if (r.status >= 200 && r.status < 300) return `✅ 连接正常 · ${ms} ms`;
+			const detail = (r.text || "").slice(0, 200);
+			return `❌ HTTP ${r.status} · ${ms} ms${detail ? `:${detail}` : ""}`;
+		} catch (e) {
+			return `❌ ${(e as Error).message || String(e)}`;
 		}
 	}
 }

@@ -348,3 +348,73 @@ test("selection outside host returns null", () => {
 	host.remove();
 	other.remove();
 });
+
+// ------------------------------------------------ 手动添加句子:与已有高亮重叠
+
+test("manual sentence overlapping an existing mark wraps only the unmarked parts", () => {
+	const host = document.createElement("div");
+	host.id = "manualhost";
+	host.innerHTML = "<p>the economic impact seems to be dramatically behind</p>";
+	document.body.appendChild(host);
+
+	// 先有一个重点词高亮(模拟 LLM/手动词已经包过)
+	const idx0 = buildIndexFromDom(host);
+	const w = A.locateQuote(idx0.plain, "dramatically");
+	const wordMarks = applyWrap(
+		D.planWrap(idx0, D.trimRange(idx0.plain, w.start, w.end).start, D.trimRange(idx0.plain, w.start, w.end).end),
+		"hl-vocab",
+		"w1"
+	);
+	assert.equal(wordMarks.length, 1);
+
+	// 再按选区包一整句(手动添加的句子)
+	const idx = buildIndexFromDom(host);
+	const s = A.locateQuote(idx.plain, "impact seems to be dramatically behind");
+	const r = D.trimRange(idx.plain, s.start, s.end);
+	const marks = applyWrap(D.planWrap(idx, r.start, r.end), "hl-strong", "m1");
+
+	// 落在已有 <mark> 里的片段被跳过,不会嵌套、也不会破坏原文
+	assert.ok(marks.length >= 1, "should wrap the unmarked parts");
+	assert.ok(marks.every((m) => m.querySelector("mark") === null), "no nested marks");
+	assert.equal(
+		host.textContent,
+		"the economic impact seems to be dramatically behind",
+		"text must be unchanged"
+	);
+	// 重点词高亮仍在
+	assert.equal(wordMarks[0].isConnected, true);
+
+	unwrap(marks);
+	unwrap(wordMarks);
+	assert.equal(host.textContent, "the economic impact seems to be dramatically behind");
+	host.remove();
+});
+
+test("manual sentence fully inside an existing mark yields no marks (range fallback)", () => {
+	const host = document.createElement("div");
+	host.id = "manualhost2";
+	host.innerHTML = "<p>reinforcement learning makes the models single-minded</p>";
+	document.body.appendChild(host);
+
+	const idx0 = buildIndexFromDom(host);
+	const big = A.locateQuote(idx0.plain, "reinforcement learning makes the models");
+	const b = D.trimRange(idx0.plain, big.start, big.end);
+	const outer = applyWrap(D.planWrap(idx0, b.start, b.end), "hl-strong", "o1");
+	assert.equal(outer.length, 1);
+
+	// 选区完全落在已有高亮里 -> 一个 mark 都包不出来,只能靠 range 兜底定位
+	const idx = buildIndexFromDom(host);
+	const inner = A.locateQuote(idx.plain, "makes the models");
+	const r = D.trimRange(idx.plain, inner.start, inner.end);
+	const marks = applyWrap(D.planWrap(idx, r.start, r.end), "hl-strong", "m2");
+	assert.equal(marks.length, 0);
+	assert.equal(
+		host.textContent,
+		"reinforcement learning makes the models single-minded",
+		"text must be unchanged"
+	);
+
+	unwrap(outer);
+	assert.equal(host.textContent, "reinforcement learning makes the models single-minded");
+	host.remove();
+});

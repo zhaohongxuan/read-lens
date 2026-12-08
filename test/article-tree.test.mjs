@@ -131,3 +131,16 @@ test("layoutGroups childrenBelow with no children", () => {
 	assert.equal(out[0].bottom, 50);
 	assert.deepEqual(out[0].childTops, []);
 });
+
+test("layoutGroups start pushes the first group below a header card", () => {
+	const out = T.layoutGroups(
+		[
+			{ anchorTop: 0, parentH: 50, childHs: [] },
+			{ anchorTop: 300, parentH: 50, childHs: [] },
+		],
+		10,
+		{ start: 120 }
+	);
+	assert.equal(out[0].parentTop, 120);
+	assert.equal(out[1].parentTop, 300);
+});

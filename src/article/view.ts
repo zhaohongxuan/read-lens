@@ -16,10 +16,12 @@ import {
 	setIcon,
 	TFile,
 	WorkspaceLeaf,
+	type ViewStateResult,
 } from "obsidian";
 import type ReadLensPlugin from "../main";
 import type { Chunk } from "./chunk";
 import type { ArticleVocab } from "./prompt";
+import type { DictEntry } from "../dict";
 import { isMastered } from "../library/mastered";
 import {
 	layoutGroups,
@@ -36,10 +38,19 @@ import {
 	isRemoved,
 	removeQuote,
 	isQuoteRemoved,
+	addManualQuote,
+	updateManualQuote,
+	removeManualQuote,
+	mergeVocab,
+	quoteKey,
+	setSummary,
+	isSummaryFresh,
 	type ArticleStore,
+	type ArticleSummary,
 	type ChunkResult,
 } from "./store";
 import { locateQuote } from "./anchor";
+import { sentenceAround } from "../vocab/context";
 import {
 	buildTextIndex,
 	planWrap,
@@ -63,6 +74,10 @@ interface Anchor {
 	text: string;
 	/** 讲解(难点) */
 	explain?: string;
+	/** 翻译(手动添加的句子才有) */
+	translation?: string;
+	/** 用户手动添加(选中句子后手动分析)—— 卡片上标「手动添加」 */
+	manual?: boolean;
 	/** 词汇条目 */
 	vocab?: ArticleVocab;
 	/** 左栏高亮元素(可能多个) */
@@ -93,6 +108,13 @@ const BLOCK_TAGS = new Set([
 	"P", "LI", "H1", "H2", "H3", "H4", "H5", "H6",
 	"BLOCKQUOTE", "TD", "TH", "PRE", "DIV", "SECTION", "ARTICLE",
 ]);
+
+/** 卡片比原文锚点上移的像素数,让卡片视觉上贴近对应的句子。 */
+const CARD_ANCHOR_LIFT = 40;
+/** 摘要卡片与下面第一张讲解卡片的间距。 */
+const SUMMARY_GAP = 16;
+/** 阅读速度估算(词/分钟),用于摘要卡片的「约 N 分钟」。 */
+const READING_WPM = 200;
 
 export class ArticleView extends ItemView {
 	private plugin: ReadLensPlugin;
@@ -132,7 +154,7 @@ export class ArticleView extends ItemView {
 	private searchVisible = false;
 	/** 生词本里已有的词(小写),用于卡片显示「已添加」 */
 	private canvasWords = new Set<string>();
-	/** 已掌握词汇(黑名单):这些词不出卡片、不做高亮 */
+	/** 已掌握的词(生词本里阶段为已掌握):这些词不出卡片、不做高亮 */
 	private mastered = new Set<string>();
 	private anchors: Anchor[] = [];
 	private anchorSeq = 0;
@@ -141,6 +163,19 @@ export class ArticleView extends ItemView {
 	private resizeObs: ResizeObserver | null = null;
 	/** 弱高亮开关(A4) */
 	private weakOn = true;
+	/** 渲染缓存结果时是否跳过重点词(「只重选重点词」用:先不画旧词卡) */
+	private skipVocab = false;
+	/** onOpen 之前就收到的恢复路径(setState 可能早于 onOpen 完成) */
+	private pendingSourcePath: string | null = null;
+
+	// ---- 摘要卡片(右栏顶部) ----
+	private summaryEl: HTMLElement | null = null;
+	private summaryMetaEl: HTMLElement | null = null;
+	/** 摘要收起(只留一句话概括);整个会话内对所有文章生效 */
+	private summaryCollapsed = false;
+	/** 正在生成摘要的文章路径(切换文章后丢弃旧结果) */
+	private summarizingPath: string | null = null;
+	private summaryError: string | null = null;
 
 	constructor(leaf: WorkspaceLeaf, plugin: ReadLensPlugin) {
 		super(leaf);
@@ -177,8 +212,14 @@ export class ArticleView extends ItemView {
 		const actions = header.createDiv({ cls: "read-lens-article__actions" });
 
 		// 搜索单词
-		const searchBtn = this.iconBtn(actions, "search", "", "", "搜索单词");
+		const searchBtn = this.iconBtn(actions, "search", "搜索", "", "搜索单词");
 		searchBtn.addEventListener("click", () => this.toggleSearch());
+
+		// 生词本
+		const vocabBtn = this.iconBtn(actions, "bookmark", "生词本", "", "打开生词本");
+		vocabBtn.addEventListener("click", () => {
+			void this.plugin.activateVocabView();
+		});
 
 		const analyzeBtn = this.iconBtn(actions, "sparkles", "分析本文", "read-lens-btn--accent read-lens-btn--llm");
 		analyzeBtn.addEventListener("click", () => {
@@ -194,6 +235,18 @@ export class ArticleView extends ItemView {
 		const reanalyzeBtn = this.iconBtn(actions, "refresh-cw", "重新分析", "read-lens-btn--llm");
 		reanalyzeBtn.addEventListener("click", () => {
 			void this.runAnalysis(true);
+		});
+
+		// 只重选重点词(按当前词汇水平),不动难点句
+		const revocabBtn = this.iconBtn(
+			actions,
+			"list-filter",
+			"重选重点词",
+			"read-lens-btn--llm",
+			"按当前词汇水平重新挑选重点词(难点句沿用缓存)"
+		);
+		revocabBtn.addEventListener("click", () => {
+			void this.reanalyzeVocab();
 		});
 
 		// 取消只在分析进行中出现,平时完全隐藏
@@ -247,13 +300,51 @@ export class ArticleView extends ItemView {
 			void this.onArticleContextMenu(ev);
 		});
 
-		this.applyLlmToolbarVisibility();
 		this.applyHighlightTheme();
 
 		this.resizeObs = new ResizeObserver(() => this.relayout());
 		this.resizeObs.observe(this.innerEl);
 
 		this.renderEmpty();
+
+		// 布局恢复:setState 可能早于 onOpen 完成,那时路径先存着,这里补上
+		if (this.pendingSourcePath) {
+			const path = this.pendingSourcePath;
+			this.pendingSourcePath = null;
+			await this.restoreArticle(path);
+		}
+	}
+
+	/**
+	 * 视图状态:把当前文章路径存进工作区布局。
+	 * 不实现的话,重载/重启后 Obsidian 只能恢复出一个空的精读视图(踩过)。
+	 */
+	getState(): Record<string, unknown> {
+		return { ...super.getState(), sourcePath: this.sourcePath };
+	}
+
+	/** 布局恢复:按保存的路径重新打开文章。 */
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		await super.setState(state, result);
+		const path = (state as { sourcePath?: unknown } | null)?.sourcePath;
+		if (typeof path !== "string" || !path) return;
+		if (!this.leftEl) {
+			// DOM 还没建好(onOpen 未完成) -> 交给 onOpen 收尾
+			this.pendingSourcePath = path;
+			return;
+		}
+		await this.restoreArticle(path);
+	}
+
+	/** 按路径恢复文章;文件已不存在(被改名/删除)则保持空态。 */
+	private async restoreArticle(path: string): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) return;
+		try {
+			await this.openArticle(file);
+		} catch (e) {
+			new Notice(`ReadLens:恢复文章失败:${(e as Error).message || e}`);
+		}
 	}
 
 	async onClose(): Promise<void> {
@@ -449,22 +540,45 @@ export class ArticleView extends ItemView {
 		await this.applyWeakHighlight();
 	}
 
-	/** 把词加入 Canvas 生词本,并把按钮置为已添加。 */
+	/** 把词加入 Canvas 生词本(带上原句作为上下文),并把按钮置为已添加。 */
 	private async addWordToCanvas(
-		v: ArticleVocab | undefined,
+		a: Anchor,
 		btn: HTMLElement,
 		wordKey: string
 	): Promise<void> {
+		const v = a.vocab;
 		if (!v) return;
 		if (this.canvasWords.has(wordKey)) {
 			new Notice(`${wordKey} 已在生词本里`);
 			return;
 		}
-		await this.plugin.addArticleWordToCanvas(v, this.sourcePath);
+		await this.plugin.addArticleWordToCanvas(
+			v,
+			this.sourcePath,
+			this.sentenceForAnchor(a)
+		);
 		this.canvasWords.add(wordKey);
 		const iconSpan = btn.querySelector(".read-lens-btn__icon");
 		if (iconSpan) setIcon(iconSpan as HTMLElement, "check");
 		btn.addClass("is-added");
+	}
+
+	/** 取某个锚点(词)所在的原句,作为生词本的上下文。 */
+	private sentenceForAnchor(a: Anchor): string | undefined {
+		const index = this.buildIndex();
+		if (a.range) {
+			const s = sentenceAround(index.plain, a.range.start, a.range.end);
+			if (s) return s;
+		}
+		return this.sentenceForWord(index.plain, a.text);
+	}
+
+	/** 在全文里找某个词所在的原句(没有区间时用)。 */
+	private sentenceForWord(plain: string, word: string): string | undefined {
+		const re = new RegExp(`\\b${escapeRegExp(word)}(?:s|es|ed|ing|d)?\\b`, "i");
+		const m = re.exec(plain);
+		if (!m) return undefined;
+		return sentenceAround(plain, m.index, m.index + m[0].length) || undefined;
 	}
 
 	/** 按设置应用单词高亮主题(整词高亮 / 下划线)。 */
@@ -475,21 +589,14 @@ export class ArticleView extends ItemView {
 		this.contentEl.toggleClass("read-lens-article--hl-dashed", style === "dashed");
 	}
 
-	/** 按设置隐藏/显示 LLM 工具条(开关在设置页)。 */
-	applyLlmToolbarVisibility(): void {
-		this.contentEl.toggleClass(
-			"read-lens-article--no-llm",
-			this.plugin.settings.hideLlmToolbar
-		);
-	}
-
 	// ------------------------------------------------------------------ 入口
 
 	/** 打开某篇笔记做精读:渲染原文,并尽量从侧车缓存恢复结果。 */
 	async openArticle(file: TFile): Promise<void> {
 		this.sourcePath = file.path;
+		// 让 Obsidian 把新路径存进布局(否则重载后恢复的还是旧文章)
+		void this.app.workspace.requestSaveLayout();
 		this.updateBreadcrumb(file.basename);
-		this.applyLlmToolbarVisibility();
 		this.applyHighlightTheme();
 		void this.updateAddedAt();
 		// 「已添加」状态以生词本为准,重开文章后不会丢
@@ -501,12 +608,16 @@ export class ArticleView extends ItemView {
 
 		this.chunks = this.plugin.planChunks(this.markdown);
 		this.store = await this.plugin.loadArticleStore(this.sourcePath);
+		this.summaryError = null;
+		this.renderSummary();
 		const model = this.plugin.settings.llmModel;
 		const hashes = this.chunks.map((c) => c.hash);
 		const pending = pendingHashes(this.store, hashes, model);
 		const cached = this.chunks.length - pending.length;
 
 		// 先把命中缓存的块渲染出来(零成本)
+		// 手动添加的句子排在最前:这样 LLM 的重点词落在句内时会挂到它下面,而不是重复高亮
+		this.applyManualQuotes();
 		this.applyCached();
 		await this.applyManualVocabEnriched();
 
@@ -575,7 +686,7 @@ export class ArticleView extends ItemView {
 	private renderEmpty(): void {
 		this.leftEl.empty();
 		this.leftEl.createDiv({ cls: "read-lens-sidebar__empty" }).setText(
-			"用命令「ReadLens:分析整篇文章」打开一篇笔记开始精读。"
+			"用命令「ReadLens:分析整篇文章」打开一篇笔记开始精读。打开后选中句子右键,可单独分析这一句。"
 		);
 	}
 
@@ -615,19 +726,35 @@ export class ArticleView extends ItemView {
 			return;
 		}
 
-		// 读缓存(force 时丢弃)
+		// 读缓存(force 时丢弃分块结果,但**保留用户手动添加/删除的记录** ——
+		// 否则「重新分析」会把手动词、手动句子、已删除项一起清掉)
 		if (force) {
-			this.store = emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
+			const prev =
+				this.store ?? (await this.plugin.loadArticleStore(this.sourcePath));
+			this.store = {
+				...emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model),
+				manualVocab: prev?.manualVocab,
+				manualQuotes: prev?.manualQuotes,
+				removedWords: prev?.removedWords,
+				removedQuotes: prev?.removedQuotes,
+			};
 		} else if (!this.store || this.store.model !== model) {
 			this.store =
 				(await this.plugin.loadArticleStore(this.sourcePath)) ??
 				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
 		}
 
+		// 摘要:先画已有的;没有或已过期就先生成(LLM 串行排队,摘要排在第一个,先出全文概览)
+		this.renderSummary();
+		if (force || !isSummaryFresh(this.store, this.plugin.hashMarkdown(this.markdown), model)) {
+			void this.generateSummary();
+		}
+
 		const pending = new Set(pendingHashes(this.store, allHashes, model));
 		const todo = this.chunks.filter((c) => pending.has(c.hash));
 
-		// 先渲染已缓存的块
+		// 先渲染已缓存的块(手动句子最先,理由同 openArticle)
+		this.applyManualQuotes();
 		this.applyCached();
 		await this.applyManualVocabEnriched();
 
@@ -691,6 +818,90 @@ export class ArticleView extends ItemView {
 		}
 	}
 
+	/**
+	 * 按当前词汇水平**只重选重点词**(不动已缓存的难点句)。
+	 * 词汇水平改了以后用:旧词卡是按旧水平挑的,重选一遍更准,也比重跑整篇便宜。
+	 */
+	async reanalyzeVocab(): Promise<void> {
+		if (this.running) return;
+		if (!this.markdown) {
+			new Notice("ReadLens:请先用命令打开一篇笔记");
+			return;
+		}
+		const level = this.plugin.settings.vocabLevel ?? 4000;
+		const model = this.plugin.settings.llmModel;
+
+		this.running = true;
+		this.abort = new AbortController();
+		if (this.cancelBtn) this.cancelBtn.removeClass("read-lens-hidden");
+		this.clearResults();
+
+		this.chunks = this.plugin.planChunks(this.markdown);
+		const allHashes = this.chunks.map((c) => c.hash);
+		if (this.chunks.length === 0) {
+			this.setStatus("没有可分析的英文内容");
+			this.running = false;
+			this.abort = null;
+			if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+			return;
+		}
+		if (!this.store || this.store.model !== model) {
+			this.store =
+				(await this.plugin.loadArticleStore(this.sourcePath)) ??
+				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
+		}
+
+		this.renderSummary();
+		// 难点句走缓存,重点词全部重选(缓存里的旧词卡先不画)
+		this.skipVocab = true;
+		this.applyManualQuotes();
+		this.applyCached();
+		await this.applyManualVocabEnriched();
+		this.skipVocab = false;
+
+		let done = 0;
+		try {
+			await this.plugin.analyzeArticle(
+				this.chunks,
+				{
+					onChunkStart: () => undefined,
+					onChunkDone: (_i, r) => {
+						done++;
+						this.applyVocabList(r.vocab);
+						this.renderCards();
+						this.relayout();
+						this.setStatus(
+							`按词汇水平 ${level} 重选重点词 ${done}/${this.chunks.length}` +
+								` · 已出 ${this.anchors.filter((a) => a.kind === "vocab").length} 个`
+						);
+						this.store = mergeVocab(this.store!, [r], allHashes);
+						void this.plugin.saveArticleStore(this.store);
+					},
+					onChunkError: (i, msg) => {
+						done++;
+						this.setStatus(`重选重点词 ${done}/${this.chunks.length} · 第 ${i + 1} 块失败:${msg}`);
+					},
+				},
+				this.abort.signal,
+				true
+			);
+
+			await this.applyWeakHighlight();
+			this.setStatus(
+				`重点词已按词汇水平 ${level} 重选:` +
+					`${this.anchors.filter((a) => a.kind === "vocab").length} 个` +
+					`(难点句沿用缓存)`
+			);
+		} catch (e) {
+			this.setStatus(`重选失败:${(e as Error).message || e}`);
+		} finally {
+			this.skipVocab = false;
+			this.running = false;
+			this.abort = null;
+			if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+		}
+	}
+
 	/** 清空连线图层(SVGElement 不一定有 Obsidian 的 empty() 扩展,这里用最原始的方式)。 */
 	private clearSvg(): void {
 		const svg = this.svgEl;
@@ -729,6 +940,8 @@ export class ArticleView extends ItemView {
 		this.anchors = [];
 		this.anchorSeq = 0;
 		this.rightEl?.empty();
+		this.summaryEl = null;
+		this.summaryMetaEl = null;
 		this.clearSvg();
 		this.clearSearch();
 	}
@@ -739,7 +952,7 @@ export class ArticleView extends ItemView {
 	private buildIndex(): TextIndex {
 		const raw: { node: Text; text: string }[] = [];
 		const blockStarts = new Set<number>();
-		const walker = document.createTreeWalker(this.leftEl, NodeFilter.SHOW_TEXT);
+		const walker = this.leftEl.doc.createTreeWalker(this.leftEl, NodeFilter.SHOW_TEXT);
 		let lastBlock: Element | null = null;
 		let n: Node | null;
 		while ((n = walker.nextNode())) {
@@ -771,6 +984,8 @@ export class ArticleView extends ItemView {
 		const sentencePendings: SentencePending[] = [];
 		for (const d of result.difficult) {
 			if (isQuoteRemoved(this.store, d.quote)) continue;
+			// 用户已手动分析过同一句 -> 以手动卡片为准,不重复出卡
+			if (this.anchors.some((a) => a.manual && quoteKey(a.text) === quoteKey(d.quote))) continue;
 			const hit = locateQuote(index.plain, d.quote, { minScore: 0.7 });
 			if (!hit) continue; // 定位不到 -> 不高亮(卡片也不出,避免错配)
 			const r = trimRange(index.plain, hit.start, hit.end);
@@ -803,10 +1018,21 @@ export class ArticleView extends ItemView {
 			});
 		}
 
-		// ---- 2) 重点词:每个词都重新建索引,依次尝试各出现位置,取第一个能测到的 ----
-		// (第一次出现可能在不可见元素里 —— 笔记顶部属性区、折叠块等,那时测不到位置,
-		//   卡片会被丢到末尾、连线变兜底虚线;实测踩过)
-		for (const v of result.vocab) {
+		// ---- 2) 重点词(「只重选重点词」时先跳过,避免旧词卡混进来) ----
+		if (!this.skipVocab) this.applyVocabList(result.vocab);
+
+		this.renderCards();
+		this.relayout();
+	}
+
+	/**
+	 * 把一批重点词落到高亮与卡片上(整篇分析 / 只重选重点词共用)。
+	 * 每个词都重新建索引,依次尝试各出现位置,取第一个能测到的
+	 * (第一次出现可能在不可见元素里 —— 笔记顶部属性区、折叠块等,那时测不到位置,
+	 *  卡片会被丢到末尾、连线变兜底虚线;实测踩过)。
+	 */
+	private applyVocabList(vocab: ArticleVocab[]): void {
+		for (const v of vocab) {
 			if (isRemoved(this.store, v.word)) continue;
 			if (isMastered(this.mastered, v.word)) continue; // 已掌握:不出卡片不高亮
 			const w = v.word.toLowerCase();
@@ -817,9 +1043,6 @@ export class ArticleView extends ItemView {
 			const ranges = this.findOccurrences(idx, w);
 			this.createVocabAnchorPreferMeasurable(w, v, idx, ranges);
 		}
-
-		this.renderCards();
-		this.relayout();
 	}
 
 	/** 按计划把文本节点包进 <mark>。 */
@@ -911,41 +1134,66 @@ export class ArticleView extends ItemView {
 		this.relayout();
 	}
 
-	// ------------------------------------------------------------------ 手动词 / 删除词
+	// ------------------------------------------------------------------ 手动词 / 手动句 / 删除
 
 	/**
-	 * 手动添加一个单词:查本地词典补全信息,锚定到第一次出现处,并写入侧车。
+	 * 左栏右键:
+	 *   - 选中单个单词 -> 「加入重点词汇 / 加入生词本」
+	 *   - 选中一句(或一段) -> 「分析这句话」,结果作为**手动添加**的卡片
 	 */
-	/** 左栏右键:若选中的是单词,给出「加入重点词汇 / 加入生词本」。 */
 	private async onArticleContextMenu(ev: MouseEvent): Promise<void> {
 		const index = this.buildIndex();
 		const r = this.selectionToRange(index);
-		if (!r) return; // 没选中单词 -> 不拦截,让 Obsidian 默认菜单出来
+		if (!r) return; // 没选中 -> 不拦截,让 Obsidian 默认菜单出来
 
-		const text = index.plain.slice(r.start, r.end).trim();
-		if (!/^[A-Za-z][A-Za-z'-]*$/.test(text)) return; // 只处理单个单词
+		const range = trimRange(index.plain, r.start, r.end);
+		const text = index.plain.slice(range.start, range.end);
+		if (!text || !/[A-Za-z]/.test(text)) return; // 没有英文 -> 不拦截
 
 		ev.preventDefault();
-		const word = text.toLowerCase();
 		const menu = new Menu();
+
+		if (/^[A-Za-z][A-Za-z'-]*$/.test(text)) {
+			const word = text.toLowerCase();
+			menu.addItem((item) =>
+				item
+					.setTitle(`加入重点词汇:${word}`)
+					.setIcon("plus")
+					.onClick(() => {
+						void this.addManualWord(word, r);
+					})
+			);
+			menu.addItem((item) =>
+				item
+					.setTitle(`加入生词本:${word}`)
+					.setIcon("bookmark")
+					.onClick(async () => {
+						const e = await this.plugin.lookupWord(word);
+						await this.plugin.addArticleWordToCanvas(
+							{ word, phonetic: e?.phonetic, meaning: e?.translation, tag: e?.tag },
+							this.sourcePath,
+							sentenceAround(index.plain, range.start, range.end) || undefined
+						);
+					})
+			);
+		} else {
+			menu.addItem((item) =>
+				item
+					.setTitle("分析这句话(加入右侧卡片)")
+					.setIcon("sparkles")
+					.onClick(() => {
+						void this.addManualSentence(text, range);
+					})
+			);
+		}
+		// 我们拦掉了默认菜单,补一个「复制」免得选中后没法复制
+		menu.addSeparator();
 		menu.addItem((item) =>
 			item
-				.setTitle(`加入重点词汇:${word}`)
-				.setIcon("plus")
+				.setTitle("复制")
+				.setIcon("copy")
 				.onClick(() => {
-					void this.addManualWord(word, r);
-				})
-		);
-		menu.addItem((item) =>
-			item
-				.setTitle(`加入生词本:${word}`)
-				.setIcon("bookmark")
-				.onClick(async () => {
-					const e = await this.plugin.lookupWord(word);
-					await this.plugin.addArticleWordToCanvas(
-						{ word, phonetic: e?.phonetic, meaning: e?.translation, tag: e?.tag },
-						this.sourcePath
-					);
+					void navigator.clipboard?.writeText(text);
 				})
 		);
 		menu.showAtMouseEvent(ev);
@@ -992,7 +1240,7 @@ export class ArticleView extends ItemView {
 			);
 		}
 		if (isMastered(this.mastered, word)) {
-			new Notice(`ReadLens:${word} 已在「已掌握词汇」里,不会展示`);
+			new Notice(`ReadLens:${word} 在生词本里已标为已掌握,不会展示`);
 			return;
 		}
 		const w0 = word.trim().toLowerCase();
@@ -1032,6 +1280,177 @@ export class ArticleView extends ItemView {
 		new Notice(`ReadLens:已添加 ${v.word}`);
 	}
 
+	// ------------------------------------------------------------------ 手动句子分析
+
+	/**
+	 * 手动添加一句的分析:选中句子 → 调 LLM 讲解 → 右栏出卡片(标「手动添加」)并写入侧车。
+	 * 先出占位卡片,结果回来再回填 —— 让用户立刻看到这句话被接住了。
+	 */
+	async addManualSentence(
+		quote: string,
+		range?: { start: number; end: number }
+	): Promise<void> {
+		const text = quote.trim();
+		if (!text) return;
+		if (!this.markdown) {
+			new Notice("ReadLens:请先打开一篇笔记");
+			return;
+		}
+		if (!this.store) {
+			this.store = emptyStore(
+				this.sourcePath,
+				this.plugin.hashMarkdown(this.markdown),
+				this.plugin.settings.llmModel
+			);
+		}
+		if (this.hasSentenceAnchor(text)) {
+			new Notice("ReadLens:这句话已经有卡片了");
+			return;
+		}
+
+		// 1) 先建锚点与占位卡片
+		const anchor = this.createSentenceAnchor(
+			{ quote: text, explain: "正在分析…" },
+			range ?? null,
+			true
+		);
+		this.renderCards();
+		this.relayout();
+		this.setStatus("正在分析选中的句子…");
+		window.getSelection()?.removeAllRanges();
+
+		// 2) 调 LLM,回填并落盘
+		try {
+			const res = await this.plugin.analyzeSentenceForCard(
+				text,
+				range ? this.contextAround(range) : undefined
+			);
+			anchor.explain = res.explain;
+			anchor.translation = res.translation;
+			const r = addManualQuote(this.store, text, res.explain, res.translation);
+			this.store = r.store;
+			await this.plugin.saveArticleStore(this.store);
+			this.refreshCard(anchor);
+			this.setStatus("已添加句子分析(手动添加)");
+			new Notice("ReadLens:已添加句子分析");
+		} catch (e) {
+			const msg = (e as Error).message || String(e);
+			this.undoAnchor(anchor);
+			this.renderCards();
+			this.relayout();
+			this.setStatus(`句子分析失败:${msg}`);
+			new Notice(`ReadLens:句子分析失败:${msg}`);
+		}
+	}
+
+	/** 重新分析一条手动添加的句子(覆盖侧车里的旧讲解)。 */
+	private async reanalyzeManualSentence(a: Anchor): Promise<void> {
+		try {
+			const res = await this.plugin.analyzeSentenceForCard(
+				a.text,
+				a.range ? this.contextAround(a.range) : undefined
+			);
+			a.explain = res.explain;
+			a.translation = res.translation;
+			if (this.store) {
+				this.store = updateManualQuote(this.store, a.text, res.explain, res.translation);
+				await this.plugin.saveArticleStore(this.store);
+			}
+			this.refreshCard(a);
+			new Notice("ReadLens:已重新分析这句话");
+		} catch (e) {
+			new Notice(`ReadLens:重新分析失败:${(e as Error).message || e}`);
+		}
+	}
+
+	/** 重建某张卡片(内容变了之后)。 */
+	private refreshCard(a: Anchor): void {
+		a.card?.remove();
+		a.card = null;
+		a.path?.remove();
+		a.path = null;
+		this.renderCards();
+		this.relayout();
+	}
+
+	/** 是否已有同一句的卡片(忽略首尾空白与大小写)。 */
+	private hasSentenceAnchor(quote: string): boolean {
+		const key = quoteKey(quote);
+		return this.anchors.some((a) => a.kind === "difficult" && quoteKey(a.text) === key);
+	}
+
+	/** 取某区间前后各一段文本作为语境(单句分析用)。 */
+	private contextAround(range: { start: number; end: number }): {
+		before: string;
+		after: string;
+	} {
+		const index = this.buildIndex();
+		const span = 300;
+		return {
+			before: index.plain.slice(Math.max(0, range.start - span), range.start).trim(),
+			after: index.plain
+				.slice(range.end, Math.min(index.plain.length, range.end + span))
+				.trim(),
+		};
+	}
+
+	/**
+	 * 建一个句子锚点(难点句 / 手动添加的句子共用)。
+	 * @param range 已知区间(来自选区);不给则按 quote 在全文里定位
+	 * @param manual 是否为手动添加
+	 */
+	private createSentenceAnchor(
+		item: { quote: string; explain: string; translation?: string },
+		range: { start: number; end: number } | null,
+		manual: boolean
+	): Anchor {
+		const id = `rl-a${++this.anchorSeq}`;
+		const index = this.buildIndex();
+		let r = range;
+		if (!r) {
+			const hit = locateQuote(index.plain, item.quote, { minScore: 0.7 });
+			if (hit) r = trimRange(index.plain, hit.start, hit.end);
+		}
+		let marks: HTMLElement[] = [];
+		if (r) {
+			marks = this.applyWrap(
+				planWrap(index, r.start, r.end),
+				`read-lens-al-hl read-lens-al-hl--strong${manual ? " read-lens-al-hl--manual" : ""}`,
+				id
+			);
+			// 注意:这里**不**借用已有高亮元素(与词汇不同)—— 借用后删除/清空会把
+			// 别人的高亮一起解包。包裹不到就留空,靠 range 兜底测量位置。
+		}
+		const a: Anchor = {
+			id,
+			kind: "difficult",
+			text: item.quote,
+			explain: item.explain,
+			translation: item.translation,
+			manual,
+			marks,
+			card: null,
+			path: null,
+			geom: null,
+			range: r ?? undefined,
+		};
+		this.anchors.push(a);
+		return a;
+	}
+
+	/** 渲染侧车里手动添加的句子(打开文章 / 重新分析后调用)。 */
+	private applyManualQuotes(): void {
+		const list = this.store?.manualQuotes ?? [];
+		if (list.length === 0) return;
+		for (const mq of list) {
+			if (isQuoteRemoved(this.store, mq.quote)) continue;
+			if (this.hasSentenceAnchor(mq.quote)) continue;
+			this.createSentenceAnchor(mq, null, true);
+		}
+		this.renderCards();
+		this.relayout();
+	}
+
 	/**
 	 * 删除一个单词卡片:移除高亮/卡片/连线,并记入侧车(重新分析也不会再出现)。
 	 */
@@ -1063,10 +1482,11 @@ export class ArticleView extends ItemView {
 		this.relayout();
 	}
 
-	/** 删除一条难点(仅本篇;记入侧车,重新分析也不会再出现)。 */
+	/** 删除一条难点(仅本篇;记入侧车,重新分析也不会再出现)。手动添加的句子会同时从手动列表里移除。 */
 	async deleteQuote(quote: string): Promise<void> {
 		if (!this.store) return;
 		this.store = removeQuote(this.store, quote);
+		this.store = removeManualQuote(this.store, quote);
 		await this.plugin.saveArticleStore(this.store);
 
 		const key = quote.trim().replace(/\s+/g, " ").toLowerCase();
@@ -1104,7 +1524,7 @@ export class ArticleView extends ItemView {
 	}
 
 	/**
-	 * 标记为已掌握:加入全局「已掌握词汇」表,并从当前文章移除卡片与高亮。
+	 * 标记为已掌握:生词本里该词阶段改为「已掌握」(没有就新建),并从当前文章移除卡片与高亮。
 	 * 与「删除」的区别:删除只影响本篇,已掌握对所有文章生效。
 	 */
 	async masterWord(word: string): Promise<void> {
@@ -1137,14 +1557,20 @@ export class ArticleView extends ItemView {
 		this.anchors = keep;
 		this.renderCards();
 		this.relayout();
-		new Notice(`已加入「已掌握词汇」:${w}`);
+		new Notice(`已标为已掌握:${w}`);
 	}
 
-	/** 渲染手动添加的词,并用本地词典补全音标/释义。 */
+	/**
+	 * 渲染手动添加的词,并用本地词典补全音标/释义。
+	 * 查到的词条会一并交给 applyManualVocab —— 否则**新建**的手动词卡片会只有
+	 * 「手动添加」四个字、没有释义(踩过:补全只作用于已存在的锚点)。
+	 */
 	private async applyManualVocabEnriched(): Promise<void> {
 		if (!this.store?.manualVocab?.length) return;
+		const looked = new Map<string, DictEntry | null>();
 		for (const mv of this.store.manualVocab) {
 			const e = await this.plugin.lookupWord(mv.word);
+			looked.set(mv.word.toLowerCase(), e);
 			if (!e) continue;
 			// 补进已存在的锚点
 			const a = this.anchors.find(
@@ -1157,7 +1583,7 @@ export class ArticleView extends ItemView {
 				a.vocab.level = a.vocab.level ?? e.level;
 			}
 		}
-		this.applyManualVocab();
+		this.applyManualVocab(looked);
 		this.renderCards();
 		this.relayout();
 	}
@@ -1328,7 +1754,11 @@ export class ArticleView extends ItemView {
 		});
 	}
 
-	private applyManualVocab(): void {
+	/**
+	 * 渲染手动添加的词(打开文章/重新分析后调用)。
+	 * @param looked 词 -> 词典条目(查不到为 null);用于给新建的卡片补音标/释义
+	 */
+	private applyManualVocab(looked?: Map<string, DictEntry | null>): void {
 		if (!this.store?.manualVocab?.length) return;
 		const index = this.buildIndex();
 		const existing = new Set(
@@ -1338,7 +1768,15 @@ export class ArticleView extends ItemView {
 			const w = mv.word.toLowerCase();
 			if (existing.has(w)) continue;
 			if (isMastered(this.mastered, w)) continue;
-			const v: ArticleVocab = { word: w, reason: mv.reason ?? "手动添加" };
+			const e = looked?.get(w) ?? null;
+			const v: ArticleVocab = {
+				word: w,
+				reason: mv.reason ?? "手动添加",
+				phonetic: e?.phonetic,
+				meaning: e?.translation,
+				tag: e?.tag,
+				level: e?.level,
+			};
 			const ranges = this.findOccurrences(index, w);
 			// 依次尝试每个出现位置,取第一个能测到的;都没有就退化为「只有卡片」
 			this.createVocabAnchorPreferMeasurable(w, v, index, ranges);
@@ -1375,7 +1813,7 @@ export class ArticleView extends ItemView {
 		if (already) addBtn.addClass("is-added");
 		addBtn.addEventListener("click", (ev) => {
 			ev.stopPropagation();
-			void this.addWordToCanvas(v, addBtn, wordKey);
+			void this.addWordToCanvas(a, addBtn, wordKey);
 		});
 		const masterBtn = this.iconAction(
 			tools,
@@ -1442,6 +1880,158 @@ export class ArticleView extends ItemView {
 		this.relayout();
 	}
 
+	// ------------------------------------------------------------------ 摘要卡片
+
+	/**
+	 * 右栏顶部的摘要卡片:一句话概括 + 要点 + 主题标签,底部是篇幅 / 阅读时间 / 难点与重点词数。
+	 * 摘要存在侧车里(按全文哈希失效);没有摘要时显示「生成摘要」入口,不自动花 token ——
+	 * 点「分析本文」时会顺带先生成。
+	 */
+	private renderSummary(): void {
+		if (!this.rightEl) return;
+		this.summaryEl?.remove();
+		this.summaryEl = null;
+		this.summaryMetaEl = null;
+		if (!this.markdown) return;
+
+		const summary = this.store?.summary;
+		const fresh = isSummaryFresh(this.store, this.plugin.hashMarkdown(this.markdown));
+		const loading = this.summarizingPath === this.sourcePath;
+
+		const card = createDiv({ cls: "read-lens-al-card read-lens-summary" });
+		this.rightEl.prepend(card);
+		this.summaryEl = card;
+		card.toggleClass("is-collapsed", this.summaryCollapsed && !!summary);
+
+		const head = card.createDiv({ cls: "read-lens-summary__head" });
+		setIcon(head.createSpan({ cls: "read-lens-summary__icon" }), "scroll-text");
+		head.createSpan({ cls: "read-lens-al-card__badge read-lens-summary__badge", text: "摘要" });
+		const tools = head.createDiv({ cls: "read-lens-summary__tools" });
+
+		if (summary) {
+			const copyBtn = this.iconAction(tools, "copy", "复制摘要");
+			copyBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void navigator.clipboard?.writeText(summaryText(summary));
+				new Notice("已复制摘要");
+			});
+			const againBtn = this.iconAction(tools, "refresh-cw", "重新生成摘要");
+			againBtn.disabled = loading;
+			againBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.generateSummary();
+			});
+			const foldBtn = this.iconAction(
+				tools,
+				this.summaryCollapsed ? "chevron-down" : "chevron-up",
+				this.summaryCollapsed ? "展开摘要" : "收起摘要"
+			);
+			foldBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				this.summaryCollapsed = !this.summaryCollapsed;
+				this.renderSummary();
+				this.relayout();
+			});
+		}
+
+		if (summary) {
+			card.createDiv({ cls: "read-lens-summary__gist", text: summary.gist });
+			if (!this.summaryCollapsed) {
+				if (summary.points.length > 0) {
+					const ul = card.createEl("ul", { cls: "read-lens-summary__points" });
+					for (const pt of summary.points) ul.createEl("li", { text: pt });
+				}
+				if (summary.tags.length > 0) {
+					const tags = card.createDiv({ cls: "read-lens-summary__tags" });
+					for (const t of summary.tags) tags.createSpan({ cls: "read-lens-summary__tag", text: t });
+				}
+			}
+			if (!fresh && !loading) {
+				card.createDiv({
+					cls: "read-lens-summary__stale",
+					text: "原文已修改,摘要可能过时,点 ↻ 重新生成",
+				});
+			}
+		} else if (loading) {
+			card.createDiv({ cls: "read-lens-summary__placeholder", text: "正在生成摘要…" });
+		} else {
+			const empty = card.createDiv({ cls: "read-lens-summary__placeholder" });
+			empty.createSpan({
+				text: this.summaryError ? `生成失败:${this.summaryError}` : "还没有摘要。",
+			});
+			const btn = empty.createEl("button", { cls: "read-lens-btn read-lens-summary__gen" });
+			setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), "sparkles");
+			btn.createSpan({ cls: "read-lens-btn__text", text: this.summaryError ? "重试" : "生成摘要" });
+			btn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.generateSummary();
+			});
+		}
+		if (loading && summary) card.addClass("is-loading");
+
+		this.summaryMetaEl = card.createDiv({ cls: "read-lens-summary__meta" });
+		this.updateSummaryMeta();
+	}
+
+	/** 摘要卡片底部:篇幅、阅读时间、难点与重点词数(随分析进度更新)。 */
+	private updateSummaryMeta(): void {
+		const el = this.summaryMetaEl;
+		if (!el || !this.markdown) return;
+		const words = this.plugin.countWords(this.markdown);
+		const minutes = Math.max(1, Math.round(words / READING_WPM));
+		const difficult = this.anchors.filter((a) => a.kind === "difficult").length;
+		const vocab = this.anchors.filter((a) => a.kind === "vocab").length;
+		const items: [string, string][] = [
+			["file-text", `${words.toLocaleString("en-US")} 词`],
+			["clock", `约 ${minutes} 分钟`],
+		];
+		if (difficult > 0) items.push(["quote", `${difficult} 处难点`]);
+		if (vocab > 0) items.push(["book-a", `${vocab} 个重点词`]);
+		const key = items.map((i) => i[1]).join("|");
+		if (el.dataset.key === key) return; // 没变化就不重画(relayout 调得很频繁)
+		el.dataset.key = key;
+		el.empty();
+		for (const [icon, text] of items) {
+			const it = el.createSpan({ cls: "read-lens-summary__meta-item" });
+			setIcon(it.createSpan({ cls: "read-lens-summary__meta-icon" }), icon);
+			it.createSpan({ text });
+		}
+	}
+
+	/** 生成(或重新生成)摘要,写入侧车并刷新卡片。 */
+	private async generateSummary(): Promise<void> {
+		if (!this.markdown || this.summarizingPath === this.sourcePath) return;
+		const path = this.sourcePath;
+		const markdown = this.markdown;
+		const model = this.plugin.settings.llmModel;
+		this.summarizingPath = path;
+		this.summaryError = null;
+		this.renderSummary();
+		this.relayout();
+		try {
+			const content = await this.plugin.summarizeArticle(markdown);
+			if (this.sourcePath !== path) return; // 已切到别的文章
+			const summary: ArticleSummary = {
+				...content,
+				contentHash: this.plugin.hashMarkdown(markdown),
+				model,
+				at: new Date().toISOString(),
+			};
+			const base =
+				this.store ?? emptyStore(path, this.plugin.hashMarkdown(markdown), model);
+			this.store = setSummary(base, summary);
+			await this.plugin.saveArticleStore(this.store);
+		} catch (e) {
+			if (this.sourcePath === path) this.summaryError = (e as Error).message || String(e);
+		} finally {
+			if (this.summarizingPath === path) this.summarizingPath = null;
+			if (this.sourcePath === path) {
+				this.renderSummary();
+				this.relayout();
+			}
+		}
+	}
+
 	private renderCards(): void {
 		// 句中词(有 parentId)渲染到第二列
 		for (const a of this.anchors) {
@@ -1468,13 +2058,35 @@ export class ArticleView extends ItemView {
 			);
 
 			if (a.kind === "difficult") {
-				card.createDiv({ cls: "read-lens-al-card__badge", text: "难点" });
+				card.createDiv({
+					cls: "read-lens-al-card__badge",
+					text: a.manual ? "手动添加" : "难点",
+				});
+				if (a.manual) {
+					card.addClass("read-lens-al-card--manual");
+					card.createDiv({ cls: "read-lens-al-card__quote", text: a.text });
+				}
 				card.createDiv({ cls: "read-lens-al-card__body", text: a.explain ?? "" });
+				if (a.translation) {
+					card.createDiv({ cls: "read-lens-al-card__note", text: `译:${a.translation}` });
+				}
 				const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
+				if (a.manual) {
+					const againBtn = this.iconAction(
+						tools,
+						"refresh-cw",
+						"重新分析这句话",
+						"read-lens-al-card__again"
+					);
+					againBtn.addEventListener("click", (ev) => {
+						ev.stopPropagation();
+						void this.reanalyzeManualSentence(a);
+					});
+				}
 				const delBtn = this.iconAction(
 					tools,
 					"x",
-					"删除这条难点(仅本篇)",
+					a.manual ? "删除这条手动分析(仅本篇)" : "删除这条难点(仅本篇)",
 					"read-lens-al-card__del"
 				);
 				delBtn.addEventListener("click", (ev) => {
@@ -1531,7 +2143,14 @@ export class ArticleView extends ItemView {
 
 	/** 重新测量锚点、摆放卡片、画连线。 */
 	private relayout(): void {
-		if (!this.innerEl || this.anchors.length === 0) return;
+		if (!this.innerEl) return;
+		this.updateSummaryMeta();
+		const summaryH = this.summaryEl?.offsetHeight ?? 0;
+		const start = summaryH > 0 ? summaryH + SUMMARY_GAP : 0;
+		if (this.anchors.length === 0) {
+			this.rightEl.setCssProps({ "--read-lens-min-h": `${summaryH}px` });
+			return;
+		}
 		const innerRect = this.innerEl.getBoundingClientRect();
 		const rightRect = this.rightEl.getBoundingClientRect();
 		const leftRect = this.leftEl.getBoundingClientRect();
@@ -1556,10 +2175,8 @@ export class ArticleView extends ItemView {
 
 		// 2) 分组排布:一组 = 父卡片(难点/独立词) + 它的句中词卡片
 		const parents = [...measured, ...unmeasured];
-		// 排布方式:默认「从顶部堆叠」(右栏顶部不留空);设置里可切回「对齐原文锚点」
-		const alignToAnchor = this.plugin.settings.articleCardLayout === "anchor";
-		// 对齐原文时,卡片比锚点略高一些(可调),视觉上更贴近对应的句子
-		const lift = Math.max(0, this.plugin.settings.articleCardAnchorOffset ?? 40);
+		// 卡片对齐原文锚点,并比锚点略高一些,视觉上更贴近对应的句子
+		const lift = CARD_ANCHOR_LIFT;
 		const specs = parents.map((p) => {
 			const kids = this.anchors.filter(
 				(k) => k.parentId === p.id && k.card && !k.hidden
@@ -1567,16 +2184,15 @@ export class ArticleView extends ItemView {
 			const hs = kids.map((k) => k.card?.offsetHeight ?? 0);
 			if (p.toggleEl) hs.push(p.toggleEl.offsetHeight || 0);
 			return {
-				anchorTop:
-					alignToAnchor && p.geom ? Math.max(0, p.geom.top - lift) : null,
+				anchorTop: p.geom ? Math.max(0, p.geom.top - lift) : null,
 				parentH: p.card?.offsetHeight ?? 0,
 				childHs: hs,
 			};
 		});
 		// 同一列:子卡片必须排在父卡片下方,否则会重叠
-		const layouts = layoutGroups(specs, 12, { childrenBelow: true });
+		const layouts = layoutGroups(specs, 12, { childrenBelow: true, start });
 
-		let maxBottom = 0;
+		let maxBottom = summaryH;
 		parents.forEach((p, i) => {
 			const lay = layouts[i];
 			if (p.card) {
@@ -1628,6 +2244,7 @@ export class ArticleView extends ItemView {
 				path.addClass("read-lens-article__line");
 				if (p.kind === "vocab") path.addClass("read-lens-article__line--vocab");
 				if (p.kind === "difficult") path.addClass("read-lens-article__line--difficult");
+				if (p.manual) path.addClass("read-lens-article__line--manual");
 				if (!p.geom) path.addClass("read-lens-article__line--fallback");
 				this.svgEl.appendChild(path);
 				p.path = path;
@@ -1685,7 +2302,7 @@ export class ArticleView extends ItemView {
 					const s0 = Math.max(0, Math.min(start, len));
 					const e0 = Math.max(s0, Math.min(end, len));
 					if (e0 <= s0) return false;
-					const r = document.createRange();
+					const r = (node.ownerDocument ?? activeDocument).createRange();
 					r.setStart(node, s0);
 					r.setEnd(node, e0);
 					const rect = r.getBoundingClientRect();
@@ -1791,4 +2408,12 @@ export class ArticleView extends ItemView {
 
 function escapeRegExp(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 摘要的纯文本(复制用)。 */
+function summaryText(s: { gist: string; points: string[]; tags: string[] }): string {
+	const lines = [s.gist];
+	for (const p of s.points) lines.push(`- ${p}`);
+	if (s.tags.length > 0) lines.push(s.tags.map((t) => `#${t}`).join(" "));
+	return lines.join("\n");
 }

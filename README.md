@@ -66,7 +66,7 @@ A card wall: 16:9 cover, title / author / word count / added date, plus analysis
 ### 📝 Vocabulary
 
 - **Notebook** is stored as an Obsidian **Canvas**: one card per word, laid out on a grid, de-duplicated
-- **Known-words list** is also a Canvas; words in it never show up again. Mark from a card with one click
+- **Known words** are a status inside the same notebook Canvas; words marked as known never show up again. Mark from a card with one click
 - Three actions per word card: `+` add to notebook, `🎓` mark as known, `×` remove from this article only
 
 ### Other
@@ -127,7 +127,7 @@ After enabling: **Settings → ReadLens**
 | Card layout | stack from top (default) / align to text |
 | Weak highlight | Local-dictionary marks for hard words across the article |
 | Hide LLM toolbar | Hide analysis buttons, keep reading & vocabulary actions |
-| Known-words list | Canvas path, default `已掌握词汇.canvas` |
+| Vocabulary notebook | Canvas, default `Vocabulary.canvas`; rename or link another Canvas in settings. Known words live in the same Canvas with the "mastered" status |
 
 ---
 

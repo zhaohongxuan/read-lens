@@ -11,7 +11,7 @@ Three surfaces:
 1. **整篇文章精读(双栏)** —— 左栏原文 + 高亮,右栏讲解卡片,曲线连接。
    难点句讲解来自 LLM,重点词释义来自本地 ECDICT 词典。
 2. **阅读库 Gallery** —— 手动加入想读的文章,卡片墙展示(封面/状态/统计),点卡片进精读。
-3. **词汇管理** —— 生词本与「已掌握词汇表」都存成 **Obsidian Canvas**。
+3. **词汇管理** —— 生词本存成一个 **Obsidian Canvas**(默认 `Vocabulary.canvas`,设置里可重命名 / 关联);已掌握的词也在里面,用阶段区分。
 
 另有:选中一句的**浮卡/侧边栏**分析面板(翻译、难点讲解、重点词)。
 
@@ -27,10 +27,17 @@ npm run build       # tsc 类型检查 + esbuild 打包 → main.js
 npm test            # node --test 跑全部单测(350+)
 npm run lint        # ESLint(对齐 Obsidian 社区插件审核规则),必须 0 error
 npm run lint:fix    # 自动修复可修的部分
+npm run check       # build + test + lint 一次跑完(提交 / 部署前用这个)
 npm run build:dict  # 可选:从 vendor/ 构建离线词典分片 → dict/
 npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
 ```
 
+- **每次改完代码都要跑 lint(用户明确要求)**:用 `npm run check`(= build + test + lint),
+  必须 **0 error、0 warning**;新增的 warning 当场修掉,修不了要在汇报里说明原因。
+- **每次改完代码都要部署(用户明确要求)**:`npm run check` 通过后,
+  立即执行 `npm run deploy` 部署到本地 vault,不必等用户再说「部署」。
+  部署后用 `cmp main.js "<vault>/.obsidian/plugins/read-lens/main.js"`(styles.css 同理)确认是最新产物,
+  并提醒用户在 Obsidian 里执行「Reload app without saving」生效。
 - Node 要求 **≥ 20**(CI 用 20.x / 22.x 矩阵)。
 - `deploy` 默认目标是主 iCloud vault;用 `--vault "/path"` 或 `READ_LENS_VAULT` 覆盖。
 - `deploy` 会把本地 `dict/` 一起拷进插件目录;**没有 `dict/` 也没关系**——插件首次启动会自动下载(见下)。
@@ -43,15 +50,35 @@ npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
   带前缀会扫不到(踩过:首次提交时发了 `v0.1.0`,被拒)。
 - release 资产必须包含:`main.js`、`manifest.json`、`styles.css`(可额外带 zip)。
 - 发布说明由 `CHANGELOG.md` 中对应版本章节生成(workflow 自动提取;取不到才回退 git log)。
-- 发版流程:
+- **发版流程**(按顺序;用户说「发版 / release」时照此执行):
 
-```bash
-# 1. 改 manifest.json 与 package.json 的 version
-# 2. 在 CHANGELOG.md 顶部加 ## [0.2.0] 章节
-git commit -am "chore: release 0.2.0"
-git tag 0.2.0
-git push origin main --tags
-```
+  1. **发版前检查**(在 PR 分支上):
+     - `npm run check` 通过(0 error、0 warning),`git status` 干净,本地与远端分支一致;
+     - `manifest.json`、`package.json`、`package-lock.json` 版本一致,`versions.json` 有该版本 → `minAppVersion`;
+     - `CHANGELOG.md` 顶部有 `## [x.y.z] - YYYY-MM-DD` 章节,写清新增 / 变更 / 修复;
+     - 远端还没有同名 tag:`git ls-remote --tags origin x.y.z` 为空;
+     - PR 的 CI(Node 20 / 22)全绿,`gh pr view <n> --json mergeable,mergeStateStatus` 为 `MERGEABLE` / `CLEAN`。
+  2. **合并 PR**:`gh pr merge <n> --merge`(保留提交历史,不 squash);合并后 `git fetch` 并确认
+     `origin/main` 的 `manifest.json` 是目标版本。
+  3. **打 tag 并推送**(tag 打在 `origin/main` 的合并提交上,**不带 v**):
+
+     ```bash
+     git tag x.y.z origin/main
+     git push origin x.y.z
+     ```
+
+  4. **等 release workflow 跑完**:`gh run watch`(或 `gh run list --workflow release.yml`),
+     确认 Release 已创建,资产齐全:`read-lens.zip`、`main.js`、`manifest.json`、`styles.css`。
+  5. **改写 release note**:workflow 生成的说明 = 安装说明 + CHANGELOG 原文,偏开发者口吻。
+     用 `gh release edit x.y.z --notes-file <file>` 改成面向用户的版本:
+     - 开头一两句说这个版本的重点;
+     - 按「新增 / 改进 / 修复」分组,每条说**用户能感知到的变化**,不写内部实现(文件名、函数名、类名);
+     - 有**升级注意事项**(数据迁移、默认值变化、设置项删除)单独一节放在前面;
+     - 保留安装说明(解压后放进 `<vault>/.obsidian/plugins/read-lens/`,词典首次启动自动下载)。
+  6. **本地同步**:切回 `main` 并 `git pull`,部署一次(`npm run deploy`)确认发布版本可用。
+
+- 不要在 tag 上打 `v` 前缀;不要手动上传资产(由 workflow 负责);需要重新发布同一版本时用
+  workflow 的 `workflow_dispatch`(输入 tag),它会覆盖资产。
 
 - `.github/workflows/release.yml` 同时匹配 `v*` 与纯版本号 tag(校验步骤会去掉 `v` 前缀),
   并校验 tag 与 manifest 一致,不一致直接失败。
@@ -90,12 +117,13 @@ src/
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
   dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘
   dict-download.ts   词典下载(requestUrl)、ensure/redownload、Notice 提示
-  canvas.ts          (纯) Canvas 生词本读写、网格排布、去重
+  canvas.ts          (纯) Canvas 生词本读写、卡片文本反向解析、删词/改文本、网格排布、去重
   tokenize.ts        (纯) 分词、停用词、重点词打分
   lemma.ts           (纯) 词形还原候选
   prompt.ts          (纯) 单句分析 prompt 与解析
   article/           整篇精读(见下)
   library/           阅读库(见下)
+  vocab/             生词本(book.ts 纯逻辑 + view.ts 表格视图,见下)
 test/                单测(纯逻辑 + jsdom 集成),helper.mjs 负责把 .ts 打成临时 mjs
 tools/               build-dict.mjs / deploy.mjs
 docs/                screenshots(README 用)、social(分享图)
@@ -138,7 +166,7 @@ docs/                screenshots(README 用)、social(分享图)
 | `meta.ts` | 标题/作者/来源/词数;标题优先 H1 并跳过 References 等结构词 | `library-meta.test.mjs` |
 | `index.ts` | 清单 `.readlens/library.json` 增删改、排序、失效检测、上下篇 | `library-index.test.mjs` |
 | `status.ts` | 由侧车判定 未分析/部分/已分析 + 统计 + 筛选 | `library-status.test.mjs` |
-| `mastered.ts` | 已掌握词汇表(Canvas 读写) | `library-mastered.test.mjs` |
+| `mastered.ts` | 已掌握判断(数据来自生词本里阶段为 mastered 的词) | `library-mastered.test.mjs` |
 | `view.ts` | Gallery `ItemView`:卡片墙、封面、徽标、筛选排序 | `library-view-cover.test.mjs` |
 
 要点:
@@ -146,12 +174,32 @@ docs/                screenshots(README 用)、social(分享图)
 - **卡片高度不能被压缩**:网格用 `grid-auto-rows: max-content`,封面与信息区都 `flex: 0 0 auto`
   (否则窄侧栏里标题/徽标会被 `overflow: hidden` 裁掉——踩过)。
 - 封面 16:9 用 `aspect-ratio` + `min-height` 兜底;远程图 `onerror` 时移除 img 露出渐变。
-- 「已添加 / 已掌握」状态以 **Canvas 生词本 / 已掌握表** 为准,不能只存内存(重开会丢——踩过)。
+- 「已添加 / 已掌握」状态以 **Canvas 生词本**(卡片阶段)为准,不能只存内存(重开会丢——踩过)。
+
+### 生词本(`src/vocab/`)
+
+| 文件 | 职责 | 单测 |
+| --- | --- | --- |
+| `book.ts` | (纯) 卡片元信息编解码、条目读取、搜索/筛选/排序、按日分组、分页 | `vocab-book.test.mjs` |
+| `view.ts` | 表格 `ItemView`:搜索、来源/阶段/标签筛选、排序、批量操作、分页 | — |
+
+要点:
+- **存储仍然是 Canvas 生词本**,这个视图只是它的管理界面;不要另起一份数据。
+- **元信息写在卡片文本末尾的一行隐藏注释里**:`%% rl:{"at":…,"stage":…,"tags":[…]} %%`。
+  Obsidian 渲染 Markdown 时会隐藏 `%%…%%`,不依赖 Canvas 的 JSON 字段(那些字段保存时可能丢)。
+  旧卡片没有这一行也能读(阶段默认 `learning`、无时间)。
+- 阶段只有 `learning` / `ignored` / `mastered`,**刻意不做间隔重复**(本插件是阅读助手,不是复习工具)。
+  「标记为已掌握」= 阶段改为 `mastered`,卡片留在生词本里;「全部」筛选不显示已掌握的词。
+- 旧版的「已掌握词汇.canvas」在启动时自动合并进生词本(阶段 mastered),合并写盘成功后才删旧文件
+  (`main.ts` 的 `migrateMasteredCanvas`)。旧默认文件名 `生词本.canvas` 存在且用户没存过路径时继续沿用。
+- 卡片文本必须能被 `parseCardMarkdown` 读回来(生词本视图靠它),改 `cardMarkdown` 时两边一起改。
+- 新词入库时由 `main.ts` 的 `addWordsToCanvas` 盖上 `at`,否则列表里没有日期分组。
 
 ### 通用约定
 
 - **纯逻辑与 Obsidian 依赖分离**:`selection` / `prompt` / `tokenize` / `lemma` / `canvas` /
-  `dict` / `article/*`(除 view) / `library/*`(除 view) 都不 import `obsidian`,便于单测。
+  `dict` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` 都不 import `obsidian`,
+  便于单测。
 - **LLM 一律走 `requestUrl`**(主进程,免 CORS),不要用浏览器 `fetch`。
 - **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:
   否则图标与文字按基线排,SVG 会偏高(踩过)。
@@ -173,7 +221,10 @@ npm run lint:fix
 | 规则 | 坑 | 修法 |
 | --- | --- | --- |
 | `no-static-styles-assignment` | `el.style.x = "固定值"` **和** `setCssProps({x:"固定值"})` 都会被拦 | 固定值改用 CSS class(`read-lens-hidden` 等);`setCssProps` 只用于**计算值**(定位/尺寸) |
-| `no-unsanitized/property` | 图标用 `innerHTML` 赋值 | 用 `<template>` + `appendChild` 解析本文件内的常量 SVG,并写带说明的 `eslint-disable` |
+| `no-unsanitized/property` / `no-inner-html` | 图标用 `innerHTML` 赋值(`<template>.innerHTML` 也会报) | 用 `DOMParser` 解析本文件内的常量 SVG,再 `importNode` 进容器 |
+| `prefer-active-doc` | 用了全局 `document` / `document.body`,弹出窗口里不生效 | 元素用 `el.doc` / `el.win`;新建浮层挂到 `activeDocument.body`;全局监听在主窗口和每个 `window-open` 的窗口各注册一份 |
+| `prefer-instanceof` ↔ `no-deprecated` | `instanceof Element` 与 `.instanceOf(Element)` 两条规则互相矛盾 | 按 `nodeType` 判断(`selection.ts` 的 `isElement`),与窗口无关,两条都不报 |
+| `prefer-setting-definitions` | 设置页只有 `display()`,1.13+ 的设置搜索搜不到 | 设置项写成一份行定义,`getSettingDefinitions()`(1.13+)和 `display()`(旧版)共用 |
 | `regex-lookbehind` / `no-control-regex` | 分句用了 lookbehind 和 `\u0000` | 改成「先插分隔符再 split」,不用 lookbehind |
 | `no-misused-promises` / `no-floating-promises` | 事件监听传 async、调用 async 不 await | 监听器改非 async,内部 `void this.xxx()`;`Plugin.onload()` 声明是 `void`,所以拆成 `onload(){ void this.init(); }` |
 | `no-manual-html-headings` | 设置页用 `createEl("h2")` | 改用 `new Setting(el).setName(...).setHeading()` |
@@ -181,9 +232,13 @@ npm run lint:fix
 | `validate-manifest` | description 不能含 "Obsidian"、author 不能为空 | 已修正 |
 | `depend/ban-dependencies` | `builtin-modules` | 改用 `node:module` 的 `builtinModules` |
 
-当前状态:**0 errors / 18 warnings**。剩余 warning 是需要架构改动或与其它规则互相冲突的
-(`prefer-active-doc` 要求按窗口操作 document、`prefer-instanceof` 与 `no-deprecated` 对
-`instanceOf` 的说法相反、`prefer-setting-definitions` 是 1.13+ 的新 API)。
+规则(提交前必须满足):
+- `npm run lint` **0 error**;error 不允许用 `eslint-disable` 绕过,除非像上表那样有具体理由并写在注释里。
+- **warning 保持 0**:新增的 warning(未使用的变量 / import、全局 document 等)当场修掉。
+- 用到 `minAppVersion`(当前 1.4.0)之后才有的 API 会报 `no-unsupported-api` error:
+  用 `requireApiVersion("x.y.z")` 做版本判断并给旧版本兜底,不要随手抬 `minAppVersion`。
+
+当前状态:**0 errors / 0 warnings**。保持清零:新代码不得引入任何 warning。
 
 ## Testing
 

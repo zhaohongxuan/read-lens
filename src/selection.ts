@@ -25,17 +25,33 @@ const SKIP_TAGS = new Set([
 ]);
 const SKIP_CLASS_PARTS = ["code", "frontmatter", "metadata", "read-lens"];
 
+/**
+ * 跨窗口安全的类型判断:弹出窗口里的节点属于另一个 window 的 Element,
+ * `instanceof Element` 会判错;按 nodeType 判断与窗口无关。
+ */
+function isElement(node: Node | null | undefined): node is Element {
+	return !!node && node.nodeType === 1;
+}
+function isHTMLElement(node: Node | null | undefined): node is HTMLElement {
+	return isElement(node) && "style" in node && typeof (node as HTMLElement).focus === "function";
+}
+
 /** 这个节点是不是在笔记正文里(而不是 Obsidian 的侧边栏/菜单/状态栏等)。 */
 export function inNoteContent(node: Node | null): boolean {
-	const el = node instanceof Element ? node : node?.parentElement ?? null;
+	const el = isElement(node) ? node : node?.parentElement ?? null;
 	return !!el?.closest?.(CONTENT_SELECTOR);
 }
 
-/** 从起点的祖先链判断是否落在要跳过的上下文(代码块等)。 */
+/**
+ * 从起点的祖先链判断是否落在要跳过的上下文(代码块等)。
+ * 只查到正文容器(.cm-content / .markdown-preview-view / .markdown-rendered)为止:
+ * 再往上是 Obsidian 的界面壳,主题和 Style Settings 会往 <body> 加 `code-default`、
+ * `metadata-default` 之类的类名,一路查到 body 会把所有选区都判成「代码」而跳过(踩过)。
+ */
 export function inSkippedContext(start: Node | null): boolean {
 	let n: Node | null = start;
 	while (n) {
-		if (n.instanceOf(Element)) {
+		if (isElement(n)) {
 			if (SKIP_TAGS.has(n.tagName)) return true;
 			const cls = n.classList;
 			if (cls) {
@@ -45,6 +61,7 @@ export function inSkippedContext(start: Node | null): boolean {
 					}
 				}
 			}
+			if (n.matches?.(CONTENT_SELECTOR)) return false; // 到正文容器为止
 		}
 		n = n.parentElement;
 	}
@@ -76,7 +93,9 @@ export interface SelectionInfo {
  * @returns 不在正文内 / 空选区 / 非英文,返回 null
  */
 export function readSelection(before = 2, after = 1): SelectionInfo | null {
-	const sel = window.getSelection();
+	// 读当前活动窗口的选区(弹出窗口里选词时不是主窗口);非 Obsidian 环境退回 window
+	const win: Window = typeof activeWindow !== "undefined" ? activeWindow : window;
+	const sel = win.getSelection();
 	if (!sel || sel.isCollapsed) return null;
 
 	const text = sel.toString().replace(/\s+/g, " ").trim();
@@ -106,7 +125,7 @@ export function readSelection(before = 2, after = 1): SelectionInfo | null {
 /** 往上找最近的、有整体文本的块元素(段落 / 列表项 / 表格单元 / 代码以外的容器)。 */
 function closestBlockText(node: Node): { text: string } | null {
 	let el: HTMLElement | null =
-		node.instanceOf(HTMLElement) ? node : node.parentElement;
+		isHTMLElement(node) ? node : node.parentElement;
 	while (el) {
 		const tag = el.tagName;
 		if (

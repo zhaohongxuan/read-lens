@@ -18,7 +18,8 @@ export class TriggerIcon {
 	/** 在给定矩形的右下角附近显示图标。rect 是选区包围盒。 */
 	show(rect: DOMRect): void {
 		if (!this.el) this.el = this.create();
-		if (!this.el.isConnected) document.body.appendChild(this.el);
+		// 挂到当前活动窗口(弹出窗口里选词也能显示)
+		if (!this.el.isConnected || this.el.doc !== activeDocument) activeDocument.body.appendChild(this.el);
 
 		// 贴着选区右下方,留 4px。坐标按视口算(fixed 定位)。
 		const x = Math.min(rect.right + 4, window.innerWidth - 32);
@@ -70,9 +71,8 @@ const LENS_SVG = `
 
 /** 把本文件内的常量 SVG 安全地变成节点(不使用 innerHTML 赋值给元素)。 */
 function appendSvg(container: HTMLElement, svgSource: string): void {
-	const tpl = createEl("template");
-	// eslint-disable-next-line no-unsanitized/property -- 解析本文件内的常量 SVG,不接触用户数据
-	tpl.innerHTML = svgSource;
-	const node = tpl.content.firstElementChild;
-	if (node) container.appendChild(node);
+	// 用 DOMParser 解析本文件内的常量 SVG(不接触用户数据),不走 innerHTML
+	const parsed = new DOMParser().parseFromString(svgSource, "image/svg+xml").documentElement;
+	if (parsed.nodeName.toLowerCase() !== "svg") return;
+	container.appendChild(container.doc.importNode(parsed, true));
 }

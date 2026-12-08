@@ -1,6 +1,6 @@
 {
   "name": "read-lens",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "ReadLens — read English in Obsidian with a selection card: key vocabulary (offline ECDICT), context-aware sentence analysis (LLM), and a Canvas vocabulary notebook.",
   "main": "main.js",
   "scripts": {
@@ -10,7 +10,8 @@
     "deploy": "node tools/deploy.mjs",
     "test": "node --test test/*.test.mjs",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "check": "npm run build && npm test && npm run lint"
   },
   "keywords": [
     "obsidian",

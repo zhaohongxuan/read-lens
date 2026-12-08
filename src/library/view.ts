@@ -87,6 +87,16 @@ export class LibraryView extends ItemView {
 		this.filterEl = this.toolbarEl.createDiv({ cls: "read-lens-library__filters" });
 
 		const right = this.toolbarEl.createDiv({ cls: "read-lens-library__actions" });
+
+		// 生词本:纯图标
+		const vocabBtn = right.createEl("button", {
+			cls: "read-lens-btn read-lens-library__iconbtn",
+			attr: { "aria-label": "生词本", title: "打开生词本" },
+		});
+		setIcon(vocabBtn.createSpan({ cls: "read-lens-btn__icon" }), "bookmark");
+		vocabBtn.addEventListener("click", () => {
+			void this.plugin.activateVocabView();
+		});
 		// 排序:纯图标按钮,点击在「加入时间 / 词数 / 标题」之间循环
 		const sortBtn = right.createEl("button", {
 			cls: "read-lens-btn read-lens-library__iconbtn",

@@ -116,10 +116,12 @@ async function main() {
 		for await (const line of rl2) {
 			const s = line.trim();
 			if (!s || s.startsWith(";")) continue;
-			// 格式: run -> ran,runs,running
+			// 格式: be/4109826 -> is,was,are,were  (原形/BNC 词次 -> 变形词)
 			const arrow = s.indexOf("->");
 			if (arrow < 0) continue;
-			const base = s.slice(0, arrow).trim().toLowerCase();
+			// 去掉 `/词次` 后缀:留着的话运行时查不到原形(dict.ts 也有兜底,这里是治本)
+			const base = s.slice(0, arrow).trim().toLowerCase().split("/")[0].trim();
+			if (!base) continue;
 			const forms = s.slice(arrow + 2).split(",");
 			for (const f of forms) {
 				const form = f.trim().toLowerCase();

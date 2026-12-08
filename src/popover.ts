@@ -143,7 +143,9 @@ export class Popover {
 		this.currentInfo = info;
 
 		this.render();
-		document.body.appendChild(el);
+		// 挂到当前活动窗口(弹出窗口里选词也能显示)
+		const doc = activeDocument;
+		doc.body.appendChild(el);
 		this.position(el, info.rect);
 		this.makeDraggable(el);
 		this.makeResizable(el);
@@ -447,20 +449,23 @@ export class Popover {
 		const onKey = (ev: KeyboardEvent) => {
 			if (ev.key === "Escape") this.close();
 		};
-		const timer = window.setTimeout(() => {
-			document.addEventListener("mousedown", onDocDown, true);
-			document.addEventListener("keydown", onKey, true);
+		// 监听浮卡所在窗口的 document(弹出窗口里打开时不是主窗口)
+		const doc = el.doc;
+		const win = el.win;
+		const timer = win.setTimeout(() => {
+			doc.addEventListener("mousedown", onDocDown, true);
+			doc.addEventListener("keydown", onKey, true);
 		}, 0);
 
 		const observer = new MutationObserver(() => {
 			if (!el.isConnected) {
-				window.clearTimeout(timer);
-				document.removeEventListener("mousedown", onDocDown, true);
-				document.removeEventListener("keydown", onKey, true);
+				win.clearTimeout(timer);
+				doc.removeEventListener("mousedown", onDocDown, true);
+				doc.removeEventListener("keydown", onKey, true);
 				observer.disconnect();
 			}
 		});
-		observer.observe(document.body, { childList: true });
+		observer.observe(doc.body, { childList: true });
 	}
 }
 
@@ -469,12 +474,10 @@ export class Popover {
  * 源码来自本文件内的常量,不含外部输入。
  */
 function appendSvg(container: HTMLElement, svgSource: string): void {
-	const tpl = createEl("template");
-	// template.innerHTML 只解析本文件内的常量 SVG,不接触用户数据
-	// eslint-disable-next-line no-unsanitized/property -- 解析本文件内的常量 SVG,不接触用户数据
-	tpl.innerHTML = svgSource;
-	const node = tpl.content.firstElementChild;
-	if (node) container.appendChild(node);
+	// 用 DOMParser 解析本文件内的常量 SVG(不接触用户数据),不走 innerHTML
+	const parsed = new DOMParser().parseFromString(svgSource, "image/svg+xml").documentElement;
+	if (parsed.nodeName.toLowerCase() !== "svg") return;
+	container.appendChild(container.doc.importNode(parsed, true));
 }
 
 /** 容器里只放一个图标。 */

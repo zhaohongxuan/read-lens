@@ -9,19 +9,27 @@ import {
 	FuzzySuggestModal,
 	normalizePath,
 	requestUrl,
+	requireApiVersion,
 	WorkspaceLeaf,
+	ItemView,
 } from "obsidian";
 import {
 	ReadLensSettings,
 	DEFAULT_SETTINGS,
 	ReadLensSettingTab,
+	SELECTION_SETTLE_MS,
+	CONTEXT_SENTENCES_BEFORE,
+	CONTEXT_SENTENCES_AFTER,
+	ARTICLE_CHUNK_WORDS,
+	FALLBACK_MIN_LEVEL,
+	REMOVED_SETTING_KEYS,
 } from "./settings";
 import { readSelection, type SelectionInfo } from "./selection";
 import { TriggerIcon } from "./trigger-icon";
 import { Popover, type PopoverContent, type VocabItem } from "./popover";
 import { LLMClient, LLMError } from "./llm";
 import { buildSystemPrompt, buildUserPrompt, parseAnalysis } from "./prompt";
-import { Dictionary, type DictEntry } from "./dict";
+import { Dictionary, addCoreRows, type DictEntry, type ShardData } from "./dict";
 import { pickKeyWords, mergeTerms } from "./tokenize";
 import { ReadLensView, VIEW_TYPE_READLENS } from "./view";
 import { ArticleView, VIEW_TYPE_ARTICLE } from "./article/view";
@@ -45,20 +53,42 @@ import {
 } from "./library/index";
 import { extractMeta } from "./library/meta";
 import { pickCover } from "./library/cover";
-import {
-	masteredWordsFromCanvas,
-	addMasteredToDoc,
-	removeMasteredFromDoc,
-} from "./library/mastered";
 import { LibraryView, VIEW_TYPE_LIBRARY } from "./library/view";
+import { VocabView, VIEW_TYPE_VOCAB } from "./vocab/view";
+import {
+	entriesFromDoc,
+	cardTextWithMeta,
+	bookWords,
+	masteredWords,
+	mergeMasteredIntoBook,
+	withStage,
+	withTags,
+	type VocabEntry,
+	type VocabStage,
+} from "./vocab/book";
+import { findSentenceInSentences, sentencesFromMarkdown } from "./vocab/context";
+import { buildExamRanks, dropInflectedForms, isProperNameGloss, type ExamRanks, type RankedWord } from "./vocab/level";
+import { VocabLevelModal } from "./vocab/level-modal";
 import {
 	chunkMarkdown,
 	countArticleWords,
 	hashText,
+	normalizeToParagraphs,
 	type Chunk,
 } from "./article/chunk";
 import { analyzeChunks } from "./article/runner";
 import { collectWeakVocab } from "./article/vocab";
+import {
+	buildSentenceSystemPrompt,
+	buildSentenceUserPrompt,
+	buildSummarySystemPrompt,
+	buildSummaryUserPrompt,
+	parseSentenceAnalysis,
+	parseSummary,
+	type ArticleSummaryContent,
+	type SentenceAnalysis,
+	type SentenceContext,
+} from "./article/prompt";
 import {
 	parseStore,
 	serializeStore,
@@ -68,11 +98,15 @@ import {
 } from "./article/store";
 import {
 	addCardsToDoc,
-	existingWords,
 	parseCanvas,
+	removeWordsFromDoc,
+	setCardText,
 	type CanvasDoc,
 	type VocabCard,
 } from "./canvas";
+
+/** 旧版「已掌握词汇」Canvas 的默认路径(只用于一次性迁移)。 */
+const LEGACY_MASTERED_PATH = "已掌握词汇.canvas";
 
 export default class ReadLensPlugin extends Plugin {
 	settings!: ReadLensSettings;
@@ -88,6 +122,10 @@ export default class ReadLensPlugin extends Plugin {
 	private gen = 0;
 	/** 最近一次有效的选区信息,供点图标时使用(点击可能清空选区)。 */
 	private lastSelection: SelectionInfo | null = null;
+	/** 词频名次表缓存(词汇水平面板用) */
+	private freqList: RankedWord[] | null = null;
+	/** 考试词表名次分布缓存(词汇水平面板用) */
+	private examRanks: ExamRanks | null = null;
 
 	onload(): void {
 		void this.init();
@@ -112,6 +150,12 @@ export default class ReadLensPlugin extends Plugin {
 		this.registerView(
 			VIEW_TYPE_LIBRARY,
 			(leaf) => new LibraryView(leaf, this)
+		);
+
+		// 生词本视图(表格管理 Canvas 生词本)
+		this.registerView(
+			VIEW_TYPE_VOCAB,
+			(leaf) => new VocabView(leaf, this)
 		);
 
 		this.llm = new LLMClient(
@@ -162,7 +206,8 @@ export default class ReadLensPlugin extends Plugin {
 		// 词典:从插件目录的 dict/ 读分片
 		this.dict = new Dictionary(
 			async (shard) => this.readJson(`dict/${shard}.json`),
-			async () => this.readJson(`dict/_lemma.json`)
+			async () => this.readJson(`dict/_lemma.json`),
+			() => this.loadCoreIndex()
 		);
 
 		this.popover = new Popover({
@@ -193,19 +238,11 @@ export default class ReadLensPlugin extends Plugin {
 			},
 		});
 
-		// 监听选区变化:去抖后决定显示/隐藏小图标
-		this.registerDomEvent(document, "selectionchange", () => {
-			this.onSelectionChange();
-		});
-		// 点击别处 / 滚动时收起小图标
-		this.registerDomEvent(document, "mousedown", (ev) => {
-			const t = ev.target as Node;
-			if (this.icon.visible && !this.iconElContains(t)) {
-				// 点击浮卡外部由 Popover 自己处理;这里只管小图标
-				if (!this.popover.isOpen) this.icon.hide();
-			}
-		});
-		this.registerDomEvent(window, "scroll", () => this.icon.hide(), true);
+		// 选区监听:主窗口 + 每个弹出窗口各注册一份(弹出窗口里选词也能出小图标)
+		this.registerSelectionListeners(activeWindow);
+		this.registerEvent(
+			this.app.workspace.on("window-open", (_win, w) => this.registerSelectionListeners(w))
+		);
 
 		this.addCommand({
 			id: "diagnose-network",
@@ -336,17 +373,29 @@ export default class ReadLensPlugin extends Plugin {
 		});
 
 		this.addCommand({
+			id: "set-vocab-level",
+			name: "设置词汇水平",
+			icon: "gauge",
+			callback: () => {
+				this.openVocabLevelModal();
+			},
+		});
+
+		this.addCommand({
+			id: "open-vocab-book",
+			name: "打开生词本",
+			icon: "bookmark",
+			callback: () => {
+				void this.activateVocabView();
+			},
+		});
+
+		this.addCommand({
 			id: "open-vocab-canvas",
 			name: "打开生词本 Canvas",
 			icon: "layout-dashboard",
 			callback: async () => {
-				const path = normalizePath(this.settings.canvasPath || "生词本.canvas");
-				const file = this.app.vault.getAbstractFileByPath(path);
-				if (file instanceof TFile) {
-					await this.app.workspace.getLeaf(true).openFile(file);
-				} else {
-					new Notice(`生词本还不存在:${path}(先给某个词点 [+] 即可创建)`);
-				}
+				await this.openVocabCanvas();
 			},
 		});
 
@@ -374,6 +423,9 @@ export default class ReadLensPlugin extends Plugin {
 		this.addRibbonIcon("library", "ReadLens 阅读库", () => {
 			void this.activateLibraryView(true);
 		});
+		this.addRibbonIcon("bookmark", "ReadLens 生词本", () => {
+			void this.activateVocabView();
+		});
 
 		// 文件列表右键:加入阅读库
 		this.registerEvent(
@@ -395,10 +447,15 @@ export default class ReadLensPlugin extends Plugin {
 
 		this.addSettingTab(new ReadLensSettingTab(this.app, this));
 
-		// 首次启动:词典不存在则自动下载(可在设置里关掉)
-		if (this.settings.autoDownloadDict) {
-			void this.downloadDictionary(false);
-		}
+		// 等 Obsidian 布局就绪后再碰词典,不拖慢启动:
+		// 1) 首次启动词典不存在则自动下载(可在设置里关掉);2) 建核心索引(只在首次 / 词典变更后建一次)
+		this.app.workspace.onLayoutReady(() => {
+			void (async () => {
+				await this.migrateMasteredCanvas().catch(() => undefined);
+				if (this.settings.autoDownloadDict) await this.downloadDictionary(false);
+				await this.ensureCoreIndex();
+			})();
+		});
 	}
 
 	onunload() {
@@ -424,11 +481,32 @@ export default class ReadLensPlugin extends Plugin {
 			}
 			this.lastSelection = info;
 			this.icon.show(info.rect);
-		}, this.settings.selectionSettleMs);
+		}, SELECTION_SETTLE_MS);
+	}
+
+	/**
+	 * 在某个窗口上监听选区变化 / 点击 / 滚动。
+	 * registerDomEvent 会在插件卸载时自动解绑;窗口关闭时 DOM 随之销毁,监听也一起没了。
+	 */
+	private registerSelectionListeners(win: Window): void {
+		const doc = win.document;
+		// 选区变化:去抖后决定显示/隐藏小图标
+		this.registerDomEvent(doc, "selectionchange", () => {
+			this.onSelectionChange();
+		});
+		// 点击别处 / 滚动时收起小图标
+		this.registerDomEvent(doc, "mousedown", (ev) => {
+			const t = ev.target as Node;
+			if (this.icon.visible && !this.iconElContains(t)) {
+				// 点击浮卡外部由 Popover 自己处理;这里只管小图标
+				if (!this.popover.isOpen) this.icon.hide();
+			}
+		});
+		this.registerDomEvent(win, "scroll", () => this.icon.hide(), true);
 	}
 
 	private iconElContains(node: Node): boolean {
-		const el = document.querySelector(".read-lens-trigger");
+		const el = activeDocument.querySelector(".read-lens-trigger");
 		return !!el && el.contains(node);
 	}
 
@@ -450,9 +528,28 @@ export default class ReadLensPlugin extends Plugin {
 
 	/** 读取选区并附上来源笔记(用于生词本关联)。 */
 	private readSelectionWithSource(): SelectionInfo | null {
-		const info = readSelection(this.settings.contextBefore, this.settings.contextAfter);
+		const info = readSelection(CONTEXT_SENTENCES_BEFORE, CONTEXT_SENTENCES_AFTER);
 		if (info) info.sourceFile = this.app.workspace.getActiveFile()?.basename;
 		return info;
+	}
+
+	/**
+	 * 取出 leaf 上的真实视图。
+	 * Obsidian 1.7+ 启动时恢复的标签页是「延迟加载」的,leaf.view 只是占位的 DeferredView
+	 * (没有 refresh 等方法,直接调用会抛 TypeError)。先 loadIfDeferred() 再按类型校验;
+	 * 旧版本没有该方法,特性检测即可(minAppVersion 仍是 1.4.0)。
+	 * 同时把已存在的 leaf 切到前台(revealLeaf 同样做特性检测)。
+	 */
+	private async resolveLeafView<T extends ItemView>(
+		leaf: WorkspaceLeaf | null,
+		ctor: new (...args: never[]) => T
+	): Promise<T | null> {
+		if (!leaf) return null;
+		const deferred = leaf as WorkspaceLeaf & { loadIfDeferred?: () => Promise<void> };
+		if (typeof deferred.loadIfDeferred === "function") await deferred.loadIfDeferred();
+		const ws = this.app.workspace as { revealLeaf?: (l: WorkspaceLeaf) => Promise<void> | void };
+		if (typeof ws.revealLeaf === "function") await ws.revealLeaf(leaf);
+		return leaf.view instanceof ctor ? leaf.view : null;
 	}
 
 	/** 打开(或聚焦)侧边栏视图。 */
@@ -467,8 +564,7 @@ export default class ReadLensPlugin extends Plugin {
 			if (!leaf) return null;
 			await leaf.setViewState({ type: VIEW_TYPE_READLENS, active: true });
 		}
-		// 注:不用 workspace.revealLeaf()(需要 1.7.2),setViewState({active:true}) 已能激活
-		return (leaf?.view as ReadLensView) ?? null;
+		return this.resolveLeafView(leaf, ReadLensView);
 	}
 
 	/** 从当前选区分析到侧边栏。 */
@@ -606,6 +702,12 @@ export default class ReadLensPlugin extends Plugin {
 			: await ensureDict(host, (m) => notify(m, 3000));
 
 		if (r.ok) {
+			if (!r.alreadyInstalled) {
+				this.dict.resetCore();
+				this.freqList = null;
+				this.examRanks = null;
+				void this.ensureCoreIndex();
+			}
 			notify(
 				r.alreadyInstalled
 					? "离线词典已就绪"
@@ -623,76 +725,94 @@ export default class ReadLensPlugin extends Plugin {
 	// ------------------------------------------------------------------ 阅读库
 
 	// ------------------------------------------------------------------ 已掌握词汇
+	//
+	// 已掌握 = 生词本里阶段为 mastered 的词(以前是单独的「已掌握词汇」Canvas,已合并)。
 
-	private masteredPath(): string {
-		return normalizePath(this.settings.masteredPath || "已掌握词汇.canvas");
-	}
-
-	/** 读取已掌握词汇表(Canvas;不存在返回空集合)。 */
+	/** 已掌握的词(小写):精读不出卡片、不做弱高亮。 */
 	async loadMastered(): Promise<Set<string>> {
-		const adapter = this.app.vault.adapter;
-		const path = this.masteredPath();
-		try {
-			if (!(await adapter.exists(path))) return new Set();
-			return masteredWordsFromCanvas(await adapter.read(path));
-		} catch {
-			return new Set();
-		}
+		const r = await this.loadVocabEntries();
+		return masteredWords(r.entries);
 	}
 
-	/** 把一个词加入已掌握词汇表(带词典释义,生成卡片)。 */
+	/**
+	 * 把一个词标为已掌握:生词本里有就改阶段,没有就带词典释义新建一张已掌握卡片。
+	 */
 	async addMasteredWord(word: string): Promise<void> {
 		const w = word.trim().toLowerCase();
 		if (!w) return;
-		const adapter = this.app.vault.adapter;
-		const path = this.masteredPath();
-		const raw = (await adapter.exists(path)) ? await adapter.read(path) : "";
-		const doc = parseCanvas(raw);
-
-		// 查词典,让卡片带上音标/释义
+		const entries = (await this.loadVocabEntries()).entries;
+		if (entries.some((e) => e.word.toLowerCase() === w)) {
+			await this.setVocabStage([w], "mastered");
+			return;
+		}
 		const entry = await this.lookupWord(w);
-		const r = addMasteredToDoc(doc, {
-			word: w,
-			phonetic: entry?.phonetic,
-			pos: entry?.tag,
-			meaning: entry?.translation,
-		});
-		if (!r.added) return;
+		await this.addWordsToCanvas(
+			// 释义(translation)本身已带词性前缀;tag 是考试标签,不能写进词性位
+			[{ word: w, phonetic: entry?.phonetic, meaning: entry?.translation }],
+			"mastered"
+		);
+	}
 
+	/**
+	 * 一次性迁移:把旧版「已掌握词汇」Canvas 合并进生词本(阶段 mastered),成功后删除旧文件。
+	 * 旧文件不存在或已迁移过就什么都不做。
+	 */
+	private async migrateMasteredCanvas(): Promise<void> {
+		const legacy = (this.settings as unknown as { masteredPath?: string }).masteredPath;
+		const oldPath = normalizePath(legacy || LEGACY_MASTERED_PATH);
+		const adapter = this.app.vault.adapter;
+		if (oldPath === this.vocabCanvasPath() || !(await adapter.exists(oldPath))) {
+			await this.forgetLegacyMasteredPath();
+			return;
+		}
+		const raw = await adapter.read(oldPath);
+		const masteredDoc = parseCanvas(raw);
+		// 文件有内容却一张卡都解析不出来:多半是损坏或被手改过,不合并也不删,留给用户处理
+		if (masteredDoc.nodes.length === 0 && raw.trim() && !/"nodes"\s*:\s*\[\s*\]/.test(raw)) return;
+		const path = this.vocabCanvasPath();
+		const file = this.app.vault.getAbstractFileByPath(path);
+		let added = 0;
+		let updated = 0;
+		if (file instanceof TFile) {
+			await this.app.vault.process(file, (raw) => {
+				const r = mergeMasteredIntoBook(parseCanvas(raw), masteredDoc);
+				added = r.added;
+				updated = r.updated;
+				return JSON.stringify(r.doc, null, 2);
+			});
+		} else {
+			const r = mergeMasteredIntoBook({ nodes: [], edges: [] }, masteredDoc);
+			added = r.added;
+			await this.writeNewCanvas(path, r.doc);
+		}
+		// 合并写盘成功后才删旧文件(用 Obsidian 的回收站,和用户手动删除一致)
+		const oldFile = this.app.vault.getAbstractFileByPath(oldPath);
+		if (oldFile instanceof TFile) {
+			// trashFile 需要 1.6.6(按用户的「删除文件」偏好处理);更老的版本用系统回收站
+			if (requireApiVersion("1.6.6")) await this.app.fileManager.trashFile(oldFile);
+			else await this.app.vault.trash(oldFile, true);
+		}
+		await this.forgetLegacyMasteredPath();
+		if (added + updated > 0) {
+			new Notice(`ReadLens:已把「已掌握词汇」合并进生词本(${added + updated} 个词,状态为已掌握)`, 8000);
+		}
+	}
+
+	private async forgetLegacyMasteredPath(): Promise<void> {
+		const s = this.settings as unknown as Record<string, unknown>;
+		if ("masteredPath" in s) {
+			delete s.masteredPath;
+			await this.saveSettings();
+		}
+	}
+
+	/** 新建一个 Canvas 文件(自动建目录)。 */
+	private async writeNewCanvas(path: string, doc: CanvasDoc): Promise<void> {
 		const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-		if (dir && !(await adapter.exists(dir))) {
+		if (dir && !(await this.app.vault.adapter.exists(dir))) {
 			await this.app.vault.createFolder(dir).catch(() => undefined);
 		}
-		await adapter.write(path, JSON.stringify(r.doc, null, 2));
-	}
-
-	/** 从已掌握词汇表移除一个词。 */
-	async removeMasteredWord(word: string): Promise<void> {
-		const adapter = this.app.vault.adapter;
-		const path = this.masteredPath();
-		if (!(await adapter.exists(path))) return;
-		const doc = parseCanvas(await adapter.read(path));
-		const next = removeMasteredFromDoc(doc, word);
-		await adapter.write(path, JSON.stringify(next, null, 2));
-	}
-
-	/** 打开已掌握词汇表 Canvas(不存在则先建一个空表)。 */
-	async openMasteredNote(): Promise<void> {
-		const path = this.masteredPath();
-		const adapter = this.app.vault.adapter;
-		if (!(await adapter.exists(path))) {
-			const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-			if (dir && !(await adapter.exists(dir))) {
-				await this.app.vault.createFolder(dir).catch(() => undefined);
-			}
-			await adapter.write(path, JSON.stringify({ nodes: [], edges: [] }, null, 2));
-		}
-		const file = this.app.vault.getAbstractFileByPath(path);
-		if (file instanceof TFile) {
-			await this.app.workspace.getLeaf(true).openFile(file);
-		} else {
-			new Notice(`ReadLens:无法打开 ${path}`);
-		}
+		await this.app.vault.adapter.write(path, JSON.stringify(doc, null, 2));
 	}
 
 	/** 读取阅读库清单;不存在或损坏返回空清单。 */
@@ -786,7 +906,7 @@ export default class ReadLensPlugin extends Plugin {
 			if (!leaf) return null;
 			await leaf.setViewState({ type: VIEW_TYPE_LIBRARY, active: true });
 		}
-		const view = (leaf?.view as LibraryView) ?? null;
+		const view = await this.resolveLeafView(leaf, LibraryView);
 		await view?.refresh();
 		return view;
 	}
@@ -802,7 +922,7 @@ export default class ReadLensPlugin extends Plugin {
 			leaf = workspace.getLeaf("tab");
 			await leaf.setViewState({ type: VIEW_TYPE_ARTICLE, active: true });
 		}
-		return (leaf.view as ArticleView) ?? null;
+		return this.resolveLeafView(leaf, ArticleView);
 	}
 
 	/** 打开当前笔记的精读视图;analyze=true 时立刻开始分析。 */
@@ -820,12 +940,15 @@ export default class ReadLensPlugin extends Plugin {
 
 	/** 规划分块(视图层用它显示进度总数)。 */
 	planChunks(md: string): Chunk[] {
-		return chunkMarkdown(md, this.settings.articleChunkWords ?? 900);
+		return chunkMarkdown(md, ARTICLE_CHUNK_WORDS);
 	}
 
 	/**
 	 * 对外:分析已规划好的分块(并发 LLM + 本地词典补充)。
 	 * 每块完成立刻回调,视图层可流式渲染。
+	 *
+	 * 挑重点词时会带上「词汇水平」约束:system prompt 里告诉模型用户已掌握哪些常见词,
+	 * user prompt 里附上本块超出用户水平的候选生词(本地词典算,不花 token)。
 	 */
 	async analyzeArticle(
 		chunks: Chunk[],
@@ -834,15 +957,27 @@ export default class ReadLensPlugin extends Plugin {
 			onChunkDone?: (i: number, r: ChunkResult) => void;
 			onChunkError?: (i: number, msg: string) => void;
 		},
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		vocabOnly = false
 	): Promise<ChunkResult[]> {
+		const level = this.settings.vocabLevel ?? 4000;
 		return analyzeChunks(
 			chunks,
 			{
 				chat: (system, user, opts) => this.llm.chat(system, user, opts),
 				model: this.settings.llmModel,
 				concurrency: this.settings.articleConcurrency ?? 2,
-				maxTokens: 2500,
+				maxTokens: vocabOnly ? 1200 : 2500,
+				vocabLevel: level,
+				vocabOnly,
+				candidatesFor: async (c) => {
+					const items = await collectWeakVocab(c.text, this.coreDict, {
+						minLevel: FALLBACK_MIN_LEVEL,
+						minRank: level,
+						limit: 40,
+					});
+					return items.map((i) => i.word);
+				},
 			},
 			{
 				onChunkStart: cb.onChunkStart,
@@ -859,19 +994,126 @@ export default class ReadLensPlugin extends Plugin {
 	 * 对外:收集全文里值得弱高亮的词(本地词典 + 难度过滤,不调 LLM)。
 	 */
 	async collectWeakWords(plainText: string) {
-		return collectWeakVocab(plainText, this.dict, {
-			minLevel: this.settings.articleWeakMinLevel ?? 3,
+		return collectWeakVocab(plainText, this.coreDict, {
+			minLevel: FALLBACK_MIN_LEVEL,
+			minRank: this.settings.vocabLevel ?? 4000,
 			limit: 800,
 		});
 	}
 
-	/** 对外:查一个词的词典条目(文章视图手动添加词时用)。 */
-	async lookupWord(word: string): Promise<DictEntry | null> {
+	/** 只查核心索引的词典视图:批量判断难度 / 词频名次时用,不加载大分片。 */
+	private get coreDict(): { lookupMany(words: string[]): Promise<DictEntry[]> } {
+		return { lookupMany: (words) => this.dict.lookupMany(words, { coreOnly: true }) };
+	}
+
+	/**
+	 * 对外:查一个词的词典条目。
+	 * @param rankOnly 只关心词频名次 / 难度(生词本排名、词汇水平面板):只查核心索引,更快
+	 */
+	async lookupWord(word: string, rankOnly = false): Promise<DictEntry | null> {
 		try {
-			return await this.dict.lookup(word.trim());
+			return await this.dict.lookup(word.trim(), { coreOnly: rankOnly });
 		} catch {
 			return null;
 		}
+	}
+
+	// ------------------------------------------------------------------ 词典核心索引
+	//
+	// 词典 77 万词条分在 27 个 1~5MB 的分片里;在 Obsidian 里读一片 + JSON.parse 要 0.2~0.5 秒,
+	// 一篇文章的弱高亮要碰到几乎所有分片,启动时(精读视图 + 生词本一起恢复)要等 7 秒以上。
+	// 但真正影响难度判断的只有「有词频或有考试标签」的约 4.8 万词(3.3MB)。
+	// 这里把它们抽成一个核心索引 dict/_core.json,只在首次 / 词典变更后建一次;
+	// 之后批量查难度只读这一个文件,分片只在需要完整释义时按需加载。
+
+	private corePath = "dict/_core.json";
+	private coreBuilding: Promise<void> | null = null;
+
+	private async dictCount(): Promise<number> {
+		const meta = await this.readJson<{ count?: number }>("dict/_meta.json");
+		return typeof meta?.count === "number" ? meta.count : -1;
+	}
+
+	/** 读核心索引;不存在或与当前词典不匹配时返回 null(查词退回分片)。 */
+	private async loadCoreIndex(): Promise<ShardData | null> {
+		const core = await this.readJson<{ version?: number; dictCount?: number; entries?: ShardData }>(this.corePath);
+		if (!core || core.version !== 1 || !core.entries) return null;
+		if (core.dictCount !== (await this.dictCount())) return null;
+		return core.entries;
+	}
+
+	/** 核心索引不存在 / 过期时,逐片扫描重建(后台进行,不阻塞查词)。 */
+	ensureCoreIndex(): Promise<void> {
+		if (!this.coreBuilding) {
+			this.coreBuilding = this.buildCoreIndex().finally(() => {
+				this.coreBuilding = null;
+			});
+		}
+		return this.coreBuilding;
+	}
+
+	private async buildCoreIndex(): Promise<void> {
+		const count = await this.dictCount();
+		if (count < 0) return; // 词典还没装
+		if (await this.loadCoreIndex()) return;
+		const entries: ShardData = {};
+		for (const key of [..."abcdefghijklmnopqrstuvwxyz".split(""), "_other"]) {
+			const shard = await this.readJson<ShardData>(`dict/${key}.json`);
+			if (shard) addCoreRows(entries, shard);
+			// 让出主线程,避免长时间卡住界面
+			await new Promise((r) => window.setTimeout(r, 0));
+		}
+		const base = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/read-lens`;
+		try {
+			await this.app.vault.adapter.write(
+				`${base}/${this.corePath}`,
+				JSON.stringify({ version: 1, dictCount: count, entries })
+			);
+		} catch {
+			return; // 写不了就继续用分片
+		}
+		this.dict.resetCore();
+	}
+
+	/**
+	 * 对外:分析文章里选中的一句话(精读视图「手动添加句子分析」用)。
+	 * 只调 LLM,不查词典;失败抛 LLMError,由视图层提示。
+	 */
+	async analyzeSentenceForCard(
+		sentence: string,
+		ctx?: SentenceContext
+	): Promise<SentenceAnalysis> {
+		if (!this.llm.available) {
+			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
+		}
+		const raw = await this.llm.chat(
+			buildSentenceSystemPrompt(),
+			buildSentenceUserPrompt(sentence, ctx),
+			{ maxTokens: 900 }
+		);
+		const parsed = parseSentenceAnalysis(raw);
+		if (!parsed || !parsed.explain.trim()) {
+			throw new LLMError("模型没有返回可用的讲解");
+		}
+		return parsed;
+	}
+
+	/**
+	 * 对外:生成全文摘要(精读视图右栏顶部的摘要卡片用)。
+	 * 只调 LLM;超长文章只送前 SUMMARY_MAX_WORDS 词。失败抛 LLMError。
+	 */
+	async summarizeArticle(markdown: string, signal?: AbortSignal): Promise<ArticleSummaryContent> {
+		if (!this.llm.available) {
+			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
+		}
+		const raw = await this.llm.chat(
+			buildSummarySystemPrompt(),
+			buildSummaryUserPrompt(normalizeToParagraphs(markdown)),
+			{ maxTokens: 800, signal }
+		);
+		const parsed = parseSummary(raw);
+		if (!parsed) throw new LLMError("模型没有返回可用的摘要");
+		return parsed;
 	}
 
 	/**
@@ -879,27 +1121,21 @@ export default class ReadLensPlugin extends Plugin {
 	 * 卡片上的「已添加」状态以生词本为准 —— 否则重开文章后状态会丢。
 	 */
 	async getCanvasWords(): Promise<Set<string>> {
-		const path = normalizePath(this.settings.canvasPath || "生词本.canvas");
-		const adapter = this.app.vault.adapter;
-		try {
-			if (!(await adapter.exists(path))) return new Set();
-			return existingWords(parseCanvas(await adapter.read(path)));
-		} catch {
-			return new Set();
-		}
+		return bookWords((await this.loadVocabEntries()).entries);
 	}
 
 	/** 对外:把文章里的一个词加入 Canvas 生词本(带来源文章与原句)。 */
 	async addArticleWordToCanvas(
 		v: { word: string; phonetic?: string; meaning?: string; tag?: string; reason?: string },
-		sourcePath: string
+		sourcePath: string,
+		sentence?: string
 	): Promise<void> {
 		const n = await this.addWordsToCanvas([
 			{
 				word: v.word,
 				phonetic: v.phonetic,
-				pos: v.tag,
 				meaning: v.meaning ?? v.reason,
+				sentence: sentence?.trim() || undefined,
 				source: sourcePath.split("/").pop()?.replace(/\.md$/i, ""),
 			},
 		]);
@@ -971,16 +1207,21 @@ export default class ReadLensPlugin extends Plugin {
 			});
 	}
 
-	/** 本地挑重点词并查词典 -> 词汇条目(不依赖 LLM,总能出)。按 minWordLevel 过滤。 */
+	/** 本地挑重点词并查词典 -> 词汇条目(不依赖 LLM,总能出)。按「词汇水平」过滤,无词频名次的词退回 FALLBACK_MIN_LEVEL。 */
 	private async buildVocab(words: string[]): Promise<VocabItem[]> {
 		const entries: DictEntry[] = await this.dict.lookupMany(words);
-		const minLevel = this.settings.minWordLevel ?? 1;
+		const minLevel = FALLBACK_MIN_LEVEL;
+		const vocabLevel = this.settings.vocabLevel ?? 4000;
 		const seen = new Set<string>();
 		const items: VocabItem[] = [];
 		for (const e of entries) {
 			if (seen.has(e.word)) continue;
-			// 低于设定难度的词跳过(如入门词)
-			if (e.level < minLevel) continue;
+			// 有词频名次:名次 ≤ 词汇水平 = 已知;没有名次:按难度兜底
+			if (e.freq && e.freq > 0) {
+				if (e.freq <= vocabLevel) continue;
+			} else if (e.level < minLevel) {
+				continue;
+			}
 			seen.add(e.word);
 			items.push({
 				word: e.word,
@@ -1100,20 +1341,29 @@ export default class ReadLensPlugin extends Plugin {
 	}
 
 	/** 把词卡片写入 canvas 生词本,返回实际新增数量。 */
-	private async addWordsToCanvas(cards: VocabCard[]): Promise<number> {
-		const path = normalizePath(this.settings.canvasPath || "生词本.canvas");
+	private async addWordsToCanvas(cards: VocabCard[], stage?: VocabStage): Promise<number> {
+		const path = this.vocabCanvasPath();
 		const vault = this.app.vault;
 		const adapter = vault.adapter;
 		const file = vault.getAbstractFileByPath(path);
+
+		// 新词盖上加入时间(生词本视图按日期分组/排序要用)
+		const stamp = (doc: CanvasDoc, added: VocabCard[]): CanvasDoc => {
+			const at = new Date().toISOString();
+			let next = doc;
+			for (const c of added) {
+				next = setCardText(next, c.word, cardTextWithMeta(c, stage ? { at, stage } : { at })).doc;
+			}
+			return next;
+		};
 
 		// 情况一:canvas 文件已存在 -> 原子读改写
 		if (file instanceof TFile) {
 			let added = 0;
 			await vault.process(file, (raw) => {
-				const doc = parseCanvas(raw);
-				const r = addCardsToDoc(doc, cards);
+				const r = addCardsToDoc(parseCanvas(raw), cards);
 				added = r.added.length;
-				return JSON.stringify(r.doc, null, 2);
+				return JSON.stringify(stamp(r.doc, r.added), null, 2);
 			});
 			return added;
 		}
@@ -1121,12 +1371,350 @@ export default class ReadLensPlugin extends Plugin {
 		// 情况二:文件不存在 -> 确保目录 + 新建
 		const empty: CanvasDoc = { nodes: [], edges: [] };
 		const { doc, added } = addCardsToDoc(empty, cards);
-		const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-		if (dir && !(await adapter.exists(dir))) {
-			await vault.createFolder(dir).catch(() => undefined);
-		}
-		await adapter.write(path, JSON.stringify(doc, null, 2));
+		void adapter;
+		await this.writeNewCanvas(path, stamp(doc, added));
 		return added.length;
+	}
+
+	// ------------------------------------------------------------------ 生词本
+
+	/** 生词本 Canvas 路径。 */
+	vocabCanvasPath(): string {
+		return normalizePath(this.settings.canvasPath || DEFAULT_SETTINGS.canvasPath);
+	}
+
+	/**
+	 * 重命名当前生词本(用 Obsidian 的 fileManager,指向它的链接会一起更新)。
+	 * 文件还不存在时只改设置。返回新路径;目标已存在时抛错。
+	 */
+	async renameVocabCanvas(newName: string): Promise<string> {
+		let name = newName.trim().replace(/\\/g, "/");
+		if (!name) throw new Error("名称不能为空");
+		if (!/\.canvas$/i.test(name)) name += ".canvas";
+		const oldPath = this.vocabCanvasPath();
+		// 只给名字时放在原来的目录里
+		const dir = oldPath.includes("/") ? oldPath.slice(0, oldPath.lastIndexOf("/") + 1) : "";
+		const newPath = normalizePath(name.includes("/") ? name : dir + name);
+		if (newPath === oldPath) return oldPath;
+		if (await this.app.vault.adapter.exists(newPath)) throw new Error(`${newPath} 已存在`);
+		const file = this.app.vault.getAbstractFileByPath(oldPath);
+		if (file instanceof TFile) await this.app.fileManager.renameFile(file, newPath);
+		this.settings.canvasPath = newPath;
+		await this.saveSettings();
+		return newPath;
+	}
+
+	/** 关联到 vault 里已有的另一个 Canvas 作为生词本。 */
+	async linkVocabCanvas(path: string): Promise<void> {
+		this.settings.canvasPath = normalizePath(path);
+		await this.saveSettings();
+	}
+
+	/** vault 里所有 Canvas 文件(设置页「关联生词本」用)。 */
+	listCanvasFiles(): TFile[] {
+		return this.app.vault
+			.getFiles()
+			.filter((f) => f.extension === "canvas")
+			.sort((a, b) => a.path.localeCompare(b.path));
+	}
+
+	/** 打开生词本 Canvas(不存在则提示)。 */
+	async openVocabCanvas(): Promise<void> {
+		const path = this.vocabCanvasPath();
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (file instanceof TFile) {
+			await this.app.workspace.getLeaf(true).openFile(file);
+		} else {
+			new Notice(`生词本还不存在:${path}(先给某个词点 [+] 即可创建)`);
+		}
+	}
+
+	/** 打开(或聚焦)生词本视图。 */
+	async activateVocabView(): Promise<VocabView | null> {
+		const { workspace } = this.app;
+		const existing = workspace.getLeavesOfType(VIEW_TYPE_VOCAB);
+		let leaf: WorkspaceLeaf | null;
+		if (existing.length > 0) {
+			leaf = existing[0];
+		} else {
+			leaf = workspace.getLeaf("tab");
+			await leaf.setViewState({ type: VIEW_TYPE_VOCAB, active: true });
+		}
+		const view = await this.resolveLeafView(leaf, VocabView);
+		await view?.refresh();
+		return view;
+	}
+
+	/** 读出全部生词条目;Canvas 还不存在时 missing=true。 */
+	async loadVocabEntries(): Promise<{ entries: VocabEntry[]; missing: boolean }> {
+		const path = this.vocabCanvasPath();
+		const adapter = this.app.vault.adapter;
+		try {
+			if (!(await adapter.exists(path))) return { entries: [], missing: true };
+			return {
+				entries: entriesFromDoc(parseCanvas(await adapter.read(path))),
+				missing: false,
+			};
+		} catch {
+			return { entries: [], missing: false };
+		}
+	}
+
+	/** 原子读改写生词本 Canvas(文件不存在则什么都不做,返回 null)。 */
+	private async mutateVocabCanvas<T>(
+		fn: (doc: CanvasDoc) => { doc: CanvasDoc; result: T }
+	): Promise<T | null> {
+		const file = this.app.vault.getAbstractFileByPath(this.vocabCanvasPath());
+		if (!(file instanceof TFile)) return null;
+		let out: T | null = null;
+		await this.app.vault.process(file, (raw) => {
+			const r = fn(parseCanvas(raw));
+			out = r.result;
+			return JSON.stringify(r.doc, null, 2);
+		});
+		return out;
+	}
+
+	/** 从生词本删除若干词,返回实际删除数量。 */
+	async removeVocabWords(words: string[]): Promise<number> {
+		const n = await this.mutateVocabCanvas((doc) => {
+			const r = removeWordsFromDoc(doc, words);
+			return { doc: r.doc, result: r.removed.length };
+		});
+		return n ?? 0;
+	}
+
+	/** 改若干词的阶段(学习中 / 不学习),返回实际改动数量。 */
+	async setVocabStage(words: string[], stage: VocabStage): Promise<number> {
+		const keys = new Set(words.map((w) => w.trim().toLowerCase()).filter(Boolean));
+		if (keys.size === 0) return 0;
+		const n = await this.mutateVocabCanvas((doc) => {
+			let next = doc;
+			let count = 0;
+			for (const e of entriesFromDoc(doc)) {
+				if (!keys.has(e.word.toLowerCase())) continue;
+				next = setCardText(next, e.word, cardTextWithMeta(e, withStage(e.meta, stage))).doc;
+				count++;
+			}
+			return { doc: next, result: count };
+		});
+		return n ?? 0;
+	}
+
+	/** 给若干词追加标签,返回实际改动数量。 */
+	async addVocabTags(words: string[], tags: string[]): Promise<number> {
+		const keys = new Set(words.map((w) => w.trim().toLowerCase()).filter(Boolean));
+		if (keys.size === 0 || tags.length === 0) return 0;
+		const n = await this.mutateVocabCanvas((doc) => {
+			let next = doc;
+			let count = 0;
+			for (const e of entriesFromDoc(doc)) {
+				if (!keys.has(e.word.toLowerCase())) continue;
+				next = setCardText(next, e.word, cardTextWithMeta(e, withTags(e.meta, tags))).doc;
+				count++;
+			}
+			return { doc: next, result: count };
+		});
+		return n ?? 0;
+	}
+
+	/** 标记为已掌握(阶段改为 mastered,卡片留在生词本里)。 */
+	async masterVocabWords(words: string[]): Promise<number> {
+		return this.setVocabStage(words, "mastered");
+	}
+
+	/**
+	 * 给生词本里没有上下文的词补上原句:按来源笔记找到该词所在的那一句。
+	 * 返回补全数量与跳过数量(无来源 / 笔记找不到 / 笔记里没有这个词)。
+	 */
+	async fillVocabContexts(): Promise<{ filled: number; skipped: number }> {
+		const { entries, missing } = await this.loadVocabEntries();
+		if (missing) return { filled: 0, skipped: 0 };
+		const todo = entries.filter((e) => !e.sentence);
+		if (todo.length === 0) return { filled: 0, skipped: 0 };
+
+		const vault = this.app.vault;
+		const files = vault.getMarkdownFiles();
+		/** 来源 -> 句子数组(null 表示笔记找不到) */
+		const cache = new Map<string, string[] | null>();
+		const found = new Map<string, string>();
+		let skipped = 0;
+
+		for (const e of todo) {
+			const src = (e.source ?? "").trim();
+			if (!src) {
+				skipped++;
+				continue;
+			}
+			let sentences = cache.get(src);
+			if (sentences === undefined) {
+				sentences = null;
+				try {
+					const file =
+						files.find((f) => f.basename === src) ?? vault.getAbstractFileByPath(src);
+					if (file instanceof TFile) {
+						sentences = sentencesFromMarkdown(await vault.read(file));
+					}
+				} catch {
+					sentences = null;
+				}
+				cache.set(src, sentences);
+			}
+			if (!sentences) {
+				skipped++;
+				continue;
+			}
+			const sentence = findSentenceInSentences(sentences, e.word);
+			if (sentence) found.set(e.word.toLowerCase(), sentence);
+			else skipped++;
+		}
+
+		if (found.size > 0) {
+			await this.mutateVocabCanvas((doc) => {
+				let next = doc;
+				let count = 0;
+				for (const e of entriesFromDoc(doc)) {
+					const sentence = found.get(e.word.toLowerCase());
+					if (!sentence || e.sentence) continue;
+					next = setCardText(
+						next,
+						e.word,
+						cardTextWithMeta({ ...e, sentence }, e.meta)
+					).doc;
+					count++;
+				}
+				return { doc: next, result: count };
+			});
+		}
+		return { filled: found.size, skipped };
+	}
+
+	// ------------------------------------------------------------------ 词汇水平
+
+	/**
+	 * 词频名次表(按名次升序),来自 ECDICT 的 freq 字段。
+	 * 首次使用时扫一遍词典分片(只留 [词, 名次]),并缓存到 vault 的 .readlens/_freq.json,
+	 * 之后打开词汇水平面板就是瞬时的。词典词条数变了会自动重建。
+	 */
+	/**
+	 * 各考试词表(四级 / 六级 / 雅思…)的词频名次分布,词汇水平面板算「覆盖了多少考试词汇」用。
+	 * 来自核心索引(考试词都有标签,一定在核心索引里);核心索引没建好时现场建一次。
+	 */
+	async loadExamRanks(): Promise<ExamRanks> {
+		if (this.examRanks) return this.examRanks;
+		// 与查词共用 Dictionary 里已加载的核心索引,不再单独读一遍 4MB 文件
+		let core = await this.dict.coreEntries();
+		if (!core) {
+			await this.ensureCoreIndex();
+			core = await this.dict.coreEntries();
+		}
+		this.examRanks = buildExamRanks(core ?? {});
+		return this.examRanks;
+	}
+
+	async loadFreqList(): Promise<RankedWord[]> {
+		if (this.freqList) return this.freqList;
+		const adapter = this.app.vault.adapter;
+		const cachePath = ".readlens/_freq.json";
+
+		let dictCount = -1;
+		try {
+			const meta = await this.readJson<{ count?: number }>("dict/_meta.json");
+			if (typeof meta?.count === "number") dictCount = meta.count;
+		} catch {
+			/* 读不到就当作需要重建 */
+		}
+
+		// 1) 缓存可用就直接用
+		try {
+			if (await adapter.exists(cachePath)) {
+				const cached = JSON.parse(await adapter.read(cachePath)) as {
+					version?: number;
+					dictCount?: number;
+					entries?: [string, number][];
+				};
+				if (
+					cached?.version === 4 &&
+					cached.dictCount === dictCount &&
+					Array.isArray(cached.entries)
+				) {
+					this.freqList = cached.entries.map(([word, rank]) => ({ word, rank }));
+					return this.freqList;
+				}
+			}
+		} catch {
+			/* 缓存损坏 -> 重建 */
+		}
+
+		// 2) 扫分片重建
+		const raw: RankedWord[] = [];
+		const letters = "abcdefghijklmnopqrstuvwxyz".split("");
+		for (const key of [...letters, "_other"]) {
+			const shard = await this.readJson<Record<string, string[]>>(`dict/${key}.json`);
+			if (!shard) continue;
+			for (const [word, row] of Object.entries(shard)) {
+				const f = row?.[5] ? parseInt(row[5], 10) : 0;
+				// 名次表只用来挑「此等级的词汇」样例:只留有考试标签或柯林斯星级的词,
+				// 并去掉专名 —— 否则 smith、singh、mozambique 这类人名地名会混进来(踩过)
+				const curated = !!row[3] || parseInt(row[4] || "0", 10) > 0;
+				if (f > 0 && curated && !isProperNameGloss(row[1])) {
+					raw.push({ word: word.toLowerCase(), rank: f });
+				}
+			}
+		}
+		// 去掉变形词自己的名次(is=24648 / was=41040 这类离谱值),只留原形
+		const baseOf = new Map<string, string>();
+		try {
+			const lemmaRaw = await this.readJson<Record<string, string>>("dict/_lemma.json");
+			for (const [form, target] of Object.entries(lemmaRaw ?? {})) {
+				if (typeof target !== "string") continue;
+				const base = target.split("/")[0].trim().toLowerCase();
+				const f = form.toLowerCase();
+				if (base && base !== f) baseOf.set(f, base);
+			}
+		} catch {
+			/* 读不到 lemma 就不过滤 */
+		}
+		const list = dropInflectedForms(raw, baseOf).sort(
+			(a, b) => a.rank - b.rank || a.word.localeCompare(b.word)
+		);
+		this.freqList = list;
+
+		// 3) 写缓存(失败不影响使用)
+		try {
+			if (!(await adapter.exists(".readlens"))) {
+				await this.app.vault.createFolder(".readlens").catch(() => undefined);
+			}
+			await adapter.write(
+				cachePath,
+				JSON.stringify({
+					version: 4,
+					dictCount,
+					entries: list.map((w) => [w.word, w.rank]),
+				})
+			);
+		} catch {
+			/* 忽略 */
+		}
+		return list;
+	}
+
+	/** 打开「词汇水平」面板(设置页按钮 / 命令)。 */
+	openVocabLevelModal(onApplied?: () => void): void {
+		new VocabLevelModal(this, onApplied).open();
+	}
+
+	/** 重新应用所有已打开的精读视图的弱高亮(词汇水平变更后调用)。 */
+	async refreshArticleHighlights(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.applyWeakHighlight !== "function") continue;
+			try {
+				await view.applyWeakHighlight();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
 	}
 
 	// ------------------------------------------------------------------ 设置
@@ -1134,6 +1722,16 @@ export default class ReadLensPlugin extends Plugin {
 	async loadSettings() {
 		const loaded = await this.loadData();
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+		// 默认生词本名改成了 Vocabulary.canvas:没存过路径、但旧默认文件还在的用户,继续用旧文件
+		if (!loaded?.canvasPath) {
+			const old = normalizePath("生词本.canvas");
+			if (this.app.vault.getAbstractFileByPath(old) || (await this.app.vault.adapter.exists(old))) {
+				this.settings.canvasPath = old;
+			}
+		}
+		// 已移除的设置项:不再写回 data.json(masteredPath 留到迁移完成后再删,见 migrateMasteredCanvas)
+		const s = this.settings as unknown as Record<string, unknown>;
+		for (const k of REMOVED_SETTING_KEYS) delete s[k];
 
 		// 迁移:旧版本默认 sectionOrder 含 context 且顺序翻译在最后。若用户没开启 useContext,
 		// 且是小节顺序仍是旧默认,则切到新默认(翻译最前、去掉语境)。

@@ -1,0 +1,334 @@
+// 生词本的纯逻辑:从 Canvas 卡片文本里读回结构、读写元信息、搜索/筛选/排序/分组。
+// 不依赖 obsidian / DOM,可直接单测(存储仍然是 Canvas,见 src/canvas.ts)。
+//
+// 元信息(加入时间 / 阶段 / 标签)写在卡片文本末尾的一行隐藏注释里:
+//   %% rl:{"at":"2026-12-07T07:00:00.000Z","stage":"ignored","tags":["tech"]} %%
+// Obsidian 渲染 Markdown 时会隐藏 %%…%%,所以在 Canvas 里看不到,却能读回来;
+// 而且不依赖 Canvas 的 JSON 字段(那些字段 Obsidian 保存时可能丢掉)。
+
+import {
+	addCardsToDoc,
+	cardMarkdown,
+	parseCardMarkdown,
+	setCardText,
+	type CanvasDoc,
+	type VocabCard,
+} from "../canvas";
+
+/**
+ * 生词本里的阶段(刻意不做间隔重复:本插件是阅读助手,不是复习工具)。
+ *   learning 学习中(默认) / ignored 不学习 / mastered 已掌握
+ * 「已掌握」的词不出精读卡片、不做弱高亮;以前存在单独的「已掌握词汇」Canvas,现在合并为一个阶段。
+ */
+export type VocabStage = "learning" | "ignored" | "mastered";
+
+const STAGE_SET = new Set<string>(["learning", "ignored", "mastered"]);
+const isStage = (v: unknown): v is VocabStage => typeof v === "string" && STAGE_SET.has(v);
+
+export interface VocabMeta {
+	/** 加入时间(ISO) */
+	at?: string;
+	/** learning=学习中(默认);ignored=不学习;mastered=已掌握(「全部」里不显示) */
+	stage?: VocabStage;
+	tags?: string[];
+}
+
+export interface VocabEntry extends VocabCard {
+	meta: VocabMeta;
+	/** 所在 Canvas 节点 id */
+	nodeId: string;
+}
+
+const META_RE = /^\s*%%\s*rl:(\{.*\})\s*%%\s*$/;
+
+/** 标签归一化:去掉前导 #、首尾空白,空白与逗号换成连字符,统一小写(筛选时不区分大小写)。 */
+export function normalizeTag(tag: string): string {
+	return tag.trim().replace(/^#+/, "").replace(/[\s,]+/g, "-").toLowerCase();
+}
+
+/** 把元信息编码成一行隐藏注释。 */
+export function encodeMeta(meta: VocabMeta): string {
+	const clean: VocabMeta = {};
+	if (meta.at) clean.at = meta.at;
+	if (isStage(meta.stage)) clean.stage = meta.stage;
+	const tags = (meta.tags ?? []).map(normalizeTag).filter(Boolean);
+	if (tags.length > 0) clean.tags = Array.from(new Set(tags));
+	return `%% rl:${JSON.stringify(clean)} %%`;
+}
+
+/** 从卡片文本里读出元信息;没有或损坏返回空对象。 */
+export function decodeMeta(text: string): VocabMeta {
+	for (const line of text.split(/\r?\n/)) {
+		const m = line.match(META_RE);
+		if (!m) continue;
+		try {
+			const j = JSON.parse(m[1]) as Partial<VocabMeta> | null;
+			if (!j || typeof j !== "object") return {};
+			const meta: VocabMeta = {};
+			if (typeof j.at === "string" && j.at.trim()) meta.at = j.at;
+			if (isStage(j.stage)) meta.stage = j.stage;
+			if (Array.isArray(j.tags)) {
+				const tags = j.tags
+					.filter((t): t is string => typeof t === "string")
+					.map(normalizeTag)
+					.filter(Boolean);
+				if (tags.length > 0) meta.tags = Array.from(new Set(tags));
+			}
+			return meta;
+		} catch {
+			return {};
+		}
+	}
+	return {};
+}
+
+/** 元信息是否为空(空则不写那一行,保持旧卡片文本原样)。 */
+export function isEmptyMeta(meta: VocabMeta): boolean {
+	return !meta.at && !meta.stage && !(meta.tags && meta.tags.length > 0);
+}
+
+/** 卡片文本 = 正文 + 元信息行(有元信息才加)。 */
+export function cardTextWithMeta(card: VocabCard, meta: VocabMeta): string {
+	const body = cardMarkdown(card);
+	return isEmptyMeta(meta) ? body : `${body}\n\n${encodeMeta(meta)}`;
+}
+
+/** 从 Canvas 文档读出全部生词条目(认不出词形的节点跳过)。 */
+export function entriesFromDoc(doc: CanvasDoc): VocabEntry[] {
+	const out: VocabEntry[] = [];
+	for (const n of doc.nodes) {
+		if (n.type !== "text") continue;
+		const card = parseCardMarkdown(n.text);
+		if (!card) continue;
+		out.push({ ...card, meta: decodeMeta(n.text), nodeId: n.id });
+	}
+	return out;
+}
+
+/** 改阶段(返回新元信息,不原地改)。 */
+export function withStage(meta: VocabMeta, stage: VocabStage): VocabMeta {
+	return { ...meta, stage };
+}
+
+/** 追加标签(去重)。 */
+export function withTags(meta: VocabMeta, tags: string[]): VocabMeta {
+	const next = new Set((meta.tags ?? []).map(normalizeTag).filter(Boolean));
+	for (const t of tags) {
+		const n = normalizeTag(t);
+		if (n) next.add(n);
+	}
+	return { ...meta, tags: Array.from(next) };
+}
+
+/** 去掉一个标签。 */
+export function withoutTag(meta: VocabMeta, tag: string): VocabMeta {
+	const key = normalizeTag(tag);
+	const tags = (meta.tags ?? []).map(normalizeTag).filter((t) => t && t !== key);
+	return { ...meta, tags };
+}
+
+// ------------------------------------------------------------------ 查询
+
+export type VocabSort = "added" | "rank" | "word";
+
+export interface VocabQuery {
+	/** 关键词:匹配词形 / 释义 / 原句 / 来源 / 标签 */
+	q?: string;
+	/** all=全部(不含已掌握);否则按阶段筛 */
+	stage?: "all" | VocabStage;
+	/** 来源筛选:"all"=全部;""=无来源;否则精确匹配 */
+	source?: string;
+	/** 标签筛选(精确匹配) */
+	tag?: string;
+	sort?: VocabSort;
+	/** 词频名次(越小越常见);查不到返回 undefined */
+	rankOf?: (word: string) => number | undefined;
+}
+
+/** 搜索 + 筛选 + 排序。 */
+export function queryEntries(entries: VocabEntry[], query: VocabQuery = {}): VocabEntry[] {
+	const q = (query.q ?? "").trim().toLowerCase();
+	const stage = query.stage ?? "all";
+	const source = query.source ?? "all";
+	const tag = query.tag ? normalizeTag(query.tag) : "";
+
+	let out = entries.filter((e) => {
+		const st = e.meta.stage ?? "learning";
+		// 「全部」= 还在生词本里的词;已掌握的只在「已掌握」筛选下出现
+		if (stage === "all" ? st === "mastered" : st !== stage) return false;
+		if (source !== "all" && (e.source ?? "") !== source) return false;
+		if (tag && !(e.meta.tags ?? []).map(normalizeTag).includes(tag)) return false;
+		if (q) {
+			const hay = [
+				e.word,
+				e.meaning ?? "",
+				e.sentence ?? "",
+				e.source ?? "",
+				...(e.meta.tags ?? []),
+			]
+				.join(" ")
+				.toLowerCase();
+			if (!hay.includes(q)) return false;
+		}
+		return true;
+	});
+
+	const sort = query.sort ?? "added";
+	const rankOf = query.rankOf;
+	out = out.slice().sort((a, b) => {
+		if (sort === "word") return a.word.localeCompare(b.word);
+		if (sort === "rank") {
+			const ra = rankOf?.(a.word);
+			const rb = rankOf?.(b.word);
+			if (ra === undefined && rb === undefined) return a.word.localeCompare(b.word);
+			if (ra === undefined) return 1; // 查不到名次的排最后
+			if (rb === undefined) return -1;
+			return ra - rb || a.word.localeCompare(b.word);
+		}
+		// added:新的在前;没有时间的排最后
+		const ta = a.meta.at ?? "";
+		const tb = b.meta.at ?? "";
+		if (!ta && !tb) return a.word.localeCompare(b.word);
+		if (!ta) return 1;
+		if (!tb) return -1;
+		return tb.localeCompare(ta) || a.word.localeCompare(b.word);
+	});
+	return out;
+}
+
+/** 各阶段数量(默认阶段 learning 也算进去;all 不含已掌握)。 */
+export function countByStage(entries: VocabEntry[]): {
+	all: number;
+	learning: number;
+	ignored: number;
+	mastered: number;
+} {
+	let learning = 0;
+	let ignored = 0;
+	let mastered = 0;
+	for (const e of entries) {
+		const st = e.meta.stage ?? "learning";
+		if (st === "ignored") ignored++;
+		else if (st === "mastered") mastered++;
+		else learning++;
+	}
+	return { all: learning + ignored, learning, ignored, mastered };
+}
+
+/** 已掌握的词(小写):精读不出卡片、不做弱高亮。 */
+export function masteredWords(entries: VocabEntry[]): Set<string> {
+	const out = new Set<string>();
+	for (const e of entries) if (e.meta.stage === "mastered") out.add(e.word.toLowerCase());
+	return out;
+}
+
+/** 还算「在生词本里」的词(小写,不含已掌握):卡片上的「已添加」状态用。 */
+export function bookWords(entries: VocabEntry[]): Set<string> {
+	const out = new Set<string>();
+	for (const e of entries) if (e.meta.stage !== "mastered") out.add(e.word.toLowerCase());
+	return out;
+}
+
+/**
+ * 把旧版「已掌握词汇」Canvas 的词合并进生词本:
+ *   - 生词本里已有的词 -> 改为 mastered(保留原有卡片内容与时间、标签)
+ *   - 没有的词 -> 新建卡片,阶段 mastered
+ * 返回合并后的文档与新增 / 改阶段的数量。纯函数。
+ */
+export function mergeMasteredIntoBook(
+	book: CanvasDoc,
+	mastered: CanvasDoc
+): { doc: CanvasDoc; added: number; updated: number } {
+	const existing = new Map(entriesFromDoc(book).map((e) => [e.word.toLowerCase(), e]));
+	let doc = book;
+	let updated = 0;
+	const toAdd: VocabCard[] = [];
+	for (const m of entriesFromDoc(mastered)) {
+		const key = m.word.toLowerCase();
+		const cur = existing.get(key);
+		if (cur) {
+			if (cur.meta.stage === "mastered") continue;
+			doc = setCardText(doc, cur.word, cardTextWithMeta(cur, withStage(cur.meta, "mastered"))).doc;
+			updated++;
+		} else if (!toAdd.some((c) => c.word.toLowerCase() === key)) {
+			const { meta: _meta, nodeId: _id, ...card } = m;
+			toAdd.push(card);
+		}
+	}
+	const r = addCardsToDoc(doc, toAdd);
+	doc = r.doc;
+	for (const c of r.added) {
+		const orig = entriesFromDoc(mastered).find((m) => m.word.toLowerCase() === c.word.toLowerCase());
+		doc = setCardText(doc, c.word, cardTextWithMeta(c, withStage(orig?.meta ?? {}, "mastered"))).doc;
+	}
+	return { doc, added: r.added.length, updated };
+}
+
+/** 来源列表(按数量降序),含「无来源」一项。 */
+export function listSources(entries: VocabEntry[]): { source: string; count: number }[] {
+	const map = new Map<string, number>();
+	for (const e of entries) {
+		const s = e.source ?? "";
+		map.set(s, (map.get(s) ?? 0) + 1);
+	}
+	return Array.from(map.entries())
+		.map(([source, count]) => ({ source, count }))
+		.sort((a, b) => b.count - a.count || a.source.localeCompare(b.source));
+}
+
+/** 标签列表(按数量降序)。 */
+export function listTags(entries: VocabEntry[]): { tag: string; count: number }[] {
+	const map = new Map<string, number>();
+	for (const e of entries) {
+		for (const t of e.meta.tags ?? []) {
+			const n = normalizeTag(t);
+			if (n) map.set(n, (map.get(n) ?? 0) + 1);
+		}
+	}
+	return Array.from(map.entries())
+		.map(([tag, count]) => ({ tag, count }))
+		.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
+/** 按本地日期分组(YYYY-MM-DD);没有时间的归到空串组,并排在最后。 */
+export function groupByDay(entries: VocabEntry[]): { day: string; items: VocabEntry[] }[] {
+	const map = new Map<string, VocabEntry[]>();
+	for (const e of entries) {
+		const day = dayKey(e.meta.at);
+		const list = map.get(day);
+		if (list) list.push(e);
+		else map.set(day, [e]);
+	}
+	return Array.from(map.entries())
+		.map(([day, items]) => ({ day, items }))
+		.sort((a, b) => {
+			if (!a.day && !b.day) return 0;
+			if (!a.day) return 1;
+			if (!b.day) return -1;
+			return b.day.localeCompare(a.day);
+		});
+}
+
+/** ISO 时间 -> 本地日期键;无效/缺失返回空串。 */
+export function dayKey(at: string | undefined): string {
+	if (!at) return "";
+	const d = new Date(at);
+	if (Number.isNaN(d.getTime())) return "";
+	const y = d.getFullYear();
+	const m = String(d.getMonth() + 1).padStart(2, "0");
+	const day = String(d.getDate()).padStart(2, "0");
+	return `${y}-${m}-${day}`;
+}
+
+/** 分页(页码从 1 开始;越界自动夹到有效范围)。 */
+export function paginate<T>(
+	items: T[],
+	page: number,
+	size: number
+): { items: T[]; page: number; pages: number; total: number } {
+	const per = Math.max(1, Math.floor(size));
+	const total = items.length;
+	const pages = Math.max(1, Math.ceil(total / per));
+	const p = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+	return { items: items.slice((p - 1) * per, p * per), page: p, pages, total };
+}
