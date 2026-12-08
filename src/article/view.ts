@@ -952,7 +952,7 @@ export class ArticleView extends ItemView {
 	private buildIndex(): TextIndex {
 		const raw: { node: Text; text: string }[] = [];
 		const blockStarts = new Set<number>();
-		const walker = document.createTreeWalker(this.leftEl, NodeFilter.SHOW_TEXT);
+		const walker = this.leftEl.doc.createTreeWalker(this.leftEl, NodeFilter.SHOW_TEXT);
 		let lastBlock: Element | null = null;
 		let n: Node | null;
 		while ((n = walker.nextNode())) {
@@ -2302,7 +2302,7 @@ export class ArticleView extends ItemView {
 					const s0 = Math.max(0, Math.min(start, len));
 					const e0 = Math.max(s0, Math.min(end, len));
 					if (e0 <= s0) return false;
-					const r = document.createRange();
+					const r = (node.ownerDocument ?? activeDocument).createRange();
 					r.setStart(node, s0);
 					r.setEnd(node, e0);
 					const rect = r.getBoundingClientRect();

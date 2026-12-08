@@ -238,19 +238,11 @@ export default class ReadLensPlugin extends Plugin {
 			},
 		});
 
-		// 监听选区变化:去抖后决定显示/隐藏小图标
-		this.registerDomEvent(document, "selectionchange", () => {
-			this.onSelectionChange();
-		});
-		// 点击别处 / 滚动时收起小图标
-		this.registerDomEvent(document, "mousedown", (ev) => {
-			const t = ev.target as Node;
-			if (this.icon.visible && !this.iconElContains(t)) {
-				// 点击浮卡外部由 Popover 自己处理;这里只管小图标
-				if (!this.popover.isOpen) this.icon.hide();
-			}
-		});
-		this.registerDomEvent(window, "scroll", () => this.icon.hide(), true);
+		// 选区监听:主窗口 + 每个弹出窗口各注册一份(弹出窗口里选词也能出小图标)
+		this.registerSelectionListeners(activeWindow);
+		this.registerEvent(
+			this.app.workspace.on("window-open", (_win, w) => this.registerSelectionListeners(w))
+		);
 
 		this.addCommand({
 			id: "diagnose-network",
@@ -492,8 +484,29 @@ export default class ReadLensPlugin extends Plugin {
 		}, SELECTION_SETTLE_MS);
 	}
 
+	/**
+	 * 在某个窗口上监听选区变化 / 点击 / 滚动。
+	 * registerDomEvent 会在插件卸载时自动解绑;窗口关闭时 DOM 随之销毁,监听也一起没了。
+	 */
+	private registerSelectionListeners(win: Window): void {
+		const doc = win.document;
+		// 选区变化:去抖后决定显示/隐藏小图标
+		this.registerDomEvent(doc, "selectionchange", () => {
+			this.onSelectionChange();
+		});
+		// 点击别处 / 滚动时收起小图标
+		this.registerDomEvent(doc, "mousedown", (ev) => {
+			const t = ev.target as Node;
+			if (this.icon.visible && !this.iconElContains(t)) {
+				// 点击浮卡外部由 Popover 自己处理;这里只管小图标
+				if (!this.popover.isOpen) this.icon.hide();
+			}
+		});
+		this.registerDomEvent(win, "scroll", () => this.icon.hide(), true);
+	}
+
 	private iconElContains(node: Node): boolean {
-		const el = document.querySelector(".read-lens-trigger");
+		const el = activeDocument.querySelector(".read-lens-trigger");
 		return !!el && el.contains(node);
 	}
 

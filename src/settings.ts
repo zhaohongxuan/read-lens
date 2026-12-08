@@ -1,6 +1,16 @@
 // 插件设置。只放用户真正需要调的项;实现细节固定成下面的常量。
 
-import { App, Notice, PluginSettingTab, requestUrl, Setting } from "obsidian";
+import {
+	App,
+	Notice,
+	PluginSettingTab,
+	requestUrl,
+	requireApiVersion,
+	Setting,
+	type SettingDefinitionGroup,
+	type SettingDefinitionItem,
+	type SettingDefinitionRender,
+} from "obsidian";
 import type ReadLensPlugin from "./main";
 
 /** 选区去抖:拖选停顿多久后才响应(ms)。 */
@@ -96,6 +106,11 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	sectionOrder: ["translation", "structure", "vocab"],
 };
 
+/** 设置页的一行:分组标题,或一个设置项(build 往 Obsidian 建好的 Setting 里加控件)。 */
+type SettingRow =
+	| { heading: string }
+	| { name: string; desc: string; build: (s: Setting) => void; cls?: string };
+
 export class ReadLensSettingTab extends PluginSettingTab {
 	plugin: ReadLensPlugin;
 
@@ -104,24 +119,30 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	display(): void {
-		const { containerEl } = this;
-		containerEl.empty();
+	/**
+	 * 设置页由一份「行定义」驱动,两种渲染方式共用:
+	 *   - Obsidian 1.13+:getSettingDefinitions(),设置项能被全局设置搜索搜到;
+	 *   - 更老的版本:display() 按同一份定义逐行渲染。
+	 * 每行的 build 接收 Obsidian 建好的 Setting,只负责往里加控件。
+	 */
+	private rows(): SettingRow[] {
 		const st = this.plugin.settings;
 		const save = () => this.plugin.saveSettings();
+		const rows: SettingRow[] = [];
+		const heading = (name: string) => rows.push({ heading: name });
+		const row = (name: string, desc: string, build: (s: Setting) => void, cls?: string) =>
+			rows.push({ name, desc, build, cls });
 
 		// ------------------------------------------------ 选句分析(浮卡)
-		new Setting(containerEl).setName("选句分析").setHeading();
-
-		new Setting(containerEl)
-			.setName("选中后显示分析按钮")
-			.setDesc("选中英文后,在选区旁浮出一个小按钮,点击才弹出分析卡片。")
-			.addToggle((t) =>
+		heading("选句分析");
+		row("选中后显示分析按钮", "选中英文后,在选区旁浮出一个小按钮,点击才弹出分析卡片。", (s) =>
+			s.addToggle((t) =>
 				t.setValue(st.selectionIcon).onChange(async (v) => {
 					st.selectionIcon = v;
 					await save();
 				})
-			);
+			)
+		);
 
 		const SECTIONS = [
 			{ id: "translation", label: "翻译" },
@@ -138,36 +159,34 @@ export class ReadLensSettingTab extends PluginSettingTab {
 			st.sectionOrder = ORDER.filter((x) => set.has(x));
 			await save();
 		};
-
-		new Setting(containerEl)
-			.setName("显示的小节")
-			.setDesc("浮卡与侧边栏里显示哪些内容。");
-		for (const s of SECTIONS) {
-			new Setting(containerEl)
-				.setName(s.label)
-				.setClass("read-lens-setting--sub")
-				.addToggle((t) =>
-					t.setValue(st.sectionOrder.includes(s.id)).onChange((v) => setSection(s.id, v))
-				);
+		row("显示的小节", "浮卡与侧边栏里显示哪些内容。", () => undefined);
+		for (const sec of SECTIONS) {
+			row(
+				sec.label,
+				"",
+				(s) =>
+					s.addToggle((t) =>
+						t.setValue(st.sectionOrder.includes(sec.id)).onChange((v) => setSection(sec.id, v))
+					),
+				"read-lens-setting--sub"
+			);
 		}
 
-		new Setting(containerEl)
-			.setName("结合上下文分析")
-			.setDesc(
-				`开启后把前 ${CONTEXT_SENTENCES_BEFORE} 句、后 ${CONTEXT_SENTENCES_AFTER} 句一起送给 LLM,` +
-					"多出一节「语境解读」,更准但更慢。"
-			)
-			.addToggle((t) =>
-				t.setValue(st.useContext).onChange(async (v) => {
-					st.useContext = v;
-					await setSection("context", v);
-				})
-			);
+		row(
+			"结合上下文分析",
+			`开启后把前 ${CONTEXT_SENTENCES_BEFORE} 句、后 ${CONTEXT_SENTENCES_AFTER} 句一起送给 LLM,` +
+				"多出一节「语境解读」,更准但更慢。",
+			(s) =>
+				s.addToggle((t) =>
+					t.setValue(st.useContext).onChange(async (v) => {
+						st.useContext = v;
+						await setSection("context", v);
+					})
+				)
+		);
 
-		new Setting(containerEl)
-			.setName("重点词汇显示数量")
-			.setDesc("默认展示几个词,超出部分点「展开」查看。")
-			.addText((t) =>
+		row("重点词汇显示数量", "默认展示几个词,超出部分点「展开」查看。", (s) =>
+			s.addText((t) =>
 				t
 					.setPlaceholder("5")
 					.setValue(String(st.maxVocab ?? 5))
@@ -178,37 +197,34 @@ export class ReadLensSettingTab extends PluginSettingTab {
 							await save();
 						}
 					})
-			);
+			)
+		);
 
 		// ------------------------------------------------ 词汇与高亮
-		new Setting(containerEl).setName("词汇与高亮").setHeading();
+		heading("词汇与高亮");
+		row(
+			"词汇水平",
+			`当前:英语 ${st.vocabLevel ?? 4000}。` +
+				"「我认识最常用的 N 个词」:名次 ≤ N 的词视为已知,不再高亮、不列为重点词。",
+			(s) =>
+				s.addButton((b) =>
+					b.setButtonText("调整").onClick(() => {
+						this.plugin.openVocabLevelModal(() => this.rerender());
+					})
+				)
+		);
 
-		new Setting(containerEl)
-			.setName("词汇水平")
-			.setDesc(
-				`当前:英语 ${st.vocabLevel ?? 4000}。` +
-					"「我认识最常用的 N 个词」:名次 ≤ N 的词视为已知,不再高亮、不列为重点词。"
-			)
-			.addButton((b) =>
-				b.setButtonText("调整").onClick(() => {
-					this.plugin.openVocabLevelModal(() => this.display());
-				})
-			);
-
-		new Setting(containerEl)
-			.setName("精读弱高亮")
-			.setDesc("整篇精读时,用本地词典把超出词汇水平的词标出来(不调 LLM、不建卡片)。")
-			.addToggle((t) =>
+		row("精读弱高亮", "整篇精读时,用本地词典把超出词汇水平的词标出来(不调 LLM、不建卡片)。", (s) =>
+			s.addToggle((t) =>
 				t.setValue(st.articleWeakHighlight).onChange(async (v) => {
 					st.articleWeakHighlight = v;
 					await save();
 				})
-			);
+			)
+		);
 
-		new Setting(containerEl)
-			.setName("高亮样式")
-			.setDesc("难点句与重点词在正文里的高亮方式。")
-			.addDropdown((d) => {
+		row("高亮样式", "难点句与重点词在正文里的高亮方式。", (s) =>
+			s.addDropdown((d) => {
 				d.addOption("fill", "背景高亮");
 				d.addOption("underline", "下划线");
 				d.addOption("dashed", "虚线");
@@ -216,36 +232,43 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					st.vocabHighlightStyle = v === "underline" || v === "dashed" ? v : "fill";
 					await save();
 				});
-			});
+			})
+		);
 
 		// ------------------------------------------------ 生词本
-		new Setting(containerEl).setName("生词本").setHeading();
-
-		this.renderVocabCanvasSetting(containerEl);
+		heading("生词本");
+		const path = this.plugin.vocabCanvasPath();
+		const exists = !!this.plugin.app.vault.getAbstractFileByPath(path);
+		row(
+			"生词本",
+			`当前:${path}${exists ? "" : "(还不存在,加入第一个词时自动创建)"}。` +
+				"已掌握的词也存在这里,用状态区分。",
+			(s) => this.buildVocabCanvasRow(s, path)
+		);
+		row("关联其他 Canvas", "改用 vault 里已有的另一个 Canvas 作为生词本(原文件不动)。", (s) =>
+			this.buildLinkCanvasRow(s, path)
+		);
 
 		// ------------------------------------------------ LLM
-		new Setting(containerEl).setName("LLM(OpenAI 兼容)").setHeading();
+		heading("LLM(OpenAI 兼容)");
+		row(
+			"Base URL",
+			"默认指向本机 DSH 网关(无需 key,需 DSH 在运行)。也可填 DeepSeek 官方 https://api.deepseek.com/v1 或本地 Ollama。留空则不启用 LLM。",
+			(s) =>
+				s.addText((t) => {
+					t.setPlaceholder("http://127.0.0.1:3425/v1")
+						.setValue(st.llmBaseUrl)
+						.onChange(async (v) => {
+							st.llmBaseUrl = v.trim();
+							await save();
+						});
+					// 改完地址(失焦)再刷新模型列表,避免每敲一个字就请求一次
+					t.inputEl.addEventListener("blur", () => this.refreshModels?.());
+				})
+		);
 
-		new Setting(containerEl)
-			.setName("Base URL")
-			.setDesc(
-				"默认指向本机 DSH 网关(无需 key,需 DSH 在运行)。也可填 DeepSeek 官方 https://api.deepseek.com/v1 或本地 Ollama。留空则不启用 LLM。"
-			)
-			.addText((t) => {
-				t.setPlaceholder("http://127.0.0.1:3425/v1")
-					.setValue(st.llmBaseUrl)
-					.onChange(async (v) => {
-						st.llmBaseUrl = v.trim();
-						await save();
-					});
-				// 改完地址(失焦)再刷新模型列表,避免每敲一个字就请求一次
-				t.inputEl.addEventListener("blur", () => this.refreshModels?.());
-			});
-
-		new Setting(containerEl)
-			.setName("API Key")
-			.setDesc("本机网关与本地 Ollama 可留空。")
-			.addText((t) => {
+		row("API Key", "本机网关与本地 Ollama 可留空。", (s) =>
+			s.addText((t) => {
 				t.setValue(st.llmApiKey).onChange(async (v) => {
 					st.llmApiKey = v.trim();
 					await save();
@@ -255,75 +278,73 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					this.modelCache = null;
 					this.refreshModels?.();
 				});
-			});
-
-		this.renderModelSetting(containerEl);
-
-		new Setting(containerEl)
-			.setName("推理强度")
-			.setDesc("reasoning_effort。none 关闭思维链,响应最快;越高越准也越慢。部分服务不支持时选「不传」。")
-			.addDropdown((d) => {
-				const opts: [string, string][] = [
-					["", "不传"],
-					["none", "none(最快)"],
-					["low", "low"],
-					["medium", "medium"],
-					["high", "high"],
-					["xhigh", "xhigh"],
-				];
-				const cur = st.llmReasoningEffort ?? "";
-				// 旧版是手填文本,保留不在列表里的值
-				if (!opts.some(([v]) => v === cur)) opts.push([cur, cur]);
-				for (const [v, label] of opts) d.addOption(v, label);
-				d.setValue(cur).onChange(async (v) => {
-					st.llmReasoningEffort = v;
-					await save();
-				});
-			});
-
-		const testSetting = new Setting(containerEl)
-			.setName("测试连接")
-			.setDesc("用当前配置发一个最小请求(8 秒超时)。");
-		testSetting.addButton((btn) =>
-			btn.setButtonText("测试").onClick(async () => {
-				btn.setDisabled(true);
-				btn.setButtonText("测试中…");
-				const msg = await this.testConnection();
-				testSetting.setDesc(msg);
-				btn.setDisabled(false);
-				btn.setButtonText("测试");
 			})
 		);
 
-		// ------------------------------------------------ 离线词典
-		new Setting(containerEl).setName("离线词典").setHeading();
+		row("模型", "从当前 Base URL 获取可用模型。", (s) => this.buildModelRow(s));
 
-		new Setting(containerEl)
-			.setName("首次启动自动下载")
-			.setDesc("词典约 17MB(解压后 56MB),下载后重点词才有音标与释义。")
-			.addToggle((t) =>
-				t.setValue(st.autoDownloadDict).onChange(async (v) => {
-					st.autoDownloadDict = v;
-					await save();
+		row(
+			"推理强度",
+			"reasoning_effort。none 关闭思维链,响应最快;越高越准也越慢。部分服务不支持时选「不传」。",
+			(s) =>
+				s.addDropdown((d) => {
+					const opts: [string, string][] = [
+						["", "不传"],
+						["none", "none(最快)"],
+						["low", "low"],
+						["medium", "medium"],
+						["high", "high"],
+						["xhigh", "xhigh"],
+					];
+					const cur = st.llmReasoningEffort ?? "";
+					// 旧版是手填文本,保留不在列表里的值
+					if (!opts.some(([v]) => v === cur)) opts.push([cur, cur]);
+					for (const [v, label] of opts) d.addOption(v, label);
+					d.setValue(cur).onChange(async (v) => {
+						st.llmReasoningEffort = v;
+						await save();
+					});
+				})
+		);
+
+		row("测试连接", "用当前配置发一个最小请求(8 秒超时)。", (s) =>
+			s.addButton((btn) =>
+				btn.setButtonText("测试").onClick(async () => {
+					btn.setDisabled(true);
+					btn.setButtonText("测试中…");
+					const msg = await this.testConnection();
+					s.setDesc(msg);
+					btn.setDisabled(false);
+					btn.setButtonText("测试");
 				})
 			)
-			.addButton((b) =>
-				b.setButtonText("重新下载").onClick(async () => {
-					b.setDisabled(true);
-					b.setButtonText("下载中…");
-					await this.plugin.downloadDictionary(true);
-					b.setDisabled(false);
-					b.setButtonText("重新下载");
-				})
-			);
+		);
+
+		// ------------------------------------------------ 离线词典
+		heading("离线词典");
+		row("首次启动自动下载", "词典约 17MB(解压后 56MB),下载后重点词才有音标与释义。", (s) =>
+			s
+				.addToggle((t) =>
+					t.setValue(st.autoDownloadDict).onChange(async (v) => {
+						st.autoDownloadDict = v;
+						await save();
+					})
+				)
+				.addButton((b) =>
+					b.setButtonText("重新下载").onClick(async () => {
+						b.setDisabled(true);
+						b.setButtonText("下载中…");
+						await this.plugin.downloadDictionary(true);
+						b.setDisabled(false);
+						b.setButtonText("重新下载");
+					})
+				)
+		);
 
 		// ------------------------------------------------ 高级
-		new Setting(containerEl).setName("高级").setHeading();
-
-		new Setting(containerEl)
-			.setName("整篇分析词数上限")
-			.setDesc("超过此词数的文章不分析,避免超长耗时与成本。")
-			.addText((t) =>
+		heading("高级");
+		row("整篇分析词数上限", "超过此词数的文章不分析,避免超长耗时与成本。", (s) =>
+			s.addText((t) =>
 				t
 					.setPlaceholder("20000")
 					.setValue(String(st.articleMaxWords ?? 20000))
@@ -334,35 +355,71 @@ export class ReadLensSettingTab extends PluginSettingTab {
 							await save();
 						}
 					})
-			);
+			)
+		);
 
-		new Setting(containerEl)
-			.setName("整篇分析并发数")
-			.setDesc("同时分析几块。网关是共享资源,建议 2~3。")
-			.addDropdown((d) => {
+		row("整篇分析并发数", "同时分析几块。网关是共享资源,建议 2~3。", (s) =>
+			s.addDropdown((d) => {
 				for (const n of [1, 2, 3, 4]) d.addOption(String(n), String(n));
 				d.setValue(String(st.articleConcurrency ?? 2)).onChange(async (v) => {
 					st.articleConcurrency = parseInt(v, 10) || 2;
 					await save();
 				});
-			});
+			})
+		);
+
+		return rows;
 	}
 
-	/**
-	 * 生词本:显示当前文件,可重命名(链接跟着更新)或关联到 vault 里另一个 Canvas。
-	 * 已掌握的词也存在这里(阶段 = 已掌握),不再有单独的「已掌握词汇」Canvas。
-	 */
-	private renderVocabCanvasSetting(containerEl: HTMLElement): void {
-		const plugin = this.plugin;
-		const path = plugin.vocabCanvasPath();
-		const exists = !!plugin.app.vault.getAbstractFileByPath(path);
-		const setting = new Setting(containerEl)
-			.setName("生词本")
-			.setDesc(
-				`当前:${path}${exists ? "" : "(还不存在,加入第一个词时自动创建)"}。` +
-					"已掌握的词也存在这里,用状态区分。"
-			);
+	/** Obsidian 1.13+:声明式设置(可被设置搜索搜到)。按标题分组,每行用 render 复用同一份 build。 */
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		const out: SettingDefinitionItem[] = [];
+		let group: SettingDefinitionGroup | null = null;
+		for (const r of this.rows()) {
+			if ("heading" in r) {
+				group = { type: "group", heading: r.heading, items: [] };
+				out.push(group);
+				continue;
+			}
+			const item: SettingDefinitionRender = {
+				name: r.name,
+				desc: r.desc || undefined,
+				render: (setting) => {
+					if (r.cls) setting.setClass(r.cls);
+					r.build(setting);
+				},
+			};
+			if (group) group.items?.push(item);
+			else out.push(item);
+		}
+		return out;
+	}
 
+	/** 旧版 Obsidian(< 1.13)的命令式渲染,和 getSettingDefinitions 用同一份行定义。 */
+	display(): void {
+		const { containerEl } = this;
+		containerEl.empty();
+		for (const r of this.rows()) {
+			if ("heading" in r) {
+				new Setting(containerEl).setName(r.heading).setHeading();
+				continue;
+			}
+			const s = new Setting(containerEl).setName(r.name);
+			if (r.desc) s.setDesc(r.desc);
+			if (r.cls) s.setClass(r.cls);
+			r.build(s);
+		}
+	}
+
+	/** 数据变了(重命名生词本、调了词汇水平)后重画设置页。 */
+	private rerender(): void {
+		if (requireApiVersion("1.13.0")) this.update();
+		else this.display();
+	}
+
+	/** 生词本这一行:重命名输入框 + 按钮 + 在 Canvas 里打开。 */
+	private buildVocabCanvasRow(setting: Setting, path: string): void {
+		const plugin = this.plugin;
 		// 重命名:输入新名字,回车或点按钮生效
 		let nameInput: HTMLInputElement | null = null;
 		setting.addText((t) => {
@@ -384,32 +441,30 @@ export class ReadLensSettingTab extends PluginSettingTab {
 			} catch (e) {
 				new Notice(`ReadLens:重命名失败:${(e as Error).message || e}`);
 			}
-			this.display();
+			this.rerender();
 		};
 		setting.addButton((b) => b.setButtonText("重命名").onClick(() => void doRename()));
-
 		setting.addExtraButton((b) =>
 			b
 				.setIcon("external-link")
 				.setTooltip("在 Canvas 里打开")
 				.onClick(() => void plugin.openVocabCanvas())
 		);
+	}
 
-		// 关联到另一个已有的 Canvas(单独一行,避免和重命名挤在一起)
-		new Setting(containerEl)
-			.setName("关联其他 Canvas")
-			.setDesc("改用 vault 里已有的另一个 Canvas 作为生词本(原文件不动)。")
-			.addDropdown((d) => {
+	/** 关联到 vault 里另一个已有的 Canvas。 */
+	private buildLinkCanvasRow(setting: Setting, path: string): void {
+		const plugin = this.plugin;
+		setting.addDropdown((d) => {
 			d.selectEl.addClass("read-lens-canvas-select");
-			const files = plugin.listCanvasFiles();
 			d.addOption("", "选择 Canvas…");
-			for (const f of files) if (f.path !== path) d.addOption(f.path, f.path);
+			for (const f of plugin.listCanvasFiles()) if (f.path !== path) d.addOption(f.path, f.path);
 			d.setValue("");
 			d.onChange(async (v) => {
 				if (!v) return;
 				await plugin.linkVocabCanvas(v);
 				new Notice(`已关联生词本:${v}`);
-				this.display();
+				this.rerender();
 			});
 		});
 	}
@@ -424,9 +479,8 @@ export class ReadLensSettingTab extends PluginSettingTab {
 	 * 当前模型不在列表里(已下线)时显示「请选择模型」占位,不擅自改设置;
 	 * 拉不到列表时下拉框置灰并在说明里给出原因,可点刷新重试。
 	 */
-	private renderModelSetting(containerEl: HTMLElement): void {
+	private buildModelRow(setting: Setting): void {
 		const st = this.plugin.settings;
-		const setting = new Setting(containerEl).setName("模型");
 		const descEl = setting.descEl;
 		let dropdownEl: HTMLSelectElement | null = null;
 

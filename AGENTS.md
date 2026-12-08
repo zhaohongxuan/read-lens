@@ -33,7 +33,7 @@ npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
 ```
 
 - **每次改完代码都要跑 lint(用户明确要求)**:用 `npm run check`(= build + test + lint),
-  必须 **0 error**,且 **warning 数不能比改动前多**;新增的 warning 要么修掉,要么在汇报里说明原因。
+  必须 **0 error、0 warning**;新增的 warning 当场修掉,修不了要在汇报里说明原因。
 - **每次改完代码都要部署(用户明确要求)**:`npm run check` 通过后,
   立即执行 `npm run deploy` 部署到本地 vault,不必等用户再说「部署」。
   部署后用 `cmp main.js "<vault>/.obsidian/plugins/read-lens/main.js"`(styles.css 同理)确认是最新产物,
@@ -201,7 +201,10 @@ npm run lint:fix
 | 规则 | 坑 | 修法 |
 | --- | --- | --- |
 | `no-static-styles-assignment` | `el.style.x = "固定值"` **和** `setCssProps({x:"固定值"})` 都会被拦 | 固定值改用 CSS class(`read-lens-hidden` 等);`setCssProps` 只用于**计算值**(定位/尺寸) |
-| `no-unsanitized/property` | 图标用 `innerHTML` 赋值 | 用 `<template>` + `appendChild` 解析本文件内的常量 SVG,并写带说明的 `eslint-disable` |
+| `no-unsanitized/property` / `no-inner-html` | 图标用 `innerHTML` 赋值(`<template>.innerHTML` 也会报) | 用 `DOMParser` 解析本文件内的常量 SVG,再 `importNode` 进容器 |
+| `prefer-active-doc` | 用了全局 `document` / `document.body`,弹出窗口里不生效 | 元素用 `el.doc` / `el.win`;新建浮层挂到 `activeDocument.body`;全局监听在主窗口和每个 `window-open` 的窗口各注册一份 |
+| `prefer-instanceof` ↔ `no-deprecated` | `instanceof Element` 与 `.instanceOf(Element)` 两条规则互相矛盾 | 按 `nodeType` 判断(`selection.ts` 的 `isElement`),与窗口无关,两条都不报 |
+| `prefer-setting-definitions` | 设置页只有 `display()`,1.13+ 的设置搜索搜不到 | 设置项写成一份行定义,`getSettingDefinitions()`(1.13+)和 `display()`(旧版)共用 |
 | `regex-lookbehind` / `no-control-regex` | 分句用了 lookbehind 和 `\u0000` | 改成「先插分隔符再 split」,不用 lookbehind |
 | `no-misused-promises` / `no-floating-promises` | 事件监听传 async、调用 async 不 await | 监听器改非 async,内部 `void this.xxx()`;`Plugin.onload()` 声明是 `void`,所以拆成 `onload(){ void this.init(); }` |
 | `no-manual-html-headings` | 设置页用 `createEl("h2")` | 改用 `new Setting(el).setName(...).setHeading()` |
@@ -211,13 +214,11 @@ npm run lint:fix
 
 规则(提交前必须满足):
 - `npm run lint` **0 error**;error 不允许用 `eslint-disable` 绕过,除非像上表那样有具体理由并写在注释里。
-- **warning 只减不增**:改动前后对比 warning 总数,新增的 warning(未使用的变量 / import 等)当场修掉。
+- **warning 保持 0**:新增的 warning(未使用的变量 / import、全局 document 等)当场修掉。
 - 用到 `minAppVersion`(当前 1.4.0)之后才有的 API 会报 `no-unsupported-api` error:
   用 `requireApiVersion("x.y.z")` 做版本判断并给旧版本兜底,不要随手抬 `minAppVersion`。
 
-当前状态:**0 errors / 18 warnings**。剩余 warning 是需要架构改动或与其它规则互相冲突的
-(`prefer-active-doc` 要求按窗口操作 document、`prefer-instanceof` 与 `no-deprecated` 对
-`instanceOf` 的说法相反、`prefer-setting-definitions` 是 1.13+ 的新 API)。
+当前状态:**0 errors / 0 warnings**。保持清零:新代码不得引入任何 warning。
 
 ## Testing
 
