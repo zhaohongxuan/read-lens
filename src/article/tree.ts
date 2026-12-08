@@ -84,6 +84,7 @@ export interface GroupLayout {
 /**
  * 按组自上而下排布:每组顶部对齐父锚点(但不与上一组重叠)。
  *
+ * @param opts.start 第一组的最小 top(默认 0)
  * @param opts.childrenBelow
  *   false(默认):子卡片与父卡片**顶部对齐**后向下堆叠 —— 适合「子卡片在另一列」的布局
  *   true:子卡片排在父卡片**下方** —— 适合「同一列」的布局(否则会和父卡片重叠)
@@ -91,12 +92,14 @@ export interface GroupLayout {
 export function layoutGroups(
 	groups: GroupSpec[],
 	gap = 12,
-	opts: { childrenBelow?: boolean } = {}
+	opts: { childrenBelow?: boolean; start?: number } = {}
 ): GroupLayout[] {
 	const out: GroupLayout[] = [];
 	let prevBottom = -Infinity;
+	// start:第一组最早从哪里开始(右栏顶部有摘要卡片时,卡片要排在它下面)
+	const start = Math.max(0, opts.start ?? 0);
 	for (const g of groups) {
-		const base = prevBottom === -Infinity ? 0 : prevBottom + gap;
+		const base = prevBottom === -Infinity ? start : prevBottom + gap;
 		const parentTop = g.anchorTop === null ? base : Math.max(g.anchorTop, base);
 
 		const childTops: number[] = [];

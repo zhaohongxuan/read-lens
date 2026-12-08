@@ -2093,3 +2093,120 @@ body.theme-dark .read-lens-vl {
 	min-width: 18em;
 	max-width: 26em;
 }
+
+/* ================= 精读右栏:摘要卡片 =================
+   其他卡片都是 absolute 定位、对齐原文;摘要卡片固定在右栏最上方(static),
+   relayout 会把第一张讲解卡片排在它下面。 */
+.read-lens-article__right .read-lens-al-card.read-lens-summary {
+	position: static;
+	top: auto;
+	cursor: default;
+	padding: 0.7em 0.85em 0.6em;
+	background: color-mix(in srgb, var(--interactive-accent) 6%, var(--background-secondary));
+	border-color: color-mix(in srgb, var(--interactive-accent) 30%, var(--background-modifier-border));
+}
+.read-lens-summary.is-loading {
+	opacity: 0.7;
+}
+.read-lens-summary__head {
+	display: flex;
+	align-items: center;
+	gap: 0.35em;
+	margin-bottom: 0.35em;
+	line-height: 1;
+}
+.read-lens-summary__icon {
+	display: inline-flex;
+	color: var(--text-accent);
+}
+.read-lens-summary__icon svg {
+	width: 1em;
+	height: 1em;
+}
+.read-lens-summary__badge.read-lens-al-card__badge {
+	margin: 0;
+	color: var(--text-accent);
+}
+.read-lens-summary__tools {
+	display: inline-flex;
+	gap: 0.1em;
+	margin-left: auto;
+}
+.read-lens-summary__tools .read-lens-iconbtn {
+	min-width: 1.6em;
+	height: 1.5em;
+	background: transparent;
+	color: var(--text-muted);
+}
+.read-lens-summary__tools .read-lens-iconbtn:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+.read-lens-summary__gist {
+	font-weight: 600;
+	line-height: 1.55;
+}
+.read-lens-summary__points {
+	margin: 0.4em 0 0;
+	padding-left: 1.2em;
+	color: var(--text-normal);
+}
+.read-lens-summary__points li {
+	margin: 0.15em 0;
+}
+.read-lens-summary__tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3em;
+	margin-top: 0.5em;
+}
+.read-lens-summary__tag {
+	padding: 0 0.5em;
+	border-radius: 999px;
+	font-size: 0.9em;
+	line-height: 1.6;
+	color: var(--text-accent);
+	background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
+}
+.read-lens-summary__stale {
+	margin-top: 0.4em;
+	color: var(--text-warning, #e67700);
+	font-size: 0.9em;
+}
+.read-lens-summary__placeholder {
+	display: flex;
+	align-items: center;
+	gap: 0.6em;
+	flex-wrap: wrap;
+	color: var(--text-muted);
+}
+.read-lens-summary__gen.read-lens-btn {
+	font-size: 0.95em;
+}
+.read-lens-summary__meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3em 0.9em;
+	margin-top: 0.55em;
+	padding-top: 0.45em;
+	border-top: 1px solid var(--background-modifier-border);
+	color: var(--text-muted);
+	font-size: 0.9em;
+}
+.read-lens-summary__meta:empty {
+	display: none;
+}
+.read-lens-summary__meta-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
+	line-height: 1;
+}
+.read-lens-summary__meta-icon {
+	display: inline-flex;
+	opacity: 0.8;
+}
+.read-lens-summary__meta-icon svg {
+	width: 0.95em;
+	height: 0.95em;
+}

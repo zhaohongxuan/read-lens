@@ -1,43 +1,9 @@
-// 已掌握词汇表(黑名单)。纯函数。
+// 已掌握词汇的判断。纯函数。
 //
-// 存成 vault 里的一个 Canvas(默认「已掌握词汇.canvas」),和生词本一样是可视化卡片:
-//   - 一个词一张卡片节点
-//   - 用户可以在 Canvas 里直接拖拽/删除
-//   - 读取时从卡片标题里解析出词
+// 已掌握 = 生词本里阶段为 mastered 的词(见 vocab/book.ts 的 masteredWords)。
+// 以前存在单独的「已掌握词汇」Canvas,现在已合并进生词本,首次加载时自动迁移(main.ts)。
 //
-// 作用:表里的词不会出现在文章精读的单词卡片里,也不会做弱高亮。
-
-import {
-	addCardsToDoc,
-	existingWords,
-	parseCanvas,
-	removeWordsFromDoc,
-	type CanvasDoc,
-	type VocabCard,
-} from "../canvas";
-
-/** 从 Canvas 内容解析出已掌握的词集合。 */
-export function masteredWordsFromCanvas(raw: string | null | undefined): Set<string> {
-	if (!raw) return new Set();
-	return existingWords(parseCanvas(raw));
-}
-
-/** 在 Canvas 文档里加入一个已掌握词(已存在则不加)。 */
-export function addMasteredToDoc(
-	doc: CanvasDoc,
-	card: VocabCard
-): { doc: CanvasDoc; added: boolean } {
-	const key = card.word.trim().toLowerCase();
-	if (!key) return { doc, added: false };
-	if (existingWords(doc).has(key)) return { doc, added: false };
-	const r = addCardsToDoc(doc, [card]);
-	return { doc: r.doc, added: r.added.length > 0 };
-}
-
-/** 从 Canvas 文档里移除一个已掌握词(只删该词的卡片节点,连同指向它的连线)。 */
-export function removeMasteredFromDoc(doc: CanvasDoc, word: string): CanvasDoc {
-	return removeWordsFromDoc(doc, [word]).doc;
-}
+// 作用:已掌握的词不会出现在文章精读的单词卡片里,也不会做弱高亮。
 
 /** 该词是否已掌握。 */
 export function isMastered(set: Set<string>, word: string): boolean {

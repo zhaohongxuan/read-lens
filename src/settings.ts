@@ -1,6 +1,6 @@
 // 插件设置。只放用户真正需要调的项;实现细节固定成下面的常量。
 
-import { App, PluginSettingTab, requestUrl, Setting } from "obsidian";
+import { App, Notice, PluginSettingTab, requestUrl, Setting } from "obsidian";
 import type ReadLensPlugin from "./main";
 
 /** 选区去抖:拖选停顿多久后才响应(ms)。 */
@@ -58,8 +58,6 @@ export interface ReadLensSettings {
 	 * 弱高亮与浮卡重点词都按它过滤(名次 ≤ N 的词视为已知,不再高亮)。
 	 */
 	vocabLevel: number;
-	/** 已掌握词汇表(黑名单)笔记路径 */
-	masteredPath: string;
 	/** 首次启动时自动下载离线词典 */
 	autoDownloadDict: boolean;
 	/** 高亮主题(难点句与重点词共用):fill=整段/整词高亮;underline=实线下划线;dashed=虚线下划线 */
@@ -83,13 +81,12 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	llmTemperature: 0.3,
 	llmReasoningEffort: "none",
 
-	canvasPath: "生词本.canvas",
+	canvasPath: "Vocabulary.canvas",
 
 	articleMaxWords: 20000,
 	articleConcurrency: 2,
 	articleWeakHighlight: true,
 	vocabLevel: 4000,
-	masteredPath: "已掌握词汇.canvas",
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
 
@@ -224,32 +221,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		// ------------------------------------------------ 生词本
 		new Setting(containerEl).setName("生词本").setHeading();
 
-		new Setting(containerEl)
-			.setName("生词本 Canvas")
-			.setDesc("相对 vault 的路径。")
-			.addText((t) =>
-				t
-					.setPlaceholder("生词本.canvas")
-					.setValue(st.canvasPath)
-					.onChange(async (v) => {
-						st.canvasPath = v.trim() || "生词本.canvas";
-						await save();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("已掌握词汇 Canvas")
-			.setDesc("表里的词不再出现在重点词与弱高亮里,可在 Canvas 里直接增删。")
-			.addText((t) =>
-				t
-					.setPlaceholder("已掌握词汇.canvas")
-					.setValue(st.masteredPath)
-					.onChange(async (v) => {
-						st.masteredPath = v.trim() || "已掌握词汇.canvas";
-						await save();
-					})
-			)
-			.addButton((b) => b.setButtonText("打开").onClick(() => this.plugin.openMasteredNote()));
+		this.renderVocabCanvasSetting(containerEl);
 
 		// ------------------------------------------------ LLM
 		new Setting(containerEl).setName("LLM(OpenAI 兼容)").setHeading();
@@ -374,6 +346,72 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					await save();
 				});
 			});
+	}
+
+	/**
+	 * 生词本:显示当前文件,可重命名(链接跟着更新)或关联到 vault 里另一个 Canvas。
+	 * 已掌握的词也存在这里(阶段 = 已掌握),不再有单独的「已掌握词汇」Canvas。
+	 */
+	private renderVocabCanvasSetting(containerEl: HTMLElement): void {
+		const plugin = this.plugin;
+		const path = plugin.vocabCanvasPath();
+		const exists = !!plugin.app.vault.getAbstractFileByPath(path);
+		const setting = new Setting(containerEl)
+			.setName("生词本")
+			.setDesc(
+				`当前:${path}${exists ? "" : "(还不存在,加入第一个词时自动创建)"}。` +
+					"已掌握的词也存在这里,用状态区分。"
+			);
+
+		// 重命名:输入新名字,回车或点按钮生效
+		let nameInput: HTMLInputElement | null = null;
+		setting.addText((t) => {
+			nameInput = t.inputEl;
+			t.setPlaceholder("Vocabulary").setValue(path.replace(/^.*\//, "").replace(/\.canvas$/i, ""));
+			t.inputEl.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter") {
+					ev.preventDefault();
+					void doRename();
+				}
+			});
+		});
+		const doRename = async () => {
+			const v = nameInput?.value.trim() ?? "";
+			if (!v) return;
+			try {
+				const np = await plugin.renameVocabCanvas(v);
+				new Notice(`生词本已重命名为 ${np}`);
+			} catch (e) {
+				new Notice(`ReadLens:重命名失败:${(e as Error).message || e}`);
+			}
+			this.display();
+		};
+		setting.addButton((b) => b.setButtonText("重命名").onClick(() => void doRename()));
+
+		setting.addExtraButton((b) =>
+			b
+				.setIcon("external-link")
+				.setTooltip("在 Canvas 里打开")
+				.onClick(() => void plugin.openVocabCanvas())
+		);
+
+		// 关联到另一个已有的 Canvas(单独一行,避免和重命名挤在一起)
+		new Setting(containerEl)
+			.setName("关联其他 Canvas")
+			.setDesc("改用 vault 里已有的另一个 Canvas 作为生词本(原文件不动)。")
+			.addDropdown((d) => {
+			d.selectEl.addClass("read-lens-canvas-select");
+			const files = plugin.listCanvasFiles();
+			d.addOption("", "选择 Canvas…");
+			for (const f of files) if (f.path !== path) d.addOption(f.path, f.path);
+			d.setValue("");
+			d.onChange(async (v) => {
+				if (!v) return;
+				await plugin.linkVocabCanvas(v);
+				new Notice(`已关联生词本:${v}`);
+				this.display();
+			});
+		});
 	}
 
 	/** 模型列表缓存:key = Base URL(换了地址才重新拉)。 */

@@ -228,7 +228,7 @@ test("queryEntries does not mutate the input", () => {
 
 test("countByStage / listSources / listTags", () => {
 	const list = entries();
-	assert.deepEqual(B.countByStage(list), { all: 3, learning: 2, ignored: 1 });
+	assert.deepEqual(B.countByStage(list), { all: 3, learning: 2, ignored: 1, mastered: 0 });
 	assert.deepEqual(B.listSources(list), [
 		{ source: "A", count: 2 },
 		{ source: "B", count: 1 },
@@ -260,4 +260,54 @@ test("paginate clamps page and reports totals", () => {
 	assert.equal(B.paginate(items, 0, 100).page, 1);
 	assert.equal(B.paginate([], 1, 100).pages, 1);
 	assert.equal(B.paginate(items, 1, 100).items[0], 0);
+});
+
+// ------------------------------------------------ 已掌握(合并自旧的「已掌握词汇」Canvas)
+
+const docOf = (entries) => {
+	let doc = { nodes: [], edges: [] };
+	for (const { card: c, meta } of entries) {
+		doc = C.addCardsToDoc(doc, [c]).doc;
+		doc = C.setCardText(doc, c.word, B.cardTextWithMeta(c, meta ?? {})).doc;
+	}
+	return doc;
+};
+
+test("mastered stage round-trips and is hidden from 'all'", () => {
+	const doc = docOf([
+		{ card: card({ word: "rigorous" }) },
+		{ card: card({ word: "unnerve" }), meta: { stage: "ignored" } },
+		{ card: card({ word: "jaggedness" }), meta: { stage: "mastered" } },
+	]);
+	const list = B.entriesFromDoc(doc);
+	assert.equal(list.find((e) => e.word === "jaggedness").meta.stage, "mastered");
+	assert.deepEqual(B.queryEntries(list, { stage: "all" }).map((e) => e.word).sort(), ["rigorous", "unnerve"]);
+	assert.deepEqual(B.queryEntries(list, { stage: "mastered" }).map((e) => e.word), ["jaggedness"]);
+	assert.deepEqual(B.countByStage(list), { all: 2, learning: 1, ignored: 1, mastered: 1 });
+	assert.deepEqual([...B.masteredWords(list)], ["jaggedness"]);
+	assert.deepEqual([...B.bookWords(list)].sort(), ["rigorous", "unnerve"]);
+});
+
+test("mergeMasteredIntoBook marks existing words and adds missing ones as mastered", () => {
+	const book = docOf([
+		{ card: card({ word: "rigorous" }), meta: { at: "2026-12-01T00:00:00.000Z", tags: ["a"] } },
+		{ card: card({ word: "unnerve" }) },
+	]);
+	const mastered = docOf([{ card: { word: "rigorous" } }, { card: { word: "ephemeral", meaning: "短暂的" } }]);
+	const r = B.mergeMasteredIntoBook(book, mastered);
+	assert.equal(r.updated, 1);
+	assert.equal(r.added, 1);
+	const list = B.entriesFromDoc(r.doc);
+	const rig = list.find((e) => e.word === "rigorous");
+	assert.equal(rig.meta.stage, "mastered");
+	assert.equal(rig.meta.at, "2026-12-01T00:00:00.000Z"); // 保留原时间与标签
+	assert.deepEqual(rig.meta.tags, ["a"]);
+	assert.equal(rig.meaning, "严谨的"); // 保留生词本里的卡片内容
+	const eph = list.find((e) => e.word === "ephemeral");
+	assert.equal(eph.meta.stage, "mastered");
+	assert.equal(eph.meaning, "短暂的");
+	assert.equal(list.find((e) => e.word === "unnerve").meta.stage, undefined);
+	// 再合并一次不会重复
+	const again = B.mergeMasteredIntoBook(r.doc, mastered);
+	assert.equal(again.added + again.updated, 0);
 });

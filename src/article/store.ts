@@ -7,7 +7,7 @@
 // 失效策略:按**分块哈希**判断。笔记改动后只有哈希变了的块需要重算,
 // 其余块直接复用缓存。
 
-import type { ArticleAnalysis } from "./prompt";
+import type { ArticleAnalysis, ArticleSummaryContent } from "./prompt";
 
 export const STORE_VERSION = 1;
 
@@ -34,6 +34,14 @@ export interface ManualQuote {
 	translation?: string;
 }
 
+/** 全文摘要(LLM 生成,按全文哈希失效)。 */
+export interface ArticleSummary extends ArticleSummaryContent {
+	/** 生成时的全文哈希;与当前不一致说明原文改过 */
+	contentHash: string;
+	model?: string;
+	at?: string;
+}
+
 export interface ArticleStore {
 	version: number;
 	/** 笔记路径(相对 vault) */
@@ -54,6 +62,8 @@ export interface ArticleStore {
 	removedWords?: string[];
 	/** 用户删除(隐藏)的难点句(按 quote 原文匹配) */
 	removedQuotes?: string[];
+	/** 全文摘要 */
+	summary?: ArticleSummary;
 }
 
 /** 侧车文件名:把笔记路径编码成安全的文件名。 */
@@ -118,6 +128,7 @@ export function parseStore(raw: string | null | undefined): ArticleStore | null 
 		j.removedQuotes = Array.isArray(j.removedQuotes)
 			? j.removedQuotes.filter((q) => typeof q === "string" && q.trim())
 			: [];
+		j.summary = cleanSummary(j.summary);
 		return j;
 	} catch {
 		return null;
@@ -421,4 +432,40 @@ export function removeManualQuote(store: ArticleStore, quote: string): ArticleSt
 		manualQuotes: manual.filter((m) => normQuote(m.quote) !== key),
 		updatedAt: new Date().toISOString(),
 	};
+}
+
+// ---------------------------------------------------------------- 全文摘要
+
+function cleanSummary(raw: unknown): ArticleSummary | undefined {
+	const s = raw as Partial<ArticleSummary> | null | undefined;
+	if (!s || typeof s !== "object") return undefined;
+	if (typeof s.gist !== "string" || !s.gist.trim() || typeof s.contentHash !== "string") {
+		return undefined;
+	}
+	const strings = (v: unknown) =>
+		(Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string" && !!x.trim());
+	return {
+		gist: s.gist.trim(),
+		points: strings(s.points),
+		tags: strings(s.tags),
+		contentHash: s.contentHash,
+		model: typeof s.model === "string" ? s.model : undefined,
+		at: typeof s.at === "string" ? s.at : undefined,
+	};
+}
+
+/** 写入摘要(覆盖旧的)。 */
+export function setSummary(store: ArticleStore, summary: ArticleSummary): ArticleStore {
+	return { ...store, summary, updatedAt: new Date().toISOString() };
+}
+
+/** 摘要是否可直接复用:存在、原文没改、(给了 model 时)模型一致。 */
+export function isSummaryFresh(
+	store: ArticleStore | null,
+	contentHash: string,
+	model?: string
+): boolean {
+	const s = store?.summary;
+	if (!s || s.contentHash !== contentHash) return false;
+	return !model || !s.model || s.model === model;
 }

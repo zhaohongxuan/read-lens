@@ -148,6 +148,65 @@ export function parseSentenceAnalysis(raw: string): SentenceAnalysis | null {
 	};
 }
 
+// ------------------------------------------------------------------ 全文摘要
+
+export interface ArticleSummaryContent {
+	/** 一句话概括(中文) */
+	gist: string;
+	/** 要点(中文,3~5 条) */
+	points: string[];
+	/** 主题标签(中文短词,2~4 个) */
+	tags: string[];
+}
+
+/** 摘要最多送多少词给模型(超长文章只取开头,够概括主旨,也控制成本)。 */
+export const SUMMARY_MAX_WORDS = 6000;
+
+export function buildSummarySystemPrompt(): string {
+	return `你是英文阅读助手,帮助中文母语者在精读前快速了解一篇英文文章。
+阅读用户给出的英文全文,只输出一个 JSON 对象,不要输出任何其它文字,不要用代码块标记。格式严格如下:
+{"gist":"...","points":["...","..."],"tags":["...","..."]}
+
+- gist:一句话概括全文主旨,简体中文,不超过 60 字
+- points:3~5 条要点,简体中文,每条不超过 40 字,按文章顺序,只写原文确实表达的观点,不要评价
+- tags:2~4 个主题标签,简体中文短词(如「人工智能」「职业发展」)`;
+}
+
+/** 摘要的用户输入:按词数截断全文,截断时注明。 */
+export function buildSummaryUserPrompt(paragraphs: string[], maxWords = SUMMARY_MAX_WORDS): string {
+	const out: string[] = [];
+	let n = 0;
+	let truncated = false;
+	for (const p of paragraphs) {
+		const w = p.split(/\s+/).filter(Boolean).length;
+		if (n + w > maxWords && out.length > 0) {
+			truncated = true;
+			break;
+		}
+		out.push(p);
+		n += w;
+	}
+	const body = out.join("\n\n");
+	return truncated ? `${body}\n\n(全文较长,以上为前 ${n} 词)` : body;
+}
+
+/** 解析摘要输出;拿不到一句话概括时返回 null。 */
+export function parseSummary(raw: string): ArticleSummaryContent | null {
+	const obj = extractJsonObject(raw ?? "") as
+		| { gist?: unknown; points?: unknown; tags?: unknown }
+		| null;
+	if (!obj || typeof obj !== "object") return null;
+	const gist = typeof obj.gist === "string" ? obj.gist.trim() : "";
+	if (!gist) return null;
+	const strings = (v: unknown, max: number): string[] =>
+		(Array.isArray(v) ? v : [])
+			.filter((x): x is string => typeof x === "string")
+			.map((x) => x.trim().replace(/^[#\s]+/, ""))
+			.filter(Boolean)
+			.slice(0, max);
+	return { gist, points: strings(obj.points, 5), tags: strings(obj.tags, 4) };
+}
+
 /**
  * 从模型输出里稳健地抽出 JSON 对象。
  * 容忍:前后废话、```json 代码块、尾随逗号(轻微)。

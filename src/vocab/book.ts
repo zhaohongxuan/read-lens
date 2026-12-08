@@ -7,19 +7,28 @@
 // 而且不依赖 Canvas 的 JSON 字段(那些字段 Obsidian 保存时可能丢掉)。
 
 import {
+	addCardsToDoc,
 	cardMarkdown,
 	parseCardMarkdown,
+	setCardText,
 	type CanvasDoc,
 	type VocabCard,
 } from "../canvas";
 
-/** 生词本里的阶段(刻意不做间隔重复:本插件是阅读助手,不是复习工具)。 */
-export type VocabStage = "learning" | "ignored";
+/**
+ * 生词本里的阶段(刻意不做间隔重复:本插件是阅读助手,不是复习工具)。
+ *   learning 学习中(默认) / ignored 不学习 / mastered 已掌握
+ * 「已掌握」的词不出精读卡片、不做弱高亮;以前存在单独的「已掌握词汇」Canvas,现在合并为一个阶段。
+ */
+export type VocabStage = "learning" | "ignored" | "mastered";
+
+const STAGE_SET = new Set<string>(["learning", "ignored", "mastered"]);
+const isStage = (v: unknown): v is VocabStage => typeof v === "string" && STAGE_SET.has(v);
 
 export interface VocabMeta {
 	/** 加入时间(ISO) */
 	at?: string;
-	/** learning=学习中(默认);ignored=不学习(默认筛选下隐藏) */
+	/** learning=学习中(默认);ignored=不学习;mastered=已掌握(「全部」里不显示) */
 	stage?: VocabStage;
 	tags?: string[];
 }
@@ -41,7 +50,7 @@ export function normalizeTag(tag: string): string {
 export function encodeMeta(meta: VocabMeta): string {
 	const clean: VocabMeta = {};
 	if (meta.at) clean.at = meta.at;
-	if (meta.stage === "learning" || meta.stage === "ignored") clean.stage = meta.stage;
+	if (isStage(meta.stage)) clean.stage = meta.stage;
 	const tags = (meta.tags ?? []).map(normalizeTag).filter(Boolean);
 	if (tags.length > 0) clean.tags = Array.from(new Set(tags));
 	return `%% rl:${JSON.stringify(clean)} %%`;
@@ -57,7 +66,7 @@ export function decodeMeta(text: string): VocabMeta {
 			if (!j || typeof j !== "object") return {};
 			const meta: VocabMeta = {};
 			if (typeof j.at === "string" && j.at.trim()) meta.at = j.at;
-			if (j.stage === "learning" || j.stage === "ignored") meta.stage = j.stage;
+			if (isStage(j.stage)) meta.stage = j.stage;
 			if (Array.isArray(j.tags)) {
 				const tags = j.tags
 					.filter((t): t is string => typeof t === "string")
@@ -125,7 +134,7 @@ export type VocabSort = "added" | "rank" | "word";
 export interface VocabQuery {
 	/** 关键词:匹配词形 / 释义 / 原句 / 来源 / 标签 */
 	q?: string;
-	/** all=全部;否则按阶段筛 */
+	/** all=全部(不含已掌握);否则按阶段筛 */
 	stage?: "all" | VocabStage;
 	/** 来源筛选:"all"=全部;""=无来源;否则精确匹配 */
 	source?: string;
@@ -144,7 +153,9 @@ export function queryEntries(entries: VocabEntry[], query: VocabQuery = {}): Voc
 	const tag = query.tag ? normalizeTag(query.tag) : "";
 
 	let out = entries.filter((e) => {
-		if (stage !== "all" && (e.meta.stage ?? "learning") !== stage) return false;
+		const st = e.meta.stage ?? "learning";
+		// 「全部」= 还在生词本里的词;已掌握的只在「已掌握」筛选下出现
+		if (stage === "all" ? st === "mastered" : st !== stage) return false;
 		if (source !== "all" && (e.source ?? "") !== source) return false;
 		if (tag && !(e.meta.tags ?? []).map(normalizeTag).includes(tag)) return false;
 		if (q) {
@@ -185,15 +196,72 @@ export function queryEntries(entries: VocabEntry[], query: VocabQuery = {}): Voc
 	return out;
 }
 
-/** 各阶段数量(默认阶段 learning 也算进去)。 */
-export function countByStage(entries: VocabEntry[]): { all: number; learning: number; ignored: number } {
+/** 各阶段数量(默认阶段 learning 也算进去;all 不含已掌握)。 */
+export function countByStage(entries: VocabEntry[]): {
+	all: number;
+	learning: number;
+	ignored: number;
+	mastered: number;
+} {
 	let learning = 0;
 	let ignored = 0;
+	let mastered = 0;
 	for (const e of entries) {
-		if ((e.meta.stage ?? "learning") === "ignored") ignored++;
+		const st = e.meta.stage ?? "learning";
+		if (st === "ignored") ignored++;
+		else if (st === "mastered") mastered++;
 		else learning++;
 	}
-	return { all: entries.length, learning, ignored };
+	return { all: learning + ignored, learning, ignored, mastered };
+}
+
+/** 已掌握的词(小写):精读不出卡片、不做弱高亮。 */
+export function masteredWords(entries: VocabEntry[]): Set<string> {
+	const out = new Set<string>();
+	for (const e of entries) if (e.meta.stage === "mastered") out.add(e.word.toLowerCase());
+	return out;
+}
+
+/** 还算「在生词本里」的词(小写,不含已掌握):卡片上的「已添加」状态用。 */
+export function bookWords(entries: VocabEntry[]): Set<string> {
+	const out = new Set<string>();
+	for (const e of entries) if (e.meta.stage !== "mastered") out.add(e.word.toLowerCase());
+	return out;
+}
+
+/**
+ * 把旧版「已掌握词汇」Canvas 的词合并进生词本:
+ *   - 生词本里已有的词 -> 改为 mastered(保留原有卡片内容与时间、标签)
+ *   - 没有的词 -> 新建卡片,阶段 mastered
+ * 返回合并后的文档与新增 / 改阶段的数量。纯函数。
+ */
+export function mergeMasteredIntoBook(
+	book: CanvasDoc,
+	mastered: CanvasDoc
+): { doc: CanvasDoc; added: number; updated: number } {
+	const existing = new Map(entriesFromDoc(book).map((e) => [e.word.toLowerCase(), e]));
+	let doc = book;
+	let updated = 0;
+	const toAdd: VocabCard[] = [];
+	for (const m of entriesFromDoc(mastered)) {
+		const key = m.word.toLowerCase();
+		const cur = existing.get(key);
+		if (cur) {
+			if (cur.meta.stage === "mastered") continue;
+			doc = setCardText(doc, cur.word, cardTextWithMeta(cur, withStage(cur.meta, "mastered"))).doc;
+			updated++;
+		} else if (!toAdd.some((c) => c.word.toLowerCase() === key)) {
+			const { meta: _meta, nodeId: _id, ...card } = m;
+			toAdd.push(card);
+		}
+	}
+	const r = addCardsToDoc(doc, toAdd);
+	doc = r.doc;
+	for (const c of r.added) {
+		const orig = entriesFromDoc(mastered).find((m) => m.word.toLowerCase() === c.word.toLowerCase());
+		doc = setCardText(doc, c.word, cardTextWithMeta(c, withStage(orig?.meta ?? {}, "mastered"))).doc;
+	}
+	return { doc, added: r.added.length, updated };
 }
 
 /** 来源列表(按数量降序),含「无来源」一项。 */

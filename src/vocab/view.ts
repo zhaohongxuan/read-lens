@@ -33,6 +33,7 @@ const STAGES: { id: "all" | VocabStage; label: string; icon: string }[] = [
 	{ id: "all", label: "全部", icon: "layers" },
 	{ id: "learning", label: "学习中", icon: "book-open" },
 	{ id: "ignored", label: "不学习", icon: "ban" },
+	{ id: "mastered", label: "已掌握", icon: "graduation-cap" },
 ];
 
 export class VocabView extends ItemView {
@@ -236,7 +237,7 @@ export class VocabView extends ItemView {
 		this.renderFooter(page.page, page.pages, page.total);
 	}
 
-	private renderChips(counts: { all: number; learning: number; ignored: number }): void {
+	private renderChips(counts: Record<"all" | VocabStage, number>): void {
 		this.chipsEl.empty();
 		for (const s of STAGES) {
 			const btn = this.chipsEl.createEl("button", { cls: "read-lens-vb__chip" });
@@ -296,7 +297,7 @@ export class VocabView extends ItemView {
 		this.bulkEl.createSpan({ cls: "read-lens-vb__bulk-count", text: `已选 ${this.selected.size} 个` });
 		const words = Array.from(this.selected);
 
-		const masterBtn = this.iconBtn(this.bulkEl, "graduation-cap", "标记为已掌握", "", "加入「已掌握词汇」并从生词本移除");
+		const masterBtn = this.iconBtn(this.bulkEl, "graduation-cap", "标记为已掌握", "", "标为已掌握(精读里不再出卡片和高亮)");
 		masterBtn.addEventListener("click", () => {
 			void this.runBulk(async () => {
 				const n = await this.plugin.masterVocabWords(words);
@@ -405,6 +406,7 @@ export class VocabView extends ItemView {
 		row.dataset.word = e.word;
 		if (this.selected.has(e.word)) row.addClass("is-selected");
 		if (stage === "ignored") row.addClass("is-ignored");
+		if (stage === "mastered") row.addClass("is-mastered");
 
 		const box = row.createEl("input", { attr: { type: "checkbox", "aria-label": `选择 ${e.word}` } });
 		box.checked = this.selected.has(e.word);
@@ -451,13 +453,15 @@ export class VocabView extends ItemView {
 
 		// 阶段:点击在「学习中 / 不学习」之间切换
 		const stageCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__stage" });
-		const stageBtn = this.iconAction(
-			stageCell,
-			stage === "ignored" ? "ban" : "book-open",
-			stage === "ignored" ? "不学习(点击改回学习中)" : "学习中(点击设为不学习)"
-		);
+		const STAGE_BTN: Record<VocabStage, { icon: string; tip: string; next: VocabStage }> = {
+			learning: { icon: "book-open", tip: "学习中(点击设为不学习)", next: "ignored" },
+			ignored: { icon: "ban", tip: "不学习(点击改回学习中)", next: "learning" },
+			mastered: { icon: "graduation-cap", tip: "已掌握(点击改回学习中)", next: "learning" },
+		};
+		const sb = STAGE_BTN[stage];
+		const stageBtn = this.iconAction(stageCell, sb.icon, sb.tip);
 		stageBtn.addEventListener("click", () => {
-			const next: VocabStage = stage === "ignored" ? "learning" : "ignored";
+			const next: VocabStage = sb.next;
 			void this.runBulk(async () => {
 				await this.plugin.setVocabStage([e.word], next);
 			});
@@ -484,14 +488,16 @@ export class VocabView extends ItemView {
 
 		// 行操作
 		const tools = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__tools" });
-		const masterBtn = this.iconAction(tools, "graduation-cap", "标记为已掌握(以后不再出现)");
-		masterBtn.addEventListener("click", () => {
-			void this.runBulk(async () => {
-				await this.plugin.masterVocabWords([e.word]);
-				this.selected.delete(e.word);
-				new Notice(`已标记为已掌握:${e.word}`);
+		if (stage !== "mastered") {
+			const masterBtn = this.iconAction(tools, "graduation-cap", "标记为已掌握(精读里不再出现)");
+			masterBtn.addEventListener("click", () => {
+				void this.runBulk(async () => {
+					await this.plugin.masterVocabWords([e.word]);
+					this.selected.delete(e.word);
+					new Notice(`已标记为已掌握:${e.word}`);
+				});
 			});
-		});
+		}
 		const delBtn = this.iconAction(tools, "x", "从生词本删除");
 		delBtn.addEventListener("click", () => {
 			void this.runBulk(async () => {

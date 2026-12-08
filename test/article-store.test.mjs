@@ -427,3 +427,28 @@ test("mergeVocab preserves manual records", () => {
 test("quoteKey normalizes whitespace and case", () => {
 	assert.equal(S.quoteKey("  The   Slow\tTakeoff "), "the slow takeoff");
 });
+
+// ------------------------------------------------------------------ 全文摘要
+
+test("summary round-trips through parseStore and is fresh only for the same content", () => {
+	const base = S.emptyStore("A.md", "h1", "m1");
+	const withSum = S.setSummary(base, {
+		gist: "一句话",
+		points: ["a", "b"],
+		tags: ["t"],
+		contentHash: "h1",
+		model: "m1",
+	});
+	const back = S.parseStore(S.serializeStore(withSum));
+	assert.equal(back.summary.gist, "一句话");
+	assert.deepEqual(back.summary.points, ["a", "b"]);
+	assert.equal(S.isSummaryFresh(back, "h1"), true);
+	assert.equal(S.isSummaryFresh(back, "h2"), false);
+	assert.equal(S.isSummaryFresh(back, "h1", "m2"), false);
+	assert.equal(S.isSummaryFresh(null, "h1"), false);
+});
+
+test("parseStore drops a malformed summary", () => {
+	const raw = JSON.stringify({ ...S.emptyStore("A.md", "h1"), summary: { points: ["x"] } });
+	assert.equal(S.parseStore(raw).summary, undefined);
+});

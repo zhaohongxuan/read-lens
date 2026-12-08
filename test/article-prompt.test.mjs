@@ -232,3 +232,35 @@ test("parseSentenceAnalysis returns null for empty output", () => {
 	assert.equal(P.parseSentenceAnalysis("   "), null);
 	assert.equal(P.parseSentenceAnalysis(null), null);
 });
+
+// ------------------------------------------------------------------ 全文摘要
+
+test("parseSummary reads gist, points and tags", () => {
+	const s = P.parseSummary(
+		'好的:{"gist":"讲如何用好 AI 代理","points":["要点一"," 要点二 ",""],"tags":["#人工智能","效率"]}'
+	);
+	assert.equal(s.gist, "讲如何用好 AI 代理");
+	assert.deepEqual(s.points, ["要点一", "要点二"]);
+	assert.deepEqual(s.tags, ["人工智能", "效率"]);
+});
+
+test("parseSummary returns null without a gist", () => {
+	assert.equal(P.parseSummary('{"points":["x"]}'), null);
+	assert.equal(P.parseSummary("not json"), null);
+});
+
+test("parseSummary caps points at 5 and tags at 4", () => {
+	const s = P.parseSummary(
+		JSON.stringify({ gist: "g", points: ["1", "2", "3", "4", "5", "6"], tags: ["a", "b", "c", "d", "e"] })
+	);
+	assert.equal(s.points.length, 5);
+	assert.equal(s.tags.length, 4);
+});
+
+test("buildSummaryUserPrompt truncates long articles and says so", () => {
+	const para = Array(100).fill("word").join(" ");
+	const all = P.buildSummaryUserPrompt([para, para, para], 250);
+	assert.ok(all.includes("前 200 词"));
+	assert.equal(all.split("\n\n").length, 3); // 两段 + 截断说明
+	assert.ok(!P.buildSummaryUserPrompt([para], 250).includes("前 "));
+});

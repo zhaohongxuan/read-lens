@@ -43,7 +43,10 @@ import {
 	removeManualQuote,
 	mergeVocab,
 	quoteKey,
+	setSummary,
+	isSummaryFresh,
 	type ArticleStore,
+	type ArticleSummary,
 	type ChunkResult,
 } from "./store";
 import { locateQuote } from "./anchor";
@@ -108,6 +111,10 @@ const BLOCK_TAGS = new Set([
 
 /** 卡片比原文锚点上移的像素数,让卡片视觉上贴近对应的句子。 */
 const CARD_ANCHOR_LIFT = 40;
+/** 摘要卡片与下面第一张讲解卡片的间距。 */
+const SUMMARY_GAP = 16;
+/** 阅读速度估算(词/分钟),用于摘要卡片的「约 N 分钟」。 */
+const READING_WPM = 200;
 
 export class ArticleView extends ItemView {
 	private plugin: ReadLensPlugin;
@@ -147,7 +154,7 @@ export class ArticleView extends ItemView {
 	private searchVisible = false;
 	/** 生词本里已有的词(小写),用于卡片显示「已添加」 */
 	private canvasWords = new Set<string>();
-	/** 已掌握词汇(黑名单):这些词不出卡片、不做高亮 */
+	/** 已掌握的词(生词本里阶段为已掌握):这些词不出卡片、不做高亮 */
 	private mastered = new Set<string>();
 	private anchors: Anchor[] = [];
 	private anchorSeq = 0;
@@ -160,6 +167,15 @@ export class ArticleView extends ItemView {
 	private skipVocab = false;
 	/** onOpen 之前就收到的恢复路径(setState 可能早于 onOpen 完成) */
 	private pendingSourcePath: string | null = null;
+
+	// ---- 摘要卡片(右栏顶部) ----
+	private summaryEl: HTMLElement | null = null;
+	private summaryMetaEl: HTMLElement | null = null;
+	/** 摘要收起(只留一句话概括);整个会话内对所有文章生效 */
+	private summaryCollapsed = false;
+	/** 正在生成摘要的文章路径(切换文章后丢弃旧结果) */
+	private summarizingPath: string | null = null;
+	private summaryError: string | null = null;
 
 	constructor(leaf: WorkspaceLeaf, plugin: ReadLensPlugin) {
 		super(leaf);
@@ -592,6 +608,8 @@ export class ArticleView extends ItemView {
 
 		this.chunks = this.plugin.planChunks(this.markdown);
 		this.store = await this.plugin.loadArticleStore(this.sourcePath);
+		this.summaryError = null;
+		this.renderSummary();
 		const model = this.plugin.settings.llmModel;
 		const hashes = this.chunks.map((c) => c.hash);
 		const pending = pendingHashes(this.store, hashes, model);
@@ -726,6 +744,12 @@ export class ArticleView extends ItemView {
 				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
 		}
 
+		// 摘要:先画已有的;没有或已过期就先生成(LLM 串行排队,摘要排在第一个,先出全文概览)
+		this.renderSummary();
+		if (force || !isSummaryFresh(this.store, this.plugin.hashMarkdown(this.markdown), model)) {
+			void this.generateSummary();
+		}
+
 		const pending = new Set(pendingHashes(this.store, allHashes, model));
 		const todo = this.chunks.filter((c) => pending.has(c.hash));
 
@@ -827,6 +851,7 @@ export class ArticleView extends ItemView {
 				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
 		}
 
+		this.renderSummary();
 		// 难点句走缓存,重点词全部重选(缓存里的旧词卡先不画)
 		this.skipVocab = true;
 		this.applyManualQuotes();
@@ -915,6 +940,8 @@ export class ArticleView extends ItemView {
 		this.anchors = [];
 		this.anchorSeq = 0;
 		this.rightEl?.empty();
+		this.summaryEl = null;
+		this.summaryMetaEl = null;
 		this.clearSvg();
 		this.clearSearch();
 	}
@@ -1213,7 +1240,7 @@ export class ArticleView extends ItemView {
 			);
 		}
 		if (isMastered(this.mastered, word)) {
-			new Notice(`ReadLens:${word} 已在「已掌握词汇」里,不会展示`);
+			new Notice(`ReadLens:${word} 在生词本里已标为已掌握,不会展示`);
 			return;
 		}
 		const w0 = word.trim().toLowerCase();
@@ -1497,7 +1524,7 @@ export class ArticleView extends ItemView {
 	}
 
 	/**
-	 * 标记为已掌握:加入全局「已掌握词汇」表,并从当前文章移除卡片与高亮。
+	 * 标记为已掌握:生词本里该词阶段改为「已掌握」(没有就新建),并从当前文章移除卡片与高亮。
 	 * 与「删除」的区别:删除只影响本篇,已掌握对所有文章生效。
 	 */
 	async masterWord(word: string): Promise<void> {
@@ -1530,7 +1557,7 @@ export class ArticleView extends ItemView {
 		this.anchors = keep;
 		this.renderCards();
 		this.relayout();
-		new Notice(`已加入「已掌握词汇」:${w}`);
+		new Notice(`已标为已掌握:${w}`);
 	}
 
 	/**
@@ -1853,6 +1880,158 @@ export class ArticleView extends ItemView {
 		this.relayout();
 	}
 
+	// ------------------------------------------------------------------ 摘要卡片
+
+	/**
+	 * 右栏顶部的摘要卡片:一句话概括 + 要点 + 主题标签,底部是篇幅 / 阅读时间 / 难点与重点词数。
+	 * 摘要存在侧车里(按全文哈希失效);没有摘要时显示「生成摘要」入口,不自动花 token ——
+	 * 点「分析本文」时会顺带先生成。
+	 */
+	private renderSummary(): void {
+		if (!this.rightEl) return;
+		this.summaryEl?.remove();
+		this.summaryEl = null;
+		this.summaryMetaEl = null;
+		if (!this.markdown) return;
+
+		const summary = this.store?.summary;
+		const fresh = isSummaryFresh(this.store, this.plugin.hashMarkdown(this.markdown));
+		const loading = this.summarizingPath === this.sourcePath;
+
+		const card = createDiv({ cls: "read-lens-al-card read-lens-summary" });
+		this.rightEl.prepend(card);
+		this.summaryEl = card;
+		card.toggleClass("is-collapsed", this.summaryCollapsed && !!summary);
+
+		const head = card.createDiv({ cls: "read-lens-summary__head" });
+		setIcon(head.createSpan({ cls: "read-lens-summary__icon" }), "scroll-text");
+		head.createSpan({ cls: "read-lens-al-card__badge read-lens-summary__badge", text: "摘要" });
+		const tools = head.createDiv({ cls: "read-lens-summary__tools" });
+
+		if (summary) {
+			const copyBtn = this.iconAction(tools, "copy", "复制摘要");
+			copyBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void navigator.clipboard?.writeText(summaryText(summary));
+				new Notice("已复制摘要");
+			});
+			const againBtn = this.iconAction(tools, "refresh-cw", "重新生成摘要");
+			againBtn.disabled = loading;
+			againBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.generateSummary();
+			});
+			const foldBtn = this.iconAction(
+				tools,
+				this.summaryCollapsed ? "chevron-down" : "chevron-up",
+				this.summaryCollapsed ? "展开摘要" : "收起摘要"
+			);
+			foldBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				this.summaryCollapsed = !this.summaryCollapsed;
+				this.renderSummary();
+				this.relayout();
+			});
+		}
+
+		if (summary) {
+			card.createDiv({ cls: "read-lens-summary__gist", text: summary.gist });
+			if (!this.summaryCollapsed) {
+				if (summary.points.length > 0) {
+					const ul = card.createEl("ul", { cls: "read-lens-summary__points" });
+					for (const pt of summary.points) ul.createEl("li", { text: pt });
+				}
+				if (summary.tags.length > 0) {
+					const tags = card.createDiv({ cls: "read-lens-summary__tags" });
+					for (const t of summary.tags) tags.createSpan({ cls: "read-lens-summary__tag", text: t });
+				}
+			}
+			if (!fresh && !loading) {
+				card.createDiv({
+					cls: "read-lens-summary__stale",
+					text: "原文已修改,摘要可能过时,点 ↻ 重新生成",
+				});
+			}
+		} else if (loading) {
+			card.createDiv({ cls: "read-lens-summary__placeholder", text: "正在生成摘要…" });
+		} else {
+			const empty = card.createDiv({ cls: "read-lens-summary__placeholder" });
+			empty.createSpan({
+				text: this.summaryError ? `生成失败:${this.summaryError}` : "还没有摘要。",
+			});
+			const btn = empty.createEl("button", { cls: "read-lens-btn read-lens-summary__gen" });
+			setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), "sparkles");
+			btn.createSpan({ cls: "read-lens-btn__text", text: this.summaryError ? "重试" : "生成摘要" });
+			btn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.generateSummary();
+			});
+		}
+		if (loading && summary) card.addClass("is-loading");
+
+		this.summaryMetaEl = card.createDiv({ cls: "read-lens-summary__meta" });
+		this.updateSummaryMeta();
+	}
+
+	/** 摘要卡片底部:篇幅、阅读时间、难点与重点词数(随分析进度更新)。 */
+	private updateSummaryMeta(): void {
+		const el = this.summaryMetaEl;
+		if (!el || !this.markdown) return;
+		const words = this.plugin.countWords(this.markdown);
+		const minutes = Math.max(1, Math.round(words / READING_WPM));
+		const difficult = this.anchors.filter((a) => a.kind === "difficult").length;
+		const vocab = this.anchors.filter((a) => a.kind === "vocab").length;
+		const items: [string, string][] = [
+			["file-text", `${words.toLocaleString("en-US")} 词`],
+			["clock", `约 ${minutes} 分钟`],
+		];
+		if (difficult > 0) items.push(["quote", `${difficult} 处难点`]);
+		if (vocab > 0) items.push(["book-a", `${vocab} 个重点词`]);
+		const key = items.map((i) => i[1]).join("|");
+		if (el.dataset.key === key) return; // 没变化就不重画(relayout 调得很频繁)
+		el.dataset.key = key;
+		el.empty();
+		for (const [icon, text] of items) {
+			const it = el.createSpan({ cls: "read-lens-summary__meta-item" });
+			setIcon(it.createSpan({ cls: "read-lens-summary__meta-icon" }), icon);
+			it.createSpan({ text });
+		}
+	}
+
+	/** 生成(或重新生成)摘要,写入侧车并刷新卡片。 */
+	private async generateSummary(): Promise<void> {
+		if (!this.markdown || this.summarizingPath === this.sourcePath) return;
+		const path = this.sourcePath;
+		const markdown = this.markdown;
+		const model = this.plugin.settings.llmModel;
+		this.summarizingPath = path;
+		this.summaryError = null;
+		this.renderSummary();
+		this.relayout();
+		try {
+			const content = await this.plugin.summarizeArticle(markdown);
+			if (this.sourcePath !== path) return; // 已切到别的文章
+			const summary: ArticleSummary = {
+				...content,
+				contentHash: this.plugin.hashMarkdown(markdown),
+				model,
+				at: new Date().toISOString(),
+			};
+			const base =
+				this.store ?? emptyStore(path, this.plugin.hashMarkdown(markdown), model);
+			this.store = setSummary(base, summary);
+			await this.plugin.saveArticleStore(this.store);
+		} catch (e) {
+			if (this.sourcePath === path) this.summaryError = (e as Error).message || String(e);
+		} finally {
+			if (this.summarizingPath === path) this.summarizingPath = null;
+			if (this.sourcePath === path) {
+				this.renderSummary();
+				this.relayout();
+			}
+		}
+	}
+
 	private renderCards(): void {
 		// 句中词(有 parentId)渲染到第二列
 		for (const a of this.anchors) {
@@ -1964,7 +2143,14 @@ export class ArticleView extends ItemView {
 
 	/** 重新测量锚点、摆放卡片、画连线。 */
 	private relayout(): void {
-		if (!this.innerEl || this.anchors.length === 0) return;
+		if (!this.innerEl) return;
+		this.updateSummaryMeta();
+		const summaryH = this.summaryEl?.offsetHeight ?? 0;
+		const start = summaryH > 0 ? summaryH + SUMMARY_GAP : 0;
+		if (this.anchors.length === 0) {
+			this.rightEl.setCssProps({ "--read-lens-min-h": `${summaryH}px` });
+			return;
+		}
 		const innerRect = this.innerEl.getBoundingClientRect();
 		const rightRect = this.rightEl.getBoundingClientRect();
 		const leftRect = this.leftEl.getBoundingClientRect();
@@ -2004,9 +2190,9 @@ export class ArticleView extends ItemView {
 			};
 		});
 		// 同一列:子卡片必须排在父卡片下方,否则会重叠
-		const layouts = layoutGroups(specs, 12, { childrenBelow: true });
+		const layouts = layoutGroups(specs, 12, { childrenBelow: true, start });
 
-		let maxBottom = 0;
+		let maxBottom = summaryH;
 		parents.forEach((p, i) => {
 			const lay = layouts[i];
 			if (p.card) {
@@ -2222,4 +2408,12 @@ export class ArticleView extends ItemView {
 
 function escapeRegExp(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 摘要的纯文本(复制用)。 */
+function summaryText(s: { gist: string; points: string[]; tags: string[] }): string {
+	const lines = [s.gist];
+	for (const p of s.points) lines.push(`- ${p}`);
+	if (s.tags.length > 0) lines.push(s.tags.map((t) => `#${t}`).join(" "));
+	return lines.join("\n");
 }

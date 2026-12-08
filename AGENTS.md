@@ -11,7 +11,7 @@ Three surfaces:
 1. **整篇文章精读(双栏)** —— 左栏原文 + 高亮,右栏讲解卡片,曲线连接。
    难点句讲解来自 LLM,重点词释义来自本地 ECDICT 词典。
 2. **阅读库 Gallery** —— 手动加入想读的文章,卡片墙展示(封面/状态/统计),点卡片进精读。
-3. **词汇管理** —— 生词本与「已掌握词汇表」都存成 **Obsidian Canvas**。
+3. **词汇管理** —— 生词本存成一个 **Obsidian Canvas**(默认 `Vocabulary.canvas`,设置里可重命名 / 关联);已掌握的词也在里面,用阶段区分。
 
 另有:选中一句的**浮卡/侧边栏**分析面板(翻译、难点讲解、重点词)。
 
@@ -143,7 +143,7 @@ docs/                screenshots(README 用)、social(分享图)
 | `meta.ts` | 标题/作者/来源/词数;标题优先 H1 并跳过 References 等结构词 | `library-meta.test.mjs` |
 | `index.ts` | 清单 `.readlens/library.json` 增删改、排序、失效检测、上下篇 | `library-index.test.mjs` |
 | `status.ts` | 由侧车判定 未分析/部分/已分析 + 统计 + 筛选 | `library-status.test.mjs` |
-| `mastered.ts` | 已掌握词汇表(Canvas 读写) | `library-mastered.test.mjs` |
+| `mastered.ts` | 已掌握判断(数据来自生词本里阶段为 mastered 的词) | `library-mastered.test.mjs` |
 | `view.ts` | Gallery `ItemView`:卡片墙、封面、徽标、筛选排序 | `library-view-cover.test.mjs` |
 
 要点:
@@ -151,7 +151,7 @@ docs/                screenshots(README 用)、social(分享图)
 - **卡片高度不能被压缩**:网格用 `grid-auto-rows: max-content`,封面与信息区都 `flex: 0 0 auto`
   (否则窄侧栏里标题/徽标会被 `overflow: hidden` 裁掉——踩过)。
 - 封面 16:9 用 `aspect-ratio` + `min-height` 兜底;远程图 `onerror` 时移除 img 露出渐变。
-- 「已添加 / 已掌握」状态以 **Canvas 生词本 / 已掌握表** 为准,不能只存内存(重开会丢——踩过)。
+- 「已添加 / 已掌握」状态以 **Canvas 生词本**(卡片阶段)为准,不能只存内存(重开会丢——踩过)。
 
 ### 生词本(`src/vocab/`)
 
@@ -165,8 +165,10 @@ docs/                screenshots(README 用)、social(分享图)
 - **元信息写在卡片文本末尾的一行隐藏注释里**:`%% rl:{"at":…,"stage":…,"tags":[…]} %%`。
   Obsidian 渲染 Markdown 时会隐藏 `%%…%%`,不依赖 Canvas 的 JSON 字段(那些字段保存时可能丢)。
   旧卡片没有这一行也能读(阶段默认 `learning`、无时间)。
-- 阶段只有 `learning` / `ignored`,**刻意不做间隔重复**(本插件是阅读助手,不是复习工具)。
-  「标记为已掌握」= 加入「已掌握词汇」Canvas 并从生词本移除。
+- 阶段只有 `learning` / `ignored` / `mastered`,**刻意不做间隔重复**(本插件是阅读助手,不是复习工具)。
+  「标记为已掌握」= 阶段改为 `mastered`,卡片留在生词本里;「全部」筛选不显示已掌握的词。
+- 旧版的「已掌握词汇.canvas」在启动时自动合并进生词本(阶段 mastered),合并写盘成功后才删旧文件
+  (`main.ts` 的 `migrateMasteredCanvas`)。旧默认文件名 `生词本.canvas` 存在且用户没存过路径时继续沿用。
 - 卡片文本必须能被 `parseCardMarkdown` 读回来(生词本视图靠它),改 `cardMarkdown` 时两边一起改。
 - 新词入库时由 `main.ts` 的 `addWordsToCanvas` 盖上 `at`,否则列表里没有日期分组。
 

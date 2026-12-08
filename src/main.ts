@@ -9,6 +9,7 @@ import {
 	FuzzySuggestModal,
 	normalizePath,
 	requestUrl,
+	requireApiVersion,
 	WorkspaceLeaf,
 	ItemView,
 } from "obsidian";
@@ -52,16 +53,14 @@ import {
 } from "./library/index";
 import { extractMeta } from "./library/meta";
 import { pickCover } from "./library/cover";
-import {
-	masteredWordsFromCanvas,
-	addMasteredToDoc,
-	removeMasteredFromDoc,
-} from "./library/mastered";
 import { LibraryView, VIEW_TYPE_LIBRARY } from "./library/view";
 import { VocabView, VIEW_TYPE_VOCAB } from "./vocab/view";
 import {
 	entriesFromDoc,
 	cardTextWithMeta,
+	bookWords,
+	masteredWords,
+	mergeMasteredIntoBook,
 	withStage,
 	withTags,
 	type VocabEntry,
@@ -74,6 +73,7 @@ import {
 	chunkMarkdown,
 	countArticleWords,
 	hashText,
+	normalizeToParagraphs,
 	type Chunk,
 } from "./article/chunk";
 import { analyzeChunks } from "./article/runner";
@@ -81,7 +81,11 @@ import { collectWeakVocab } from "./article/vocab";
 import {
 	buildSentenceSystemPrompt,
 	buildSentenceUserPrompt,
+	buildSummarySystemPrompt,
+	buildSummaryUserPrompt,
 	parseSentenceAnalysis,
+	parseSummary,
+	type ArticleSummaryContent,
 	type SentenceAnalysis,
 	type SentenceContext,
 } from "./article/prompt";
@@ -102,6 +106,9 @@ import {
 	type CanvasDoc,
 	type VocabCard,
 } from "./canvas";
+
+/** 旧版「已掌握词汇」Canvas 的默认路径(只用于一次性迁移)。 */
+const LEGACY_MASTERED_PATH = "已掌握词汇.canvas";
 
 export default class ReadLensPlugin extends Plugin {
 	settings!: ReadLensSettings;
@@ -454,6 +461,7 @@ export default class ReadLensPlugin extends Plugin {
 		// 1) 首次启动词典不存在则自动下载(可在设置里关掉);2) 建核心索引(只在首次 / 词典变更后建一次)
 		this.app.workspace.onLayoutReady(() => {
 			void (async () => {
+				await this.migrateMasteredCanvas().catch(() => undefined);
 				if (this.settings.autoDownloadDict) await this.downloadDictionary(false);
 				await this.ensureCoreIndex();
 			})();
@@ -706,76 +714,94 @@ export default class ReadLensPlugin extends Plugin {
 	// ------------------------------------------------------------------ 阅读库
 
 	// ------------------------------------------------------------------ 已掌握词汇
+	//
+	// 已掌握 = 生词本里阶段为 mastered 的词(以前是单独的「已掌握词汇」Canvas,已合并)。
 
-	private masteredPath(): string {
-		return normalizePath(this.settings.masteredPath || "已掌握词汇.canvas");
-	}
-
-	/** 读取已掌握词汇表(Canvas;不存在返回空集合)。 */
+	/** 已掌握的词(小写):精读不出卡片、不做弱高亮。 */
 	async loadMastered(): Promise<Set<string>> {
-		const adapter = this.app.vault.adapter;
-		const path = this.masteredPath();
-		try {
-			if (!(await adapter.exists(path))) return new Set();
-			return masteredWordsFromCanvas(await adapter.read(path));
-		} catch {
-			return new Set();
-		}
+		const r = await this.loadVocabEntries();
+		return masteredWords(r.entries);
 	}
 
-	/** 把一个词加入已掌握词汇表(带词典释义,生成卡片)。 */
+	/**
+	 * 把一个词标为已掌握:生词本里有就改阶段,没有就带词典释义新建一张已掌握卡片。
+	 */
 	async addMasteredWord(word: string): Promise<void> {
 		const w = word.trim().toLowerCase();
 		if (!w) return;
-		const adapter = this.app.vault.adapter;
-		const path = this.masteredPath();
-		const raw = (await adapter.exists(path)) ? await adapter.read(path) : "";
-		const doc = parseCanvas(raw);
-
-		// 查词典,让卡片带上音标/释义
+		const entries = (await this.loadVocabEntries()).entries;
+		if (entries.some((e) => e.word.toLowerCase() === w)) {
+			await this.setVocabStage([w], "mastered");
+			return;
+		}
 		const entry = await this.lookupWord(w);
-		const r = addMasteredToDoc(doc, {
-			word: w,
-			phonetic: entry?.phonetic,
+		await this.addWordsToCanvas(
 			// 释义(translation)本身已带词性前缀;tag 是考试标签,不能写进词性位
-			meaning: entry?.translation,
-		});
-		if (!r.added) return;
+			[{ word: w, phonetic: entry?.phonetic, meaning: entry?.translation }],
+			"mastered"
+		);
+	}
 
+	/**
+	 * 一次性迁移:把旧版「已掌握词汇」Canvas 合并进生词本(阶段 mastered),成功后删除旧文件。
+	 * 旧文件不存在或已迁移过就什么都不做。
+	 */
+	private async migrateMasteredCanvas(): Promise<void> {
+		const legacy = (this.settings as unknown as { masteredPath?: string }).masteredPath;
+		const oldPath = normalizePath(legacy || LEGACY_MASTERED_PATH);
+		const adapter = this.app.vault.adapter;
+		if (oldPath === this.vocabCanvasPath() || !(await adapter.exists(oldPath))) {
+			await this.forgetLegacyMasteredPath();
+			return;
+		}
+		const raw = await adapter.read(oldPath);
+		const masteredDoc = parseCanvas(raw);
+		// 文件有内容却一张卡都解析不出来:多半是损坏或被手改过,不合并也不删,留给用户处理
+		if (masteredDoc.nodes.length === 0 && raw.trim() && !/"nodes"\s*:\s*\[\s*\]/.test(raw)) return;
+		const path = this.vocabCanvasPath();
+		const file = this.app.vault.getAbstractFileByPath(path);
+		let added = 0;
+		let updated = 0;
+		if (file instanceof TFile) {
+			await this.app.vault.process(file, (raw) => {
+				const r = mergeMasteredIntoBook(parseCanvas(raw), masteredDoc);
+				added = r.added;
+				updated = r.updated;
+				return JSON.stringify(r.doc, null, 2);
+			});
+		} else {
+			const r = mergeMasteredIntoBook({ nodes: [], edges: [] }, masteredDoc);
+			added = r.added;
+			await this.writeNewCanvas(path, r.doc);
+		}
+		// 合并写盘成功后才删旧文件(用 Obsidian 的回收站,和用户手动删除一致)
+		const oldFile = this.app.vault.getAbstractFileByPath(oldPath);
+		if (oldFile instanceof TFile) {
+			// trashFile 需要 1.6.6(按用户的「删除文件」偏好处理);更老的版本用系统回收站
+			if (requireApiVersion("1.6.6")) await this.app.fileManager.trashFile(oldFile);
+			else await this.app.vault.trash(oldFile, true);
+		}
+		await this.forgetLegacyMasteredPath();
+		if (added + updated > 0) {
+			new Notice(`ReadLens:已把「已掌握词汇」合并进生词本(${added + updated} 个词,状态为已掌握)`, 8000);
+		}
+	}
+
+	private async forgetLegacyMasteredPath(): Promise<void> {
+		const s = this.settings as unknown as Record<string, unknown>;
+		if ("masteredPath" in s) {
+			delete s.masteredPath;
+			await this.saveSettings();
+		}
+	}
+
+	/** 新建一个 Canvas 文件(自动建目录)。 */
+	private async writeNewCanvas(path: string, doc: CanvasDoc): Promise<void> {
 		const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-		if (dir && !(await adapter.exists(dir))) {
+		if (dir && !(await this.app.vault.adapter.exists(dir))) {
 			await this.app.vault.createFolder(dir).catch(() => undefined);
 		}
-		await adapter.write(path, JSON.stringify(r.doc, null, 2));
-	}
-
-	/** 从已掌握词汇表移除一个词。 */
-	async removeMasteredWord(word: string): Promise<void> {
-		const adapter = this.app.vault.adapter;
-		const path = this.masteredPath();
-		if (!(await adapter.exists(path))) return;
-		const doc = parseCanvas(await adapter.read(path));
-		const next = removeMasteredFromDoc(doc, word);
-		await adapter.write(path, JSON.stringify(next, null, 2));
-	}
-
-	/** 打开已掌握词汇表 Canvas(不存在则先建一个空表)。 */
-	async openMasteredNote(): Promise<void> {
-		const path = this.masteredPath();
-		const adapter = this.app.vault.adapter;
-		if (!(await adapter.exists(path))) {
-			const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-			if (dir && !(await adapter.exists(dir))) {
-				await this.app.vault.createFolder(dir).catch(() => undefined);
-			}
-			await adapter.write(path, JSON.stringify({ nodes: [], edges: [] }, null, 2));
-		}
-		const file = this.app.vault.getAbstractFileByPath(path);
-		if (file instanceof TFile) {
-			await this.app.workspace.getLeaf(true).openFile(file);
-		} else {
-			new Notice(`ReadLens:无法打开 ${path}`);
-		}
+		await this.app.vault.adapter.write(path, JSON.stringify(doc, null, 2));
 	}
 
 	/** 读取阅读库清单;不存在或损坏返回空清单。 */
@@ -1062,18 +1088,29 @@ export default class ReadLensPlugin extends Plugin {
 	}
 
 	/**
+	 * 对外:生成全文摘要(精读视图右栏顶部的摘要卡片用)。
+	 * 只调 LLM;超长文章只送前 SUMMARY_MAX_WORDS 词。失败抛 LLMError。
+	 */
+	async summarizeArticle(markdown: string, signal?: AbortSignal): Promise<ArticleSummaryContent> {
+		if (!this.llm.available) {
+			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
+		}
+		const raw = await this.llm.chat(
+			buildSummarySystemPrompt(),
+			buildSummaryUserPrompt(normalizeToParagraphs(markdown)),
+			{ maxTokens: 800, signal }
+		);
+		const parsed = parseSummary(raw);
+		if (!parsed) throw new LLMError("模型没有返回可用的摘要");
+		return parsed;
+	}
+
+	/**
 	 * 读取生词本里已有的词(小写)。
 	 * 卡片上的「已添加」状态以生词本为准 —— 否则重开文章后状态会丢。
 	 */
 	async getCanvasWords(): Promise<Set<string>> {
-		const path = normalizePath(this.settings.canvasPath || "生词本.canvas");
-		const adapter = this.app.vault.adapter;
-		try {
-			if (!(await adapter.exists(path))) return new Set();
-			return existingWords(parseCanvas(await adapter.read(path)));
-		} catch {
-			return new Set();
-		}
+		return bookWords((await this.loadVocabEntries()).entries);
 	}
 
 	/** 对外:把文章里的一个词加入 Canvas 生词本(带来源文章与原句)。 */
@@ -1293,7 +1330,7 @@ export default class ReadLensPlugin extends Plugin {
 	}
 
 	/** 把词卡片写入 canvas 生词本,返回实际新增数量。 */
-	private async addWordsToCanvas(cards: VocabCard[]): Promise<number> {
+	private async addWordsToCanvas(cards: VocabCard[], stage?: VocabStage): Promise<number> {
 		const path = this.vocabCanvasPath();
 		const vault = this.app.vault;
 		const adapter = vault.adapter;
@@ -1304,7 +1341,7 @@ export default class ReadLensPlugin extends Plugin {
 			const at = new Date().toISOString();
 			let next = doc;
 			for (const c of added) {
-				next = setCardText(next, c.word, cardTextWithMeta(c, { at })).doc;
+				next = setCardText(next, c.word, cardTextWithMeta(c, stage ? { at, stage } : { at })).doc;
 			}
 			return next;
 		};
@@ -1323,19 +1360,51 @@ export default class ReadLensPlugin extends Plugin {
 		// 情况二:文件不存在 -> 确保目录 + 新建
 		const empty: CanvasDoc = { nodes: [], edges: [] };
 		const { doc, added } = addCardsToDoc(empty, cards);
-		const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-		if (dir && !(await adapter.exists(dir))) {
-			await vault.createFolder(dir).catch(() => undefined);
-		}
-		await adapter.write(path, JSON.stringify(stamp(doc, added), null, 2));
+		void adapter;
+		await this.writeNewCanvas(path, stamp(doc, added));
 		return added.length;
 	}
 
 	// ------------------------------------------------------------------ 生词本
 
 	/** 生词本 Canvas 路径。 */
-	private vocabCanvasPath(): string {
-		return normalizePath(this.settings.canvasPath || "生词本.canvas");
+	vocabCanvasPath(): string {
+		return normalizePath(this.settings.canvasPath || DEFAULT_SETTINGS.canvasPath);
+	}
+
+	/**
+	 * 重命名当前生词本(用 Obsidian 的 fileManager,指向它的链接会一起更新)。
+	 * 文件还不存在时只改设置。返回新路径;目标已存在时抛错。
+	 */
+	async renameVocabCanvas(newName: string): Promise<string> {
+		let name = newName.trim().replace(/\\/g, "/");
+		if (!name) throw new Error("名称不能为空");
+		if (!/\.canvas$/i.test(name)) name += ".canvas";
+		const oldPath = this.vocabCanvasPath();
+		// 只给名字时放在原来的目录里
+		const dir = oldPath.includes("/") ? oldPath.slice(0, oldPath.lastIndexOf("/") + 1) : "";
+		const newPath = normalizePath(name.includes("/") ? name : dir + name);
+		if (newPath === oldPath) return oldPath;
+		if (await this.app.vault.adapter.exists(newPath)) throw new Error(`${newPath} 已存在`);
+		const file = this.app.vault.getAbstractFileByPath(oldPath);
+		if (file instanceof TFile) await this.app.fileManager.renameFile(file, newPath);
+		this.settings.canvasPath = newPath;
+		await this.saveSettings();
+		return newPath;
+	}
+
+	/** 关联到 vault 里已有的另一个 Canvas 作为生词本。 */
+	async linkVocabCanvas(path: string): Promise<void> {
+		this.settings.canvasPath = normalizePath(path);
+		await this.saveSettings();
+	}
+
+	/** vault 里所有 Canvas 文件(设置页「关联生词本」用)。 */
+	listCanvasFiles(): TFile[] {
+		return this.app.vault
+			.getFiles()
+			.filter((f) => f.extension === "canvas")
+			.sort((a, b) => a.path.localeCompare(b.path));
 	}
 
 	/** 打开生词本 Canvas(不存在则提示)。 */
@@ -1438,12 +1507,9 @@ export default class ReadLensPlugin extends Plugin {
 		return n ?? 0;
 	}
 
-	/** 标记为已掌握:加入「已掌握词汇」表,并从生词本移除。 */
+	/** 标记为已掌握(阶段改为 mastered,卡片留在生词本里)。 */
 	async masterVocabWords(words: string[]): Promise<number> {
-		const keys = Array.from(new Set(words.map((w) => w.trim().toLowerCase()).filter(Boolean)));
-		if (keys.length === 0) return 0;
-		for (const w of keys) await this.addMasteredWord(w);
-		return this.removeVocabWords(keys);
+		return this.setVocabStage(words, "mastered");
 	}
 
 	/**
@@ -1645,7 +1711,14 @@ export default class ReadLensPlugin extends Plugin {
 	async loadSettings() {
 		const loaded = await this.loadData();
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
-		// 已移除的设置项:不再写回 data.json
+		// 默认生词本名改成了 Vocabulary.canvas:没存过路径、但旧默认文件还在的用户,继续用旧文件
+		if (!loaded?.canvasPath) {
+			const old = normalizePath("生词本.canvas");
+			if (this.app.vault.getAbstractFileByPath(old) || (await this.app.vault.adapter.exists(old))) {
+				this.settings.canvasPath = old;
+			}
+		}
+		// 已移除的设置项:不再写回 data.json(masteredPath 留到迁移完成后再删,见 migrateMasteredCanvas)
 		const s = this.settings as unknown as Record<string, unknown>;
 		for (const k of REMOVED_SETTING_KEYS) delete s[k];
 
