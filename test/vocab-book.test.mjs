@@ -311,3 +311,52 @@ test("mergeMasteredIntoBook marks existing words and adds missing ones as master
 	const again = B.mergeMasteredIntoBook(r.doc, mastered);
 	assert.equal(again.added + again.updated, 0);
 });
+
+// ---------------------------------------------------------------- organizeByArticle
+
+test("organizeByArticle regroups a flat canvas, is idempotent, keeps meta", async () => {
+	const C = await loadModule("canvas.ts");
+	const flat = C.addCardsToDoc(
+		{ nodes: [], edges: [] },
+		[
+			{ word: "alpha", source: "Art A", sentence: "alpha one." },
+			{ word: "beta", source: "Art A" },
+			{ word: "gamma", source: "Missing" },
+			{ word: "delta" },
+		],
+		{ textOf: (c) => B.cardTextWithMeta(c, { at: "2026-01-01T00:00:00.000Z", stage: "mastered" }) }
+	).doc;
+	const resolve = (source) => (source === "Art A" ? { path: "Dir/Art A.md", vault: "V" } : null);
+	const r = B.organizeByArticle(flat, resolve);
+	assert.equal(r.moved, 2);
+	assert.equal(r.doc.edges.length, 2);
+	assert.equal(r.doc.nodes.filter((n) => n.type === "group").length, 1);
+	const entries = B.entriesFromDoc(r.doc);
+	const alpha = entries.find((e) => e.word === "alpha");
+	assert.equal(alpha.sourcePath, "Dir/Art A.md");
+	assert.equal(alpha.meta.stage, "mastered");
+	assert.equal(alpha.meta.at, "2026-01-01T00:00:00.000Z");
+	assert.equal(entries.length, 4);
+	// 幂等
+	const again = B.organizeByArticle(r.doc, resolve);
+	assert.equal(again.doc.nodes.length, r.doc.nodes.length);
+	assert.equal(again.doc.edges.length, 2);
+});
+
+test("recolorByStage recolors default colors by stage but keeps manual colors", async () => {
+	const C2 = await loadModule("canvas.ts");
+	const mk = (word, stage, color) => ({
+		id: word, type: "text", x: 0, y: 0, width: 1, height: 1, color,
+		text: B.cardTextWithMeta({ word }, { stage }),
+	});
+	const doc = { nodes: [mk("a", "mastered", "4"), mk("b", "learning", "4"), mk("c", "mastered", "1"), mk("d", "ignored", "4")], edges: [] };
+	const r = B.recolorByStage(doc);
+	const by = Object.fromEntries(r.doc.nodes.map((n) => [n.id, n.color]));
+	assert.equal(by.a, "6");
+	assert.equal(by.b, "4");
+	assert.equal(by.c, "1"); // 手动颜色不动
+	assert.equal(by.d, undefined);
+	assert.equal(r.count, 2);
+	assert.equal(B.recolorByStage(r.doc).count, 0); // 幂等
+	void C2;
+});

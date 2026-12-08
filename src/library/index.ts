@@ -100,6 +100,16 @@ export function updateItem(
 	};
 }
 
+/**
+ * 笔记按创建时间倒序(新→旧);时间相同按路径。
+ * 「添加文章」选择器用:最近创建的笔记排在最前。
+ */
+export function sortByCreated<T extends { path: string; stat: { ctime: number } }>(files: T[]): T[] {
+	return files
+		.slice()
+		.sort((a, b) => b.stat.ctime - a.stat.ctime || a.path.localeCompare(b.path));
+}
+
 export type SortBy = "added" | "words" | "title";
 
 /**

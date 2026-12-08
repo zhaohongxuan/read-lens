@@ -51,6 +51,7 @@ import {
 } from "./store";
 import { locateQuote } from "./anchor";
 import { sentenceAround } from "../vocab/context";
+import { examLabels } from "../popover";
 import {
 	buildTextIndex,
 	planWrap,
@@ -115,6 +116,12 @@ const CARD_ANCHOR_LIFT = 40;
 const SUMMARY_GAP = 16;
 /** 阅读速度估算(词/分钟),用于摘要卡片的「约 N 分钟」。 */
 const READING_WPM = 200;
+
+/** CSS Custom Highlight API 的最小类型(lib.dom 版本不一定带)。 */
+interface LocateHighlightRegistry {
+	set(name: string, h: unknown): void;
+	delete(name: string): boolean;
+}
 
 export class ArticleView extends ItemView {
 	private plugin: ReadLensPlugin;
@@ -590,6 +597,51 @@ export class ArticleView extends ItemView {
 	}
 
 	// ------------------------------------------------------------------ 入口
+
+	/** 当前打开的文章路径(空 = 还没打开)。 */
+	get currentPath(): string {
+		return this.sourcePath;
+	}
+
+	/**
+	 * 在左栏原文里定位一句话(生词本「定位原句」双链用):滚到屏幕中间并短暂高亮。
+	 * 先精确匹配,再 LCS 模糊匹配(原文改过几个词也能找到)。返回是否找到。
+	 */
+	locateText(q: string): boolean {
+		const quote = q.trim();
+		if (!quote) return false;
+		const index = this.buildIndex();
+		const hit = locateQuote(index.plain, quote, { minScore: 0.6 });
+		if (!hit) return false;
+		const r = trimRange(index.plain, hit.start, hit.end);
+		const plan = planWrap(index, r.start, r.end);
+		if (plan.length === 0) return false;
+
+		const doc = this.leftEl.doc;
+		const range = doc.createRange();
+		range.setStart(plan[0].node, plan[0].from);
+		range.setEnd(plan[plan.length - 1].node, plan[plan.length - 1].to);
+
+		// 滚动:以句子的第一个文本节点所在元素为准
+		const anchorEl = plan[0].node.parentElement;
+		anchorEl?.scrollIntoView({ block: "center", behavior: "smooth" });
+
+		// 高亮:优先用 CSS Custom Highlight API(不改 DOM,不会破坏已有 <mark> 与锚点);不支持就闪一下整段
+		const reg = (this.leftEl.win as unknown as { CSS?: { highlights?: LocateHighlightRegistry } }).CSS?.highlights;
+		const HighlightCtor = (this.leftEl.win as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+		if (reg && HighlightCtor) {
+			reg.set("read-lens-locate", new HighlightCtor(range));
+			window.setTimeout(() => reg.delete("read-lens-locate"), 3500);
+		} else {
+			let block: Element | null = anchorEl;
+			while (block && block !== this.leftEl && !BLOCK_TAGS.has(block.tagName)) block = block.parentElement;
+			if (block && block !== this.leftEl) {
+				block.addClass("read-lens-locate-flash");
+				window.setTimeout(() => block?.removeClass("read-lens-locate-flash"), 3500);
+			}
+		}
+		return true;
+	}
 
 	/** 打开某篇笔记做精读:渲染原文,并尽量从侧车缓存恢复结果。 */
 	async openArticle(file: TFile): Promise<void> {
@@ -1798,10 +1850,8 @@ export class ArticleView extends ItemView {
 		if (v?.phonetic) {
 			head.createSpan({ cls: "read-lens-word__ipa", text: `/ ${v.phonetic} /` });
 		}
-		if (v?.tag) {
-			for (const t of v.tag.split(/\s+/).filter(Boolean)) {
-				head.createSpan({ cls: "read-lens-exam", text: t });
-			}
+		for (const t of examLabels(v?.tag)) {
+			head.createSpan({ cls: "read-lens-exam", text: t });
 		}
 		if (v?.meaning) card.createDiv({ cls: "read-lens-al-card__body", text: v.meaning });
 		if (v?.reason) card.createDiv({ cls: "read-lens-al-card__note", text: v.reason });

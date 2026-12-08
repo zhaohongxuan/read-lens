@@ -46,6 +46,27 @@ export function findSentenceInSentences(sentences: string[], word: string): stri
 	return nice ?? hits[0];
 }
 
+/**
+ * 在若干篇文章里为一个词挑「来源文章」:出现次数最多的那篇(并列取靠前的),
+ * 并返回该篇里的一句原句。哪篇都没出现返回 null。
+ */
+export function pickSourceForWord(
+	articles: { path: string; sentences: string[] }[],
+	word: string
+): { path: string; sentence: string; count: number } | null {
+	if (!word.trim()) return null;
+	const re = wordPattern(word);
+	let best: { path: string; sentence: string; count: number } | null = null;
+	for (const a of articles) {
+		const hits = a.sentences.filter((s) => re.test(s));
+		if (hits.length === 0) continue;
+		if (best && hits.length <= best.count) continue;
+		const nice = hits.find((s) => s.length >= 30 && s.length <= 320);
+		best = { path: a.path, sentence: nice ?? hits[0], count: hits.length };
+	}
+	return best;
+}
+
 /** 从 markdown 里找包含该词的句子。 */
 export function findSentenceInMarkdown(md: string, word: string): string | null {
 	return findSentenceInSentences(sentencesFromMarkdown(md), word);

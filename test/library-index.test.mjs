@@ -195,3 +195,14 @@ test("formatAddedAt returns empty for missing/invalid", () => {
 	assert.equal(L.formatAddedAt(""), "");
 	assert.equal(L.formatAddedAt("not a date"), "");
 });
+
+test("sortByCreated orders notes newest first, ties by path", () => {
+	const files = [
+		{ path: "b.md", stat: { ctime: 100 } },
+		{ path: "a.md", stat: { ctime: 300 } },
+		{ path: "c.md", stat: { ctime: 100 } },
+	];
+	assert.deepEqual(L.sortByCreated(files).map((f) => f.path), ["a.md", "b.md", "c.md"]);
+	// 不改原数组
+	assert.equal(files[0].path, "b.md");
+});
