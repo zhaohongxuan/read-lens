@@ -4,7 +4,7 @@
 // 纯逻辑(解析、元信息、搜索/筛选/排序/分组/分页)都在 vocab/book.ts,可单测;
 // 本文件只做 DOM 与 Obsidian API。
 
-import { ItemView, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, setIcon, WorkspaceLeaf } from "obsidian";
 import type ReadLensPlugin from "../main";
 import {
 	queryEntries,
@@ -17,8 +17,8 @@ import {
 	type VocabSort,
 	type VocabStage,
 } from "./book";
-import { VIEW_TYPE_VOCAB } from "../view-types";
-import { TAG_LABELS } from "../popover";
+import { VIEW_TYPE_LIBRARY, VIEW_TYPE_VOCAB } from "../view-types";
+import { ALL_EXAM_TAGS, TAG_LABELS, examLabels } from "../popover";
 export { VIEW_TYPE_VOCAB };
 
 const PAGE_SIZE = 100;
@@ -52,6 +52,8 @@ export class VocabView extends ItemView {
 	private entries: VocabEntry[] = [];
 	/** 词频名次缓存(查不到为 undefined) */
 	private ranks = new Map<string, number | undefined>();
+	/** 词典里的考试标签原文(如 "cet4 cet6 ky");卡片文本里没存时用它补全 */
+	private dictTags = new Map<string, string>();
 	private canvasMissing = false;
 
 	private q = "";
@@ -61,6 +63,8 @@ export class VocabView extends ItemView {
 	private sortBy: VocabSort = "added";
 	private page = 1;
 	private selected = new Set<string>();
+	/** 选择模式:开着才显示勾选框(列表和卡片通用) */
+	private selectMode = false;
 	private searchTimer: number | null = null;
 	private renderSeq = 0;
 
@@ -85,6 +89,11 @@ export class VocabView extends ItemView {
 		root.addClass("read-lens-vb");
 
 		const header = root.createDiv({ cls: "read-lens-vb__header" });
+		// 返回阅读库(同一个标签页内切换,和精读视图一致)
+		const backBtn = this.iconBtn(header, "library", "", "", "返回阅读库");
+		backBtn.addEventListener("click", () => {
+			void this.leaf.setViewState({ type: VIEW_TYPE_LIBRARY, active: true });
+		});
 		header.createSpan({ cls: "read-lens-vb__title", text: "生词本" });
 		this.titleCountEl = header.createSpan({ cls: "read-lens-vb__count" });
 
@@ -99,9 +108,15 @@ export class VocabView extends ItemView {
 		fillBtn.addEventListener("click", () => {
 			void this.fillContexts(fillBtn);
 		});
-		const refreshBtn = this.iconBtn(actions, "refresh-cw", "", "刷新");
-		refreshBtn.addEventListener("click", () => {
-			void this.refresh();
+		const orgBtn = this.iconBtn(
+			actions,
+			"network",
+			"整理 Canvas",
+			"",
+			"把 Canvas 里的词按来源文章分组,连到文章节点,并按阶段上色"
+		);
+		orgBtn.addEventListener("click", () => {
+			void this.plugin.organizeVocabCanvas().then(() => this.refresh());
 		});
 		const canvasBtn = this.iconBtn(actions, "layout-dashboard", "打开 Canvas", "", "在 Canvas 里打开生词本");
 		canvasBtn.addEventListener("click", () => {
@@ -115,7 +130,21 @@ export class VocabView extends ItemView {
 			cls: "read-lens-vb__input",
 			attr: { type: "text", placeholder: "搜索单词 / 释义 / 原句 / 来源…" },
 		});
+		const clearBtn = searchWrap.createEl("button", {
+			cls: "read-lens-vb__search-clear read-lens-hidden",
+			attr: { "aria-label": "清除搜索", title: "清除搜索" },
+		});
+		setIcon(clearBtn, "x");
+		clearBtn.addEventListener("click", () => {
+			this.searchInputEl.value = "";
+			clearBtn.addClass("read-lens-hidden");
+			this.q = "";
+			this.page = 1;
+			this.render();
+			this.searchInputEl.focus();
+		});
 		this.searchInputEl.addEventListener("input", () => {
+			clearBtn.toggleClass("read-lens-hidden", !this.searchInputEl.value);
 			if (this.searchTimer) window.clearTimeout(this.searchTimer);
 			this.searchTimer = window.setTimeout(() => {
 				this.q = this.searchInputEl.value;
@@ -139,7 +168,37 @@ export class VocabView extends ItemView {
 			this.render();
 		});
 
-		this.chipsEl = root.createDiv({ cls: "read-lens-vb__chips" });
+		// 筛选行:左边阶段筛选,右边「选择」和视图切换
+		const filterRow = root.createDiv({ cls: "read-lens-vb__filterrow" });
+		this.chipsEl = filterRow.createDiv({ cls: "read-lens-vb__chips" });
+		const tools = filterRow.createDiv({ cls: "read-lens-vb__viewtools" });
+		const selectBtn = this.iconBtn(tools, "check-square", "选择", "", "选择多个词做批量操作");
+		selectBtn.addEventListener("click", () => {
+			this.selectMode = !this.selectMode;
+			if (!this.selectMode) this.selected.clear();
+			selectBtn.toggleClass("is-active", this.selectMode);
+			this.render();
+		});
+
+		const modeGroup = tools.createDiv({ cls: "read-lens-vb__mode" });
+		const listBtn = this.iconBtn(modeGroup, "list", "", "", "列表视图");
+		const cardsBtn = this.iconBtn(modeGroup, "layout-grid", "", "", "卡片视图");
+		const syncMode = (): void => {
+			const cards = this.plugin.settings.vocabViewMode === "cards";
+			listBtn.toggleClass("is-active", !cards);
+			cardsBtn.toggleClass("is-active", cards);
+		};
+		const setMode = (mode: "list" | "cards"): void => {
+			if (this.plugin.settings.vocabViewMode === mode) return;
+			this.plugin.settings.vocabViewMode = mode;
+			void this.plugin.saveSettings();
+			syncMode();
+			this.render();
+		};
+		listBtn.addEventListener("click", () => setMode("list"));
+		cardsBtn.addEventListener("click", () => setMode("cards"));
+		syncMode();
+
 		this.tagChipsEl = root.createDiv({ cls: "read-lens-vb__chips read-lens-vb__chips--tags" });
 		this.bulkEl = root.createDiv({ cls: "read-lens-vb__bulk" });
 		this.tableEl = root.createDiv({ cls: "read-lens-vb__table" });
@@ -182,6 +241,26 @@ export class VocabView extends ItemView {
 		});
 	}
 
+	/** 排名徽标:图标 + 数字,悬停有说明。列表与卡片共用。 */
+	private renderRankBadge(parent: HTMLElement, rank: number): void {
+		const el = parent.createSpan({
+			cls: "read-lens-vb__card-rank",
+			attr: {
+				"aria-label": `词频排名第 ${rank}:数字越小越常用`,
+				"data-tooltip-position": "top",
+			},
+		});
+		setRankIcon(el.createSpan({ cls: "read-lens-vb__card-rank-icon" }));
+		el.createSpan({ text: String(rank) });
+	}
+
+	/** 考试标签 = 词典里的(为准) + 卡片文本里残留的,去重后按固定顺序。 */
+	private mergedExams(e: VocabEntry, fromCard: string[]): string[] {
+		const set = new Set<string>([...examLabels(this.dictTags.get(e.word.toLowerCase())), ...fromCard]);
+		const order = Object.values(TAG_LABELS);
+		return Array.from(set).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+	}
+
 	/** 给当前页的词补词频名次(查不到留空)。 */
 	private async fillRanks(items: VocabEntry[]): Promise<void> {
 		const todo = items.filter((e) => !this.ranks.has(e.word.toLowerCase()));
@@ -189,7 +268,9 @@ export class VocabView extends ItemView {
 		await Promise.all(
 			todo.map(async (e) => {
 				const entry = await this.plugin.lookupWord(e.word, true);
-				this.ranks.set(e.word.toLowerCase(), entry?.freq && entry.freq > 0 ? entry.freq : undefined);
+				const key = e.word.toLowerCase();
+				this.ranks.set(key, entry?.freq && entry.freq > 0 ? entry.freq : undefined);
+				if (entry?.tag) this.dictTags.set(key, entry.tag);
 			})
 		);
 	}
@@ -362,23 +443,30 @@ export class VocabView extends ItemView {
 	}
 
 	private renderRows(items: VocabEntry[]): void {
+		if (this.plugin.settings.vocabViewMode === "cards") {
+			this.renderCards(items);
+			return;
+		}
 		this.tableEl.empty();
 		if (items.length === 0) {
 			this.tableEl.createDiv({ cls: "read-lens-vb__empty" }).setText("这个筛选下没有词。");
 			return;
 		}
 
+		this.tableEl.toggleClass("is-select-mode", this.selectMode);
 		const head = this.tableEl.createDiv({ cls: "read-lens-vb__row read-lens-vb__row--head" });
-		const allBox = head.createEl("input", { attr: { type: "checkbox", "aria-label": "全选本页" } });
-		allBox.checked = items.length > 0 && items.every((e) => this.selected.has(e.word));
-		allBox.addEventListener("change", () => {
-			for (const e of items) {
-				if (allBox.checked) this.selected.add(e.word);
-				else this.selected.delete(e.word);
-			}
-			this.renderBulk();
-			this.renderRows(items);
-		});
+		if (this.selectMode) {
+			const allBox = head.createEl("input", { attr: { type: "checkbox", "aria-label": "全选本页" } });
+			allBox.checked = items.length > 0 && items.every((e) => this.selected.has(e.word));
+			allBox.addEventListener("change", () => {
+				for (const e of items) {
+					if (allBox.checked) this.selected.add(e.word);
+					else this.selected.delete(e.word);
+				}
+				this.renderBulk();
+				this.renderRows(items);
+			});
+		}
 		const heads: [string, string][] = [
 			["单词", ""],
 			["释义", ""],
@@ -389,7 +477,14 @@ export class VocabView extends ItemView {
 			["", ""],
 		];
 		for (const [h, cls] of heads) {
-			head.createDiv({ cls: `read-lens-vb__cell ${cls}`.trim(), text: h });
+			const cell = head.createDiv({ cls: `read-lens-vb__cell ${cls}`.trim() });
+			if (h === "排名") {
+				setRankIcon(cell.createSpan({ cls: "read-lens-vb__card-rank-icon" }));
+				cell.setAttribute("aria-label", "词频排名:数字越小越常用");
+				cell.setAttribute("data-tooltip-position", "top");
+			} else {
+				cell.setText(h);
+			}
 		}
 
 		for (const group of groupByDay(items)) {
@@ -408,14 +503,16 @@ export class VocabView extends ItemView {
 		if (stage === "ignored") row.addClass("is-ignored");
 		if (stage === "mastered") row.addClass("is-mastered");
 
-		const box = row.createEl("input", { attr: { type: "checkbox", "aria-label": `选择 ${e.word}` } });
-		box.checked = this.selected.has(e.word);
-		box.addEventListener("change", () => {
-			if (box.checked) this.selected.add(e.word);
-			else this.selected.delete(e.word);
-			row.toggleClass("is-selected", box.checked);
-			this.renderBulk();
-		});
+		if (this.selectMode) {
+			const box = row.createEl("input", { attr: { type: "checkbox", "aria-label": `选择 ${e.word}` } });
+			box.checked = this.selected.has(e.word);
+			box.addEventListener("change", () => {
+				if (box.checked) this.selected.add(e.word);
+				else this.selected.delete(e.word);
+				row.toggleClass("is-selected", box.checked);
+				this.renderBulk();
+			});
+		}
 
 		// 单词 + 音标
 		const wordCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__word" });
@@ -429,7 +526,8 @@ export class VocabView extends ItemView {
 
 		// 释义:考试标签显示成小徽标,词性与释义正文分开
 		const meaningCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__meaning" });
-		const { exams, pos, meaning } = splitMeaning(e.pos, e.meaning);
+		const { exams: cardExams, pos, meaning } = splitMeaning(e.pos, e.meaning);
+		const exams = this.mergedExams(e, cardExams);
 		if (exams.length > 0) {
 			const examsEl = meaningCell.createDiv({ cls: "read-lens-vb__exams" });
 			for (const t of exams) examsEl.createSpan({ cls: "read-lens-exam", text: t });
@@ -441,10 +539,9 @@ export class VocabView extends ItemView {
 
 		// 词频名次
 		const rank = this.ranks.get(e.word.toLowerCase());
-		row.createDiv({
-			cls: "read-lens-vb__cell read-lens-vb__rank",
-			text: rank ? String(rank) : "—",
-		});
+		const rankCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__rank" });
+		if (rank) this.renderRankBadge(rankCell, rank);
+		else rankCell.setText("—");
 
 		// 上下文(原句里把该词标出来)
 		const ctx = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__ctx" });
@@ -453,43 +550,55 @@ export class VocabView extends ItemView {
 
 		// 阶段:点击在「学习中 / 不学习」之间切换
 		const stageCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__stage" });
+		this.renderStageBtn(stageCell, e, stage);
+
+		// 来源:能打开就点开精读
+		const srcCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__source" });
+		this.renderSourceLink(srcCell, e);
+
+		// 行操作
+		const tools = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__tools" });
+		this.renderTools(tools, e, stage);
+	}
+
+	private renderStageBtn(parent: HTMLElement, e: VocabEntry, stage: VocabStage): void {
 		const STAGE_BTN: Record<VocabStage, { icon: string; tip: string; next: VocabStage }> = {
 			learning: { icon: "book-open", tip: "学习中(点击设为不学习)", next: "ignored" },
 			ignored: { icon: "ban", tip: "不学习(点击改回学习中)", next: "learning" },
 			mastered: { icon: "graduation-cap", tip: "已掌握(点击改回学习中)", next: "learning" },
 		};
 		const sb = STAGE_BTN[stage];
-		const stageBtn = this.iconAction(stageCell, sb.icon, sb.tip);
+		const stageBtn = this.iconAction(parent, sb.icon, sb.tip);
 		stageBtn.addEventListener("click", () => {
 			const next: VocabStage = sb.next;
 			void this.runBulk(async () => {
 				await this.plugin.setVocabStage([e.word], next);
 			});
 		});
+	}
 
-		// 来源:能打开就点开精读
-		const srcCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__source" });
+	private renderSourceLink(parent: HTMLElement, e: VocabEntry): void {
 		if (e.source) {
 			// 不用 <button>:Obsidian 给按钮固定了高度和边框,两行省略会被截成半行(踩过)
-			const link = srcCell.createEl("a", {
+			const link = parent.createEl("a", {
 				cls: "read-lens-vb__link",
-				attr: { href: "#", title: `打开精读:${e.source}` },
+				attr: { href: "#", title: `打开精读并定位原句:${e.source}` },
 			});
 			setIcon(link.createSpan({ cls: "read-lens-vb__link-icon" }), "file-text");
 			link.createSpan({ cls: "read-lens-vb__link-text", text: e.source });
 			link.addEventListener("click", (ev) => {
 				ev.preventDefault();
-				void this.openSource(e.source ?? "");
+				void this.plugin.openArticleAt(e.sourcePath ?? e.source ?? "", e.sentence);
 			});
 		} else {
-			srcCell.addClass("read-lens-vb__muted");
-			srcCell.setText("—");
+			parent.addClass("read-lens-vb__muted");
+			parent.setText("—");
 		}
+	}
 
-		// 行操作
-		const tools = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__tools" });
+	private renderTools(parent: HTMLElement, e: VocabEntry, stage: VocabStage): void {
 		if (stage !== "mastered") {
-			const masterBtn = this.iconAction(tools, "graduation-cap", "标记为已掌握(精读里不再出现)");
+			const masterBtn = this.iconAction(parent, "graduation-cap", "标记为已掌握(精读里不再出现)");
 			masterBtn.addEventListener("click", () => {
 				void this.runBulk(async () => {
 					await this.plugin.masterVocabWords([e.word]);
@@ -498,7 +607,7 @@ export class VocabView extends ItemView {
 				});
 			});
 		}
-		const delBtn = this.iconAction(tools, "x", "从生词本删除");
+		const delBtn = this.iconAction(parent, "x", "从生词本删除");
 		delBtn.addEventListener("click", () => {
 			void this.runBulk(async () => {
 				await this.plugin.removeVocabWords([e.word]);
@@ -506,6 +615,95 @@ export class VocabView extends ItemView {
 				new Notice(`已删除:${e.word}`);
 			});
 		});
+	}
+
+	// ------------------------------------------------------------------ 卡片视图
+
+	private renderCards(items: VocabEntry[]): void {
+		this.tableEl.empty();
+		if (items.length === 0) {
+			this.tableEl.createDiv({ cls: "read-lens-vb__empty" }).setText("这个筛选下没有词。");
+			return;
+		}
+
+		this.tableEl.toggleClass("is-select-mode", this.selectMode);
+		if (this.selectMode) {
+			const bar = this.tableEl.createDiv({ cls: "read-lens-vb__cards-bar" });
+			const allBox = bar.createEl("input", { attr: { type: "checkbox", "aria-label": "全选本页" } });
+			allBox.checked = items.every((e) => this.selected.has(e.word));
+			allBox.addEventListener("change", () => {
+				for (const e of items) {
+					if (allBox.checked) this.selected.add(e.word);
+					else this.selected.delete(e.word);
+				}
+				this.renderBulk();
+				this.renderCards(items);
+			});
+			bar.createSpan({ text: "全选本页" });
+		}
+
+		for (const group of groupByDay(items)) {
+			const g = this.tableEl.createDiv({ cls: "read-lens-vb__group" });
+			g.createSpan({ cls: "read-lens-vb__group-day", text: formatDay(group.day) });
+			g.createSpan({ cls: "read-lens-vb__group-count", text: `${group.items.length}` });
+			const grid = this.tableEl.createDiv({ cls: "read-lens-vb__cards" });
+			for (const e of group.items) this.renderCard(grid, e);
+		}
+	}
+
+	private renderCard(grid: HTMLElement, e: VocabEntry): void {
+		const stage: VocabStage = e.meta.stage ?? "learning";
+		const card = grid.createDiv({ cls: "read-lens-vb__card" });
+		card.dataset.word = e.word;
+		if (this.selected.has(e.word)) card.addClass("is-selected");
+		if (stage === "ignored") card.addClass("is-ignored");
+		if (stage === "mastered") card.addClass("is-mastered");
+
+		// 头部:勾选 + 单词 + 音标 + 右侧阶段/操作
+		const head = card.createDiv({ cls: "read-lens-vb__card-head" });
+		if (this.selectMode) {
+			const box = head.createEl("input", { attr: { type: "checkbox", "aria-label": `选择 ${e.word}` } });
+			box.checked = this.selected.has(e.word);
+			box.addEventListener("change", () => {
+				if (box.checked) this.selected.add(e.word);
+				else this.selected.delete(e.word);
+				card.toggleClass("is-selected", box.checked);
+				this.renderBulk();
+			});
+		}
+		const title = head.createDiv({ cls: "read-lens-vb__card-title" });
+		title.createSpan({ cls: "read-lens-vb__word-text", text: e.word });
+		if (e.phonetic) title.createSpan({ cls: "read-lens-vb__ipa", text: `/${e.phonetic}/` });
+		const tools = head.createDiv({ cls: "read-lens-vb__tools read-lens-vb__card-tools" });
+		this.renderStageBtn(tools, e, stage);
+		this.renderTools(tools, e, stage);
+
+		// 徽标:排名在最前,考试标签和自定义标签在后
+		const { exams: cardExams, pos, meaning } = splitMeaning(e.pos, e.meaning);
+		const exams = this.mergedExams(e, cardExams);
+		const rank = this.ranks.get(e.word.toLowerCase());
+		const tags = e.meta.tags ?? [];
+		if (exams.length > 0 || tags.length > 0 || rank) {
+			const badges = card.createDiv({ cls: "read-lens-vb__card-badges" });
+			if (rank) this.renderRankBadge(badges, rank);
+			for (const t of exams) badges.createSpan({ cls: "read-lens-exam", text: t });
+			for (const t of tags) badges.createSpan({ cls: "read-lens-vb__tag", text: `#${t}` });
+		}
+
+		// 释义
+		const body = card.createDiv({ cls: "read-lens-vb__card-meaning" });
+		if (pos) body.createSpan({ cls: "read-lens-vb__pos", text: `${pos}.` });
+		body.appendText(meaning || (pos ? "" : "—"));
+
+		// 原句
+		if (e.sentence) {
+			const ctx = card.createDiv({ cls: "read-lens-vb__card-ctx" });
+			highlightWord(ctx, e.sentence, e.word);
+		}
+
+		// 来源
+		const foot = card.createDiv({ cls: "read-lens-vb__card-foot read-lens-vb__source" });
+		this.renderSourceLink(foot, e);
 	}
 
 	private renderFooter(page: number, pages: number, total: number): void {
@@ -549,21 +747,6 @@ export class VocabView extends ItemView {
 			btn.disabled = false;
 		}
 		await this.refresh();
-	}
-
-	/** 打开来源文章(生词本里的来源是笔记名/路径,可能已不存在)。 */
-	private async openSource(source: string): Promise<void> {
-		const vault = this.plugin.app.vault;
-		let file = vault.getAbstractFileByPath(source);
-		if (!(file instanceof TFile)) {
-			file = vault.getMarkdownFiles().find((f) => f.basename === source) ?? null;
-		}
-		if (!(file instanceof TFile)) {
-			new Notice(`ReadLens:找不到笔记「${source}」`);
-			return;
-		}
-		const view = await this.plugin.activateArticleView();
-		await view?.openArticle(file);
 	}
 
 	private iconAction(parent: HTMLElement, icon: string, tooltip: string): HTMLButtonElement {
@@ -613,10 +796,12 @@ function splitMeaning(
 	rawMeaning: string | undefined
 ): { exams: string[]; pos?: string; meaning: string } {
 	const exams: string[] = [];
+	// 认全部 8 个标签(都要从词性 / 释义里剥掉),但只有 5 个会显示成徽标
 	const addExam = (t: string): boolean => {
-		const label = TAG_LABELS[t.toLowerCase()];
-		if (!label) return false;
-		if (!exams.includes(label)) exams.push(label);
+		const key = t.toLowerCase();
+		if (!ALL_EXAM_TAGS.has(key)) return false;
+		const label = TAG_LABELS[key];
+		if (label && !exams.includes(label)) exams.push(label);
 		return true;
 	};
 	let pos: string | undefined;
@@ -627,11 +812,24 @@ function splitMeaning(
 	let meaning = (rawMeaning ?? "").trim();
 	// 释义开头也可能残留考试标签(「ielts gre. n. 细微差别」)
 	const m = meaning.match(/^((?:[a-z0-9]+\s+)*[a-z0-9]+)\.\s+/i);
-	if (m && m[1].split(/\s+/).every((t) => TAG_LABELS[t.toLowerCase()])) {
+	if (m && m[1].split(/\s+/).every((t) => ALL_EXAM_TAGS.has(t.toLowerCase()))) {
 		m[1].split(/\s+/).forEach(addExam);
 		meaning = meaning.slice(m[0].length);
 	}
+	const order = Object.values(TAG_LABELS);
+	exams.sort((a, b) => order.indexOf(a) - order.indexOf(b));
 	return { exams, pos, meaning };
+}
+
+/**
+ * 排名图标。lucide 在新版里把 bar-chart-2 改名为 chart-no-axes-column,
+ * Obsidian 各版本捆绑的图标名不一样:挨个试,谁能出 SVG 用谁,最后兜底用 hash。
+ */
+function setRankIcon(el: HTMLElement): void {
+	for (const name of ["chart-no-axes-column", "bar-chart-2", "bar-chart", "hash"]) {
+		setIcon(el, name);
+		if (el.querySelector("svg")) return;
+	}
 }
 
 /** 日期键 -> 「2026年12月7日」;空键表示没有时间记录。 */

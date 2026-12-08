@@ -28,6 +28,12 @@ import {
 import { VIEW_TYPE_LIBRARY, VIEW_TYPE_ARTICLE } from "../view-types";
 export { VIEW_TYPE_LIBRARY };
 
+/** 精读视图上我们要用到的两个方法(不 import ArticleView,避免视图互相依赖)。 */
+interface ArticleHandle {
+	openArticle?: (f: TFile) => Promise<void>;
+	runAnalysis?: (force?: boolean) => Promise<void>;
+}
+
 const FILTERS: { id: StatusFilter; label: string }[] = [
 	{ id: "all", label: "全部" },
 	{ id: "unanalyzed", label: "未分析" },
@@ -275,12 +281,26 @@ export class LibraryView extends ItemView {
 			img.addEventListener("error", () => img.remove());
 		}
 
-		// 移出按钮(hover 可见)
-		const remove = cover.createEl("button", {
-			cls: "read-lens-lib-card__remove",
-			text: "×",
-			attr: { "aria-label": "移出阅读库" },
+		// 右上角操作(hover 可见):分析 + 移出
+		const actions = cover.createDiv({ cls: "read-lens-lib-card__actions" });
+		if (!isStale) {
+			const done = status === "analyzed";
+			const tip = done ? "重新分析本文(全部重算)" : "分析本文(只算还没分析的段落)";
+			const analyze = actions.createEl("button", {
+				cls: "read-lens-lib-card__action",
+				attr: { "aria-label": tip, title: tip },
+			});
+			setIcon(analyze.createSpan({ cls: "read-lens-btn__icon" }), done ? "refresh-cw" : "sparkles");
+			analyze.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.analyzeArticle(it, done);
+			});
+		}
+		const remove = actions.createEl("button", {
+			cls: "read-lens-lib-card__action read-lens-lib-card__action--remove",
+			attr: { "aria-label": "移出阅读库", title: "移出阅读库" },
 		});
+		setIcon(remove.createSpan({ cls: "read-lens-btn__icon" }), "trash-2");
 		remove.addEventListener("click", (ev) => {
 			ev.stopPropagation();
 			void this.removeFromLibrary(it.path);
@@ -327,16 +347,16 @@ export class LibraryView extends ItemView {
 		await this.refresh();
 	}
 
-	/** 打开该文章的双栏精读视图。 */
-	private async openArticle(it: LibraryItem): Promise<void> {
+	/** 打开该文章的双栏精读视图,返回视图(打不开返回 null)。 */
+	private async openArticle(it: LibraryItem): Promise<ArticleHandle | null> {
 		if (this.stalePaths.has(it.path)) {
 			new Notice("ReadLens:这篇笔记已不存在");
-			return;
+			return null;
 		}
 		const file = this.plugin.app.vault.getAbstractFileByPath(it.path);
 		if (!(file instanceof TFile)) {
 			new Notice("ReadLens:找不到这篇笔记");
-			return;
+			return null;
 		}
 		// 在**同一个 leaf 内切换**到阅读视图(而不是新开标签页),这样 Gallery 与阅读
 		// 是同一个视图里的两个页面,阅读页的面包屑可以返回这里。
@@ -345,11 +365,18 @@ export class LibraryView extends ItemView {
 		if (inSidebar) {
 			const view = await this.plugin.activateArticleView();
 			await view?.openArticle(file);
-			return;
+			return view;
 		}
 		await this.leaf.setViewState({ type: VIEW_TYPE_ARTICLE, active: true });
-		const view = this.leaf.view as { openArticle?: (f: TFile) => Promise<void> } | null;
+		const view = this.leaf.view as ArticleHandle | null;
 		await view?.openArticle?.(file);
+		return view;
+	}
+
+	/** 打开文章并立刻开始分析。force=true 时全部重算(已分析过的文章)。 */
+	private async analyzeArticle(it: LibraryItem, force: boolean): Promise<void> {
+		const view = await this.openArticle(it);
+		await view?.runAnalysis?.(force);
 	}
 }
 

@@ -113,3 +113,16 @@ test("sentenceAround works across a paragraph without punctuation", () => {
 	const s = X.sentenceAround(text, start, start + 7);
 	assert.equal(s, "delta epsilon zeta");
 });
+
+test("pickSourceForWord picks the article with most hits and returns a sentence from it", async () => {
+	const X = await loadModule("vocab/context.ts");
+	const arts = [
+		{ path: "A.md", sentences: ["Agents are everywhere in this long sentence about work.", "Short."] },
+		{ path: "B.md", sentences: ["An agent can plan and act on its own in this long sentence.", "Another agent appears in a second long sentence here too."] },
+	];
+	const r = X.pickSourceForWord(arts, "agent");
+	assert.equal(r.path, "B.md");
+	assert.equal(r.count, 2);
+	assert.ok(r.sentence.includes("agent"));
+	assert.equal(X.pickSourceForWord(arts, "zebra"), null);
+});

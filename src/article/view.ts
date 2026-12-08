@@ -28,6 +28,7 @@ import {
 	MAX_CHILDREN_SHOWN,
 } from "./tree";
 import { formatAddedAt } from "../library/index";
+import { bodyHasHeading, extractMeta } from "../library/meta";
 import {
 	emptyStore,
 	findChunk,
@@ -51,6 +52,7 @@ import {
 } from "./store";
 import { locateQuote } from "./anchor";
 import { sentenceAround } from "../vocab/context";
+import { examLabels } from "../popover";
 import {
 	buildTextIndex,
 	planWrap,
@@ -116,6 +118,12 @@ const SUMMARY_GAP = 16;
 /** 阅读速度估算(词/分钟),用于摘要卡片的「约 N 分钟」。 */
 const READING_WPM = 200;
 
+/** CSS Custom Highlight API 的最小类型(lib.dom 版本不一定带)。 */
+interface LocateHighlightRegistry {
+	set(name: string, h: unknown): void;
+	delete(name: string): boolean;
+}
+
 export class ArticleView extends ItemView {
 	private plugin: ReadLensPlugin;
 
@@ -160,6 +168,11 @@ export class ArticleView extends ItemView {
 	private anchorSeq = 0;
 	private abort: AbortController | null = null;
 	private running = false;
+	/**
+	 * 分析轮次编号:开始分析 / 打开文章 / 取消 / 关闭视图都会 +1。
+	 * 回调里对不上就说明这一轮已过期(关了视图、换了文章、被取消),不能再动界面和当前 store。
+	 */
+	private runSeq = 0;
 	private resizeObs: ResizeObserver | null = null;
 	/** 弱高亮开关(A4) */
 	private weakOn = true;
@@ -591,8 +604,55 @@ export class ArticleView extends ItemView {
 
 	// ------------------------------------------------------------------ 入口
 
+	/** 当前打开的文章路径(空 = 还没打开)。 */
+	get currentPath(): string {
+		return this.sourcePath;
+	}
+
+	/**
+	 * 在左栏原文里定位一句话(生词本「定位原句」双链用):滚到屏幕中间并短暂高亮。
+	 * 先精确匹配,再 LCS 模糊匹配(原文改过几个词也能找到)。返回是否找到。
+	 */
+	locateText(q: string): boolean {
+		const quote = q.trim();
+		if (!quote) return false;
+		const index = this.buildIndex();
+		const hit = locateQuote(index.plain, quote, { minScore: 0.6 });
+		if (!hit) return false;
+		const r = trimRange(index.plain, hit.start, hit.end);
+		const plan = planWrap(index, r.start, r.end);
+		if (plan.length === 0) return false;
+
+		const doc = this.leftEl.doc;
+		const range = doc.createRange();
+		range.setStart(plan[0].node, plan[0].from);
+		range.setEnd(plan[plan.length - 1].node, plan[plan.length - 1].to);
+
+		// 滚动:以句子的第一个文本节点所在元素为准
+		const anchorEl = plan[0].node.parentElement;
+		anchorEl?.scrollIntoView({ block: "center", behavior: "smooth" });
+
+		// 高亮:优先用 CSS Custom Highlight API(不改 DOM,不会破坏已有 <mark> 与锚点);不支持就闪一下整段
+		const reg = (this.leftEl.win as unknown as { CSS?: { highlights?: LocateHighlightRegistry } }).CSS?.highlights;
+		const HighlightCtor = (this.leftEl.win as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+		if (reg && HighlightCtor) {
+			reg.set("read-lens-locate", new HighlightCtor(range));
+			window.setTimeout(() => reg.delete("read-lens-locate"), 3500);
+		} else {
+			let block: Element | null = anchorEl;
+			while (block && block !== this.leftEl && !BLOCK_TAGS.has(block.tagName)) block = block.parentElement;
+			if (block && block !== this.leftEl) {
+				block.addClass("read-lens-locate-flash");
+				window.setTimeout(() => block?.removeClass("read-lens-locate-flash"), 3500);
+			}
+		}
+		return true;
+	}
+
 	/** 打开某篇笔记做精读:渲染原文,并尽量从侧车缓存恢复结果。 */
 	async openArticle(file: TFile): Promise<void> {
+		// 上一篇文章如果还在分析:让它失效,否则它的回调会写进这篇文章的侧车
+		this.invalidateRun();
 		this.sourcePath = file.path;
 		// 让 Obsidian 把新路径存进布局(否则重载后恢复的还是旧文章)
 		void this.app.workspace.requestSaveLayout();
@@ -604,7 +664,7 @@ export class ArticleView extends ItemView {
 		this.mastered = await this.plugin.loadMastered();
 		this.markdown = await this.plugin.readNote(file);
 		this.clearResults();
-		await this.renderArticle();
+		await this.renderArticle(file);
 
 		this.chunks = this.plugin.planChunks(this.markdown);
 		this.store = await this.plugin.loadArticleStore(this.sourcePath);
@@ -672,7 +732,7 @@ export class ArticleView extends ItemView {
 
 
 	/** 重新渲染左栏原文。 */
-	private async renderArticle(): Promise<void> {
+	private async renderArticle(file?: TFile): Promise<void> {
 		this.leftEl.empty();
 		await MarkdownRenderer.render(
 			this.app,
@@ -681,6 +741,56 @@ export class ArticleView extends ItemView {
 			this.sourcePath,
 			this
 		);
+		if (file) this.renderArticleMeta(file);
+	}
+
+	/**
+	 * 正文顶部补一段文章信息:标题 + 作者 / 时间 / 来源 / 篇幅。
+	 * 正文里已经有同名标题时不重复渲染标题。
+	 */
+	private renderArticleMeta(file: TFile): void {
+		const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		const meta = extractMeta(this.markdown, { path: file.path, frontmatter: fm });
+		const words = this.plugin.countWords(this.markdown);
+		const minutes = Math.max(1, Math.round(words / READING_WPM));
+
+		const head = createDiv({ cls: "read-lens-article__meta" });
+		if (!bodyHasHeading(this.markdown, meta.title)) {
+			head.createDiv({
+				cls: "read-lens-article__meta-title",
+				text: meta.title,
+				attr: { role: "heading", "aria-level": "1" },
+			});
+		}
+		const line = head.createDiv({ cls: "read-lens-article__meta-line" });
+		const item = (text: string): void => {
+			line.createSpan({ cls: "read-lens-article__meta-item", text });
+		};
+		if (meta.author) item(meta.author);
+		if (meta.published) item(`发布于 ${shortDate(meta.published)}`);
+		if (meta.created) item(`创建于 ${shortDate(meta.created)}`);
+		item(`${words.toLocaleString("en-US")} 词`);
+		item(`约 ${minutes} 分钟`);
+		if (meta.source) {
+			const url = meta.source.trim();
+			if (/^https?:\/\//i.test(url)) {
+				const link = line.createEl("a", {
+					cls: "read-lens-article__meta-link external-link",
+					attr: { href: url, target: "_blank", rel: "noopener", title: url },
+				});
+				link.setText(`来源 ${hostOf(url)}`);
+				link.addEventListener("click", (ev) => {
+					ev.preventDefault();
+					ev.stopPropagation();
+					// openExternalUrl 不在旧版类型声明里,做特性检测;没有就交给 Obsidian 默认的链接处理
+					const open = (this.app as { openExternalUrl?: (u: string) => void }).openExternalUrl;
+					if (typeof open === "function") open.call(this.app, url);
+				});
+			} else {
+				item(`来源 ${url}`);
+			}
+		}
+		this.leftEl.insertBefore(head, this.leftEl.firstChild);
 	}
 
 	private renderEmpty(): void {
@@ -711,6 +821,9 @@ export class ArticleView extends ItemView {
 			return;
 		}
 
+		const runId = ++this.runSeq;
+		const runPath = this.sourcePath;
+		const runContentHash = this.plugin.hashMarkdown(this.markdown);
 		this.running = true;
 		this.abort = new AbortController();
 		if (this.cancelBtn) this.cancelBtn.removeClass("read-lens-hidden");
@@ -776,6 +889,11 @@ export class ArticleView extends ItemView {
 					onChunkStart: () => undefined,
 					onChunkDone: (_i, result) => {
 						done++;
+						if (runId !== this.runSeq) {
+							// 这一轮已过期:不动界面,只把结果写回它所属文章的侧车
+							void this.saveLateResult(runPath, runContentHash, result, allHashes, false);
+							return;
+						}
 						this.applyChunkResult(result);
 						this.setStatus(
 							`分析中 ${done}/${todo.length}` +
@@ -788,11 +906,13 @@ export class ArticleView extends ItemView {
 					},
 					onChunkError: (i, msg) => {
 						done++;
+						if (runId !== this.runSeq) return;
 						this.setStatus(`分析中 ${done}/${todo.length} · 第 ${i + 1} 块失败:${msg}`);
 					},
 				},
 				this.abort.signal
 			);
+			if (runId !== this.runSeq) return; // 过期了:后面的界面更新都不做
 
 			await this.applyWeakHighlight();
 			const failed = (this.store?.chunks ?? []).filter((c) => c.error).length;
@@ -803,18 +923,58 @@ export class ArticleView extends ItemView {
 					(failed ? `(${failed} 块失败,点「分析本文」可重试)` : "")
 			);
 		} catch (e) {
-			this.setStatus(`分析失败:${(e as Error).message || e}`);
+			if (runId === this.runSeq) this.setStatus(`分析失败:${(e as Error).message || e}`);
 		} finally {
-			this.running = false;
-			this.abort = null;
-			if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+			// 过期的那一轮不要动新一轮的状态
+			if (runId === this.runSeq) {
+				this.running = false;
+				this.abort = null;
+				if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+			}
 		}
 	}
 
 	cancel(): void {
 		if (this.abort) {
-			this.abort.abort();
 			this.setStatus("已取消");
+			this.invalidateRun();
+		}
+	}
+
+	/**
+	 * 让正在跑的那一轮失效:取消还没开始的块;已经在跑的块跑完后只写回它自己文章的侧车。
+	 * 打开别的文章、取消、关闭视图时都要调用,否则旧回调会写进当前文章的侧车(踩过)。
+	 */
+	private invalidateRun(): void {
+		this.runSeq++;
+		this.abort?.abort();
+		this.abort = null;
+		this.running = false;
+		if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+	}
+
+	/**
+	 * 过期的那一轮里,已经在跑的块跑完了:不动界面,按路径重新读盘,只把结果合并进它所属文章的侧车。
+	 * 不依赖视图当前的 store,所以不会写错文章。
+	 */
+	private async saveLateResult(
+		sourcePath: string,
+		contentHash: string,
+		result: ChunkResult,
+		hashes: string[],
+		vocabOnly: boolean
+	): Promise<void> {
+		try {
+			const model = this.plugin.settings.llmModel;
+			const store =
+				(await this.plugin.loadArticleStore(sourcePath)) ??
+				emptyStore(sourcePath, contentHash, model);
+			const next = vocabOnly
+				? mergeVocab(store, [result], hashes)
+				: mergeChunks(store, [result], hashes);
+			await this.plugin.saveArticleStore(next);
+		} catch {
+			/* 写盘失败不影响其它流程 */
 		}
 	}
 
@@ -831,6 +991,9 @@ export class ArticleView extends ItemView {
 		const level = this.plugin.settings.vocabLevel ?? 4000;
 		const model = this.plugin.settings.llmModel;
 
+		const runId = ++this.runSeq;
+		const runPath = this.sourcePath;
+		const runContentHash = this.plugin.hashMarkdown(this.markdown);
 		this.running = true;
 		this.abort = new AbortController();
 		if (this.cancelBtn) this.cancelBtn.removeClass("read-lens-hidden");
@@ -867,6 +1030,10 @@ export class ArticleView extends ItemView {
 					onChunkStart: () => undefined,
 					onChunkDone: (_i, r) => {
 						done++;
+						if (runId !== this.runSeq) {
+							void this.saveLateResult(runPath, runContentHash, r, allHashes, true);
+							return;
+						}
 						this.applyVocabList(r.vocab);
 						this.renderCards();
 						this.relayout();
@@ -879,12 +1046,14 @@ export class ArticleView extends ItemView {
 					},
 					onChunkError: (i, msg) => {
 						done++;
+						if (runId !== this.runSeq) return;
 						this.setStatus(`重选重点词 ${done}/${this.chunks.length} · 第 ${i + 1} 块失败:${msg}`);
 					},
 				},
 				this.abort.signal,
 				true
 			);
+			if (runId !== this.runSeq) return;
 
 			await this.applyWeakHighlight();
 			this.setStatus(
@@ -893,12 +1062,14 @@ export class ArticleView extends ItemView {
 					`(难点句沿用缓存)`
 			);
 		} catch (e) {
-			this.setStatus(`重选失败:${(e as Error).message || e}`);
+			if (runId === this.runSeq) this.setStatus(`重选失败:${(e as Error).message || e}`);
 		} finally {
-			this.skipVocab = false;
-			this.running = false;
-			this.abort = null;
-			if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+			if (runId === this.runSeq) {
+				this.skipVocab = false;
+				this.running = false;
+				this.abort = null;
+				if (this.cancelBtn) this.cancelBtn.addClass("read-lens-hidden");
+			}
 		}
 	}
 
@@ -957,6 +1128,8 @@ export class ArticleView extends ItemView {
 		let n: Node | null;
 		while ((n = walker.nextNode())) {
 			const t = n as Text;
+			// 顶部补的文章信息不算原文:不进文本索引,也就不会被定位 / 弱高亮
+			if (t.parentElement?.closest(".read-lens-article__meta")) continue;
 			let block: Element | null = t.parentElement;
 			while (block && block !== this.leftEl && !BLOCK_TAGS.has(block.tagName)) {
 				block = block.parentElement;
@@ -1798,10 +1971,8 @@ export class ArticleView extends ItemView {
 		if (v?.phonetic) {
 			head.createSpan({ cls: "read-lens-word__ipa", text: `/ ${v.phonetic} /` });
 		}
-		if (v?.tag) {
-			for (const t of v.tag.split(/\s+/).filter(Boolean)) {
-				head.createSpan({ cls: "read-lens-exam", text: t });
-			}
+		for (const t of examLabels(v?.tag)) {
+			head.createSpan({ cls: "read-lens-exam", text: t });
 		}
 		if (v?.meaning) card.createDiv({ cls: "read-lens-al-card__body", text: v.meaning });
 		if (v?.reason) card.createDiv({ cls: "read-lens-al-card__note", text: v.reason });
@@ -2416,4 +2587,19 @@ function summaryText(s: { gist: string; points: string[]; tags: string[] }): str
 	for (const p of s.points) lines.push(`- ${p}`);
 	if (s.tags.length > 0) lines.push(s.tags.map((t) => `#${t}`).join(" "));
 	return lines.join("\n");
+}
+
+/** 时间值只取日期部分(2026-11-17T00:00:00 → 2026-11-17);认不出就原样返回。 */
+function shortDate(v: string): string {
+	const m = v.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+	return m ? m[1] : v.trim();
+}
+
+/** 链接的域名(x.com);解析失败返回原串。 */
+function hostOf(url: string): string {
+	try {
+		return new URL(url).hostname.replace(/^www\./, "");
+	} catch {
+		return url;
+	}
 }

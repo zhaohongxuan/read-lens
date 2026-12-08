@@ -57,30 +57,34 @@ export const LEVEL_LABELS: Record<number, string> = {
 	5: "高阶",
 };
 
-/** ECDICT 考试标签 -> 中文。 */
+/**
+ * ECDICT 考试标签 -> 显示用的大写英文。只标这五个,其余(中考 / 高考 / 考研…)一律不标。
+ * 对象里的顺序就是显示顺序:四级、六级、雅思、托福、GRE。
+ */
 export const TAG_LABELS: Record<string, string> = {
-	zk: "中考",
-	gk: "高考",
-	cet4: "四级",
-	cet6: "六级",
-	ky: "考研",
-	toefl: "托福",
-	ielts: "雅思",
+	cet4: "CET4",
+	cet6: "CET6",
+	ielts: "IELTS",
+	toefl: "TOEFL",
 	gre: "GRE",
 };
 
-/** 把词的原始 tag 转成显示用的中文标签数组。 */
+/** ECDICT 的全部考试标签(含不再显示的)。旧卡片里它们会混进词性 / 释义,要认得出才能剥掉。 */
+export const ALL_EXAM_TAGS: ReadonlySet<string> = new Set([
+	"zk", "gk", "cet4", "cet6", "ky", "toefl", "ielts", "gre",
+]);
+
+/** 把原始 tag 串(如 "zk gk cet4 ky")转成要显示的考试标签,固定顺序、去重。 */
+export function examLabels(tag: string | undefined): string[] {
+	const have = new Set((tag || "").toLowerCase().split(/\s+/).filter(Boolean));
+	return Object.keys(TAG_LABELS)
+		.filter((k) => have.has(k))
+		.map((k) => TAG_LABELS[k]);
+}
+
+/** 把词的原始 tag 转成显示用的标签数组;没有考试标签时用难度等级兜底。 */
 export function tagDisplay(w: { tag?: string; level?: number }): { text: string; level?: number }[] {
-	const tags = (w.tag || "").toLowerCase().split(/\s+/).filter(Boolean);
-	const out: { text: string; level?: number }[] = [];
-	const seen = new Set<string>();
-	for (const t of tags) {
-		const label = TAG_LABELS[t];
-		if (label && !seen.has(label)) {
-			seen.add(label);
-			out.push({ text: label });
-		}
-	}
+	const out: { text: string; level?: number }[] = examLabels(w.tag).map((text) => ({ text }));
 	if (out.length === 0 && w.level) {
 		out.push({ text: LEVEL_LABELS[w.level] ?? `L${w.level}`, level: w.level });
 	}

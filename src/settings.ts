@@ -55,6 +55,8 @@ export interface ReadLensSettings {
 	// --- Canvas 生词本 ---
 	/** vault 根目录下的 canvas 文件名。 */
 	canvasPath: string;
+	/** 生词本视图的展示方式:list=列表(表格),cards=卡片。 */
+	vocabViewMode: "list" | "cards";
 
 	// --- 整篇文章分析 ---
 	/** 单篇文章词数上限,超过则拒绝分析(避免超长耗时/成本)。 */
@@ -92,6 +94,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	llmReasoningEffort: "none",
 
 	canvasPath: "Vocabulary.canvas",
+	vocabViewMode: "list",
 
 	articleMaxWords: 20000,
 	articleConcurrency: 2,

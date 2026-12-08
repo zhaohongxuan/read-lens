@@ -128,3 +128,42 @@ test("extractMeta skips Chinese structural headings", () => {
 	const md = `## 参考\n\n# 真正的标题\n`;
 	assert.equal(M.extractMeta(md).title, "真正的标题");
 });
+
+test("extractMeta reads published / created from frontmatter", () => {
+	const md = `---\ntitle: T\npublished: 2026-11-17\ncreated: 2026-12-09\n---\nbody`;
+	const r = M.extractMeta(md);
+	assert.equal(r.published, "2026-11-17");
+	assert.equal(r.created, "2026-12-09");
+});
+
+test("extractMeta falls back to raw frontmatter when a value is not a string", () => {
+	const md = `---\ntitle: T\npublished: 2026-11-17\ncreated: 2026-12-09\n---\nbody`;
+	// 模拟 Obsidian 缓存:日期被解析成对象,getField 取不到
+	const r = M.extractMeta(md, { frontmatter: { title: "T", published: new Date("2026-11-17"), created: {} } });
+	assert.equal(r.published, "2026-11-17");
+	assert.equal(r.created, "2026-12-09");
+});
+
+test("extractMeta has no times when frontmatter lacks them", () => {
+	const r = M.extractMeta(`---\ntitle: T\n---\nbody`);
+	assert.equal(r.published, undefined);
+	assert.equal(r.created, undefined);
+});
+
+test("bodyHasHeading detects an H1 / H2 equal to the title", () => {
+	assert.equal(M.bodyHasHeading("# Same Title\n\nbody", "Same Title"), true);
+	assert.equal(M.bodyHasHeading("## same title\n\nbody", "Same Title"), true);
+	assert.equal(M.bodyHasHeading("---\ntitle: Same Title\n---\n# Same Title\n\nbody", "Same Title"), true);
+	assert.equal(M.bodyHasHeading("# Other\n\nbody", "Same Title"), false);
+	assert.equal(M.bodyHasHeading("no heading", "Same Title"), false);
+});
+
+test("bodyHasHeading ignores a same-named heading that appears later in the body", () => {
+	const md = `![cover](x.png)\n\nFirst paragraph.\n\n## Same Title\n\nmore`;
+	assert.equal(M.bodyHasHeading(md, "Same Title"), false);
+});
+
+test("bodyHasHeading allows images / comments before the leading heading", () => {
+	assert.equal(M.bodyHasHeading(`![cover](x.png)\n\n# Same Title\n\nbody`, "Same Title"), true);
+	assert.equal(M.bodyHasHeading(`<!-- note -->\n## Same Title\n\nbody`, "Same Title"), true);
+});

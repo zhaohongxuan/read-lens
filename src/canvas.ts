@@ -8,8 +8,12 @@ export interface VocabCard {
 	meaning?: string;
 	/** 原句(选中的句子) */
 	sentence?: string;
-	/** 来源笔记路径/链接 */
+	/** 来源笔记名(basename,展示用) */
 	source?: string;
+	/** 来源笔记在 vault 里的完整路径(带 .md);有它才能双链到原文、定位原句 */
+	sourcePath?: string;
+	/** 来源 vault 名(写进「定位原句」链接,多 vault 时用) */
+	vault?: string;
 }
 
 /** 一个 canvas 文本节点的最小结构。 */
@@ -24,14 +28,44 @@ export interface CanvasNode {
 	color?: string;
 }
 
+/** 分组节点(一篇文章的词放在一个组里)。 */
+export interface CanvasGroupNode {
+	id: string;
+	type: "group";
+	label?: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	color?: string;
+}
+
+/** 文件节点(本插件不生成,但用户可能自己拖进来,要原样保留)。 */
+export interface CanvasFileNode {
+	id: string;
+	type: "file";
+	file: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	color?: string;
+}
+
+export type CanvasAnyNode = CanvasNode | CanvasGroupNode | CanvasFileNode;
+
 export interface CanvasEdge {
 	id: string;
 	fromNode: string;
 	toNode: string;
+	fromSide?: "top" | "right" | "bottom" | "left";
+	toSide?: "top" | "right" | "bottom" | "left";
+	color?: string;
+	label?: string;
 }
 
 export interface CanvasDoc {
-	nodes: CanvasNode[];
+	nodes: CanvasAnyNode[];
 	edges: CanvasEdge[];
 }
 
@@ -41,6 +75,27 @@ export const GAP_X = 40;
 export const GAP_Y = 40;
 export const COL_X0 = 0;
 export const COL_Y0 = 0;
+
+// 按文章分组的布局:每篇文章一个组,从左到右排开,组只向下长高,所以互不重叠。
+/** 分组区起点 x(在 4 列平铺区 0~1440 之右,与平铺卡片分开) */
+export const GROUP_X0 = 1600;
+export const GROUP_Y0 = 0;
+export const GROUP_GAP = 80;
+export const GROUP_PAD = 40;
+/** 组内词卡列数 */
+export const GROUP_COLS = 2;
+export const ART_W = GROUP_COLS * CARD_W + (GROUP_COLS - 1) * GAP_X;
+export const ART_H = 70;
+export const GROUP_W = ART_W + GROUP_PAD * 2;
+const ART_PREFIX = "rl-art-";
+
+/** 阶段对应的节点颜色(Canvas 预设色 1-6);不学习不上色。 */
+export type CardStage = "learning" | "ignored" | "mastered";
+export function stageColor(stage: CardStage | undefined): string | null {
+	if (stage === "mastered") return "6";
+	if (stage === "ignored") return null;
+	return "4";
+}
 
 /** 生成一个词节点的 Markdown 文本。 */
 export function cardMarkdown(card: VocabCard): string {
@@ -59,12 +114,34 @@ export function cardMarkdown(card: VocabCard): string {
 		lines.push("");
 		lines.push(`> ${card.sentence}`);
 	}
-	// 来源
-	if (card.source) {
+	// 来源:有完整路径时用 [[路径|名]] 双链(重名笔记也不会指错),再加一条「定位原句」链接
+	if (card.sourcePath) {
+		const name = card.source || basenameOf(card.sourcePath);
+		lines.push("");
+		lines.push(`— [[${card.sourcePath.replace(/\.md$/i, "")}|${name}]]`);
+		if (card.sentence) lines.push(locateLink(card.sourcePath, card.sentence, card.vault));
+	} else if (card.source) {
 		lines.push("");
 		lines.push(`— [[${card.source}]]`);
 	}
 	return lines.join("\n");
+}
+
+function basenameOf(path: string): string {
+	return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+}
+
+/** encodeURIComponent 不转义括号,而括号会截断 Markdown 链接,所以补上。 */
+function encodeUriPart(v: string): string {
+	return encodeURIComponent(v).replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
+/** 「定位原句」链接:点开后插件在精读视图里定位并闪烁这一句。 */
+export function locateLink(path: string, sentence: string, vault?: string): string {
+	const q = sentence.replace(/\s+/g, " ").trim().slice(0, 160);
+	let uri = `obsidian://read-lens?file=${encodeUriPart(path)}&q=${encodeUriPart(q)}`;
+	if (vault) uri += `&vault=${encodeUriPart(vault)}`;
+	return `[↗ 定位原句](${uri})`;
 }
 
 /** 从一个画布节点文本里解析出词形(用于去重)。兼容我们生成的格式。 */
@@ -99,6 +176,8 @@ export function parseCardMarkdown(text: string): VocabCard | null {
 	let meaning: string | undefined;
 	const sentenceLines: string[] = [];
 	let source: string | undefined;
+	let sourcePath: string | undefined;
+	let vault: string | undefined;
 	for (let i = 1; i < lines.length; i++) {
 		const raw = lines[i];
 		const s = raw.trim();
@@ -108,9 +187,27 @@ export function parseCardMarkdown(text: string): VocabCard | null {
 			sentenceLines.push(s.replace(/^>\s?/, ""));
 			continue;
 		}
+		if (s.startsWith("[↗")) {
+			// 「定位原句」链接:只取 vault 名保留下来,其余由 sourcePath + sentence 重新生成
+			const vm = s.match(/[?&]vault=([^&)\s]+)/);
+			if (vm) {
+				try {
+					vault = decodeURIComponent(vm[1]);
+				} catch {
+					/* 坏编码就丢掉 */
+				}
+			}
+			continue;
+		}
 		const src = s.match(/^—\s*\[\[([^\]]+)\]\]/);
 		if (src) {
-			source = src[1].trim();
+			const [target, alias] = src[1].split("|").map((x) => x.trim());
+			if (alias !== undefined || target.includes("/")) {
+				sourcePath = /\.md$/i.test(target) ? target : `${target}.md`;
+				source = alias || basenameOf(target);
+			} else {
+				source = target;
+			}
 			continue;
 		}
 		if (meaning === undefined) {
@@ -130,6 +227,8 @@ export function parseCardMarkdown(text: string): VocabCard | null {
 	if (meaning) card.meaning = meaning;
 	if (sentence) card.sentence = sentence;
 	if (source) card.source = source;
+	if (sourcePath) card.sourcePath = sourcePath;
+	if (vault) card.vault = vault;
 	return card;
 }
 
@@ -163,19 +262,41 @@ export function removeWordsFromDoc(
 	}
 	if (removedIds.size === 0) return { doc, removed: [] };
 	return {
-		doc: {
+		doc: pruneArticleNodes({
 			nodes: doc.nodes.filter((n) => !removedIds.has(n.id)),
 			edges: doc.edges.filter((e) => !removedIds.has(e.fromNode) && !removedIds.has(e.toNode)),
-		},
+		}),
 		removed,
 	};
+}
+
+/** 文章节点已经没有连线(词都删光了)就一并删掉;组里没剩任何节点时也删组。 */
+export function pruneArticleNodes(doc: CanvasDoc): CanvasDoc {
+	const linked = new Set<string>();
+	for (const e of doc.edges) {
+		linked.add(e.fromNode);
+		linked.add(e.toNode);
+	}
+	const dropIds = new Set(
+		doc.nodes.filter((n) => n.id.startsWith(ART_PREFIX) && !linked.has(n.id)).map((n) => n.id)
+	);
+	if (dropIds.size === 0) return doc;
+	const rest = doc.nodes.filter((n) => !dropIds.has(n.id));
+	const nodes = rest.filter((g) => {
+		if (g.type !== "group") return true;
+		const dropped = doc.nodes.some((n) => dropIds.has(n.id) && insideGroup(g, n));
+		if (!dropped) return true; // 不是我们清掉的文章所在的组,别动
+		return rest.some((n) => n.type !== "group" && insideGroup(g, n));
+	});
+	return { nodes, edges: doc.edges.filter((e) => !dropIds.has(e.fromNode) && !dropIds.has(e.toNode)) };
 }
 
 /** 替换某个节点的文本(按词形定位);返回新文档与是否改动。 */
 export function setCardText(
 	doc: CanvasDoc,
 	word: string,
-	text: string
+	text: string,
+	opts: { color?: string | null } = {}
 ): { doc: CanvasDoc; changed: boolean } {
 	const key = word.trim().toLowerCase();
 	if (!key) return { doc, changed: false };
@@ -183,7 +304,10 @@ export function setCardText(
 	const nodes = doc.nodes.map((n) => {
 		if (n.type !== "text" || wordFromNodeText(n.text) !== key) return n;
 		changed = true;
-		return { ...n, text };
+		const next = { ...n, text };
+		if (opts.color === null) delete next.color;
+		else if (typeof opts.color === "string") next.color = opts.color;
+		return next;
 	});
 	return changed ? { doc: { nodes, edges: doc.edges }, changed } : { doc, changed };
 }
@@ -241,36 +365,153 @@ function overlaps(
 	);
 }
 
+function insideGroup(
+	g: { x: number; y: number; width: number; height: number },
+	n: { x: number; y: number; width: number; height: number }
+): boolean {
+	const cx = n.x + n.width / 2;
+	const cy = n.y + n.height / 2;
+	return cx >= g.x && cx <= g.x + g.width && cy >= g.y && cy <= g.y + g.height;
+}
+
+/** 小而稳的字符串哈希(FNV-1a),用来给文章生成稳定的节点 id。 */
+function shortHash(s: string): string {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < s.length; i++) {
+		h ^= s.charCodeAt(i);
+		h = Math.imul(h, 0x01000193) >>> 0;
+	}
+	return h.toString(16).padStart(8, "0");
+}
+
+/** 一篇文章的节点 id(同一路径永远得到同一个 id,重复加词时能找回)。 */
+export function articleNodeId(sourcePath: string): string {
+	return ART_PREFIX + shortHash(sourcePath);
+}
+function groupNodeId(sourcePath: string): string {
+	return "rl-grp-" + shortHash(sourcePath);
+}
+
+/** 文章节点文本:双链到原文。 */
+export function articleNodeText(sourcePath: string, name?: string): string {
+	const n = name || basenameOf(sourcePath);
+	return `📄 [[${sourcePath.replace(/\.md$/i, "")}|${n}]]`;
+}
+
+/**
+ * 把词放进它来源文章的分组里:
+ *   组(label=文章名)包着:文章节点(双链原文) + 词卡片(2 列网格),文章 → 词 各连一条线。
+ * 组按创建顺序从左到右排,只向下长高,所以不同文章的组永远不会重叠。
+ */
+function placeInArticleGroup(nodes: CanvasAnyNode[], edges: CanvasEdge[], card: VocabCard, text: string, stage: CardStage): void {
+	const path = card.sourcePath as string;
+	const name = card.source || basenameOf(path);
+	const gid = groupNodeId(path);
+	const aid = articleNodeId(path);
+
+	let group = nodes.find((n): n is CanvasGroupNode => n.id === gid && n.type === "group");
+	if (!group) {
+		const groups = nodes.filter((n) => n.type === "group");
+		const x = groups.length
+			? Math.max(...groups.map((g) => g.x + g.width)) + GROUP_GAP
+			: GROUP_X0;
+		group = {
+			id: gid,
+			type: "group",
+			label: name,
+			x: Math.max(x, GROUP_X0),
+			y: GROUP_Y0,
+			width: GROUP_W,
+			height: GROUP_PAD * 2 + ART_H,
+			color: "5",
+		};
+		nodes.push(group);
+	}
+	let art = nodes.find((n) => n.id === aid);
+	if (!art) {
+		art = {
+			id: aid,
+			type: "text",
+			text: articleNodeText(path, name),
+			x: group.x + GROUP_PAD,
+			y: group.y + GROUP_PAD,
+			width: ART_W,
+			height: ART_H,
+			color: "5",
+		};
+		nodes.push(art);
+	}
+
+	const cardsTop = art.y + art.height + GAP_Y;
+	const pos = nextFreeSlot({ nodes, edges }, CARD_W, CARD_H, {
+		x0: group.x + GROUP_PAD,
+		y0: cardsTop,
+		cols: GROUP_COLS,
+	});
+	const id = makeId("rl");
+	const color = stageColor(stage);
+	const node: CanvasNode = { id, type: "text", text, x: pos.x, y: pos.y, width: CARD_W, height: CARD_H };
+	if (color) node.color = color;
+	nodes.push(node);
+	edges.push({
+		id: makeId("rle"),
+		fromNode: aid,
+		toNode: id,
+		fromSide: "bottom",
+		toSide: "top",
+	});
+
+	// 组随内容向下长高(新节点可能还落在组外,所以按水平范围而不是中心点判断归属)
+	const g = group;
+	const bottom = Math.max(
+		...nodes
+			.filter((n) => n.type !== "group" && n.x >= g.x && n.x + n.width <= g.x + g.width && n.y >= g.y)
+			.map((n) => n.y + n.height)
+	);
+	g.height = Math.max(g.height, bottom + GROUP_PAD - g.y);
+}
+
 /**
  * 把若干词加进画布文档(纯函数,返回新文档 + 实际新增的词)。
- * 已存在的词跳过(去重)。
+ * 已存在的词跳过(去重)。有来源路径的词按文章分组并连到文章节点;没有的平铺在左侧网格。
+ * textOf 可自定义节点文本(main.ts 用它附加元信息),不传则用 cardMarkdown。
  */
 export function addCardsToDoc(
 	doc: CanvasDoc,
-	cards: VocabCard[]
+	cards: VocabCard[],
+	opts: { textOf?: (c: VocabCard) => string; stage?: CardStage } = {}
 ): { doc: CanvasDoc; added: VocabCard[] } {
 	const existing = existingWords(doc);
 	const nodes = doc.nodes.slice();
+	const edges = doc.edges.slice();
 	const added: VocabCard[] = [];
+	const stage = opts.stage ?? "learning";
 
 	for (const card of cards) {
 		const key = card.word.trim().toLowerCase();
 		if (!key || existing.has(key)) continue;
-		const pos = nextFreeSlot({ nodes, edges: doc.edges }, CARD_W, CARD_H);
-		nodes.push({
-			id: makeId("rl"),
-			type: "text",
-			text: cardMarkdown(card),
-			x: pos.x,
-			y: pos.y,
-			width: CARD_W,
-			height: CARD_H,
-			color: "4",
-		});
+		const text = opts.textOf ? opts.textOf(card) : cardMarkdown(card);
+		if (card.sourcePath) {
+			placeInArticleGroup(nodes, edges, card, text, stage);
+		} else {
+			const pos = nextFreeSlot({ nodes, edges }, CARD_W, CARD_H, { cols: 4 });
+			const node: CanvasNode = {
+				id: makeId("rl"),
+				type: "text",
+				text,
+				x: pos.x,
+				y: pos.y,
+				width: CARD_W,
+				height: CARD_H,
+			};
+			const color = stageColor(stage);
+			if (color) node.color = color;
+			nodes.push(node);
+		}
 		existing.add(key);
 		added.push(card);
 	}
-	return { doc: { nodes, edges: doc.edges }, added };
+	return { doc: { nodes, edges }, added };
 }
 
 /** 解析 canvas 文本;空/损坏返回空文档。 */

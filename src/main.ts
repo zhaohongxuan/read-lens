@@ -46,6 +46,7 @@ import {
 	parseLibrary,
 	removeItem,
 	serializeLibrary,
+	sortByCreated,
 	updateItem,
 	LIBRARY_PATH,
 	type LibraryIndex,
@@ -61,12 +62,14 @@ import {
 	bookWords,
 	masteredWords,
 	mergeMasteredIntoBook,
+	organizeByArticle,
 	withStage,
 	withTags,
 	type VocabEntry,
+	type VocabMeta,
 	type VocabStage,
 } from "./vocab/book";
-import { findSentenceInSentences, sentencesFromMarkdown } from "./vocab/context";
+import { findSentenceInSentences, pickSourceForWord, sentencesFromMarkdown } from "./vocab/context";
 import { buildExamRanks, dropInflectedForms, isProperNameGloss, type ExamRanks, type RankedWord } from "./vocab/level";
 import { VocabLevelModal } from "./vocab/level-modal";
 import {
@@ -101,6 +104,7 @@ import {
 	parseCanvas,
 	removeWordsFromDoc,
 	setCardText,
+	stageColor,
 	type CanvasDoc,
 	type VocabCard,
 } from "./canvas";
@@ -243,6 +247,20 @@ export default class ReadLensPlugin extends Plugin {
 		this.registerEvent(
 			this.app.workspace.on("window-open", (_win, w) => this.registerSelectionListeners(w))
 		);
+
+		// obsidian://read-lens?file=<路径>&q=<原句>:生词本卡片里的「定位原句」链接
+		this.registerObsidianProtocolHandler("read-lens", (params) => {
+			void this.openArticleAt(params.file ?? "", params.q);
+		});
+
+		this.addCommand({
+			id: "organize-vocab-canvas",
+			name: "整理生词本 Canvas(按文章分组并连线)",
+			icon: "layout-dashboard",
+			callback: () => {
+				void this.organizeVocabCanvas();
+			},
+		});
 
 		this.addCommand({
 			id: "diagnose-network",
@@ -883,10 +901,10 @@ export default class ReadLensPlugin extends Plugin {
 	async pickNotesToLibrary(): Promise<void> {
 		const lib = await this.loadLibrary();
 		const inLib = new Set(lib.items.map((it) => it.path));
-		const candidates = this.app.vault
-			.getMarkdownFiles()
-			.filter((f) => !inLib.has(f.path))
-			.sort((a, b) => a.path.localeCompare(b.path));
+		// 按笔记创建时间倒序:最近新建的笔记排在最前(原来是按路径字母序)
+		const candidates = sortByCreated(
+			this.app.vault.getMarkdownFiles().filter((f) => !inLib.has(f.path))
+		);
 		if (candidates.length === 0) {
 			new Notice("ReadLens:所有笔记都已在阅读库里了");
 			return;
@@ -1124,6 +1142,93 @@ export default class ReadLensPlugin extends Plugin {
 		return bookWords((await this.loadVocabEntries()).entries);
 	}
 
+	/** 按名字或路径找笔记。 */
+	findNote(source: string): TFile | null {
+		const vault = this.app.vault;
+		const s = source.trim();
+		if (!s) return null;
+		const direct = vault.getAbstractFileByPath(s) ?? vault.getAbstractFileByPath(`${s}.md`);
+		if (direct instanceof TFile) return direct;
+		const byLink = this.app.metadataCache.getFirstLinkpathDest(s.replace(/\.md$/i, ""), "");
+		if (byLink) return byLink;
+		return vault.getMarkdownFiles().find((f) => f.basename === s.replace(/\.md$/i, "")) ?? null;
+	}
+
+	/** 打开一篇文章的精读视图,并(如果给了原句)定位到它。 */
+	async openArticleAt(source: string, sentence?: string): Promise<void> {
+		const file = this.findNote(source);
+		if (!file) {
+			new Notice(`ReadLens:找不到笔记「${source}」`);
+			return;
+		}
+		const view = await this.activateArticleView();
+		if (!view) return;
+		if (view.currentPath !== file.path) await view.openArticle(file);
+		// 精读视图可能在后台标签页:切到前台再定位,否则滚动和高亮用户看不到
+		this.app.workspace.setActiveLeaf(view.leaf, { focus: true });
+		if (sentence && !view.locateText(sentence)) {
+			new Notice("ReadLens:在原文里没找到这句话(可能已被改写)");
+		}
+	}
+
+	/** 把现有生词本整理成「按文章分组 + 连到文章节点 + 按阶段上色」。 */
+	async organizeVocabCanvas(): Promise<void> {
+		const vaultName = this.app.vault.getName();
+
+		// 没有来源的词(如从旧「已掌握词汇」合并来的):到阅读库的文章里找它出现最多的那篇
+		const { entries } = await this.loadVocabEntries();
+		const orphans = entries.filter((e) => !e.source && !e.sourcePath);
+		const found = new Map<string, { path: string; sentence: string }>();
+		if (orphans.length > 0) {
+			const lib = await this.loadLibrary();
+			const articles: { path: string; sentences: string[] }[] = [];
+			for (const it of lib.items) {
+				const f = this.app.vault.getAbstractFileByPath(it.path);
+				if (!(f instanceof TFile)) continue;
+				try {
+					articles.push({ path: f.path, sentences: sentencesFromMarkdown(await this.app.vault.read(f)) });
+				} catch {
+					/* 读不到的文章跳过 */
+				}
+			}
+			for (const e of orphans) {
+				const hit = pickSourceForWord(articles, e.word);
+				if (hit) found.set(e.word.toLowerCase(), hit);
+			}
+		}
+
+		const r = await this.mutateVocabCanvas((input) => {
+			let doc = input;
+			if (found.size > 0) {
+				for (const e of entriesFromDoc(doc)) {
+					const hit = found.get(e.word.toLowerCase());
+					if (!hit || e.source || e.sourcePath) continue;
+					const card = {
+						...e,
+						source: hit.path.split("/").pop()?.replace(/\.md$/i, ""),
+						sourcePath: hit.path,
+						vault: vaultName,
+						sentence: e.sentence ?? hit.sentence,
+					};
+					doc = setCardText(doc, e.word, cardTextWithMeta(card, e.meta)).doc;
+				}
+			}
+			const out = organizeByArticle(doc, (source, sourcePath) => {
+				const f = this.findNote(sourcePath ?? source);
+				return f ? { path: f.path, vault: vaultName } : null;
+			});
+			return { doc: out.doc, result: { moved: out.moved, recolored: out.recolored, linked: found.size } };
+		});
+		if (r === null) new Notice("ReadLens:生词本还不存在");
+		else if (r.moved === 0 && r.recolored === 0) {
+			new Notice("ReadLens:没有可整理的词(卡片上没有来源,或来源笔记找不到)");
+		} else {
+			new Notice(
+				`ReadLens:已整理:${r.moved} 个词按文章分组并连线(其中 ${r.linked} 个原本没有来源,已从阅读库文章里找到),${r.recolored} 个词按阶段补色`
+			);
+		}
+	}
+
 	/** 对外:把文章里的一个词加入 Canvas 生词本(带来源文章与原句)。 */
 	async addArticleWordToCanvas(
 		v: { word: string; phonetic?: string; meaning?: string; tag?: string; reason?: string },
@@ -1137,6 +1242,8 @@ export default class ReadLensPlugin extends Plugin {
 				meaning: v.meaning ?? v.reason,
 				sentence: sentence?.trim() || undefined,
 				source: sourcePath.split("/").pop()?.replace(/\.md$/i, ""),
+				sourcePath,
+				vault: this.app.vault.getName(),
 			},
 		]);
 		new Notice(n > 0 ? `已加入生词本:${v.word}` : `生词本里已有:${v.word}`);
@@ -1330,13 +1437,18 @@ export default class ReadLensPlugin extends Plugin {
 
 	private itemToCard(item: VocabItem): VocabCard {
 		const sel = this.lastSelection;
+		const active = this.app.workspace.getActiveFile();
 		return {
 			word: item.word,
 			phonetic: item.phonetic,
 			pos: item.pos,
 			meaning: item.meaning,
 			sentence: sel?.sentence,
-			source: sel?.sourceFile ?? this.app.workspace.getActiveFile()?.basename,
+			source: sel?.sourceFile ?? active?.basename,
+			sourcePath: active?.extension === "md" && (!sel?.sourceFile || sel.sourceFile === active.basename)
+				? active.path
+				: undefined,
+			vault: this.app.vault.getName(),
 		};
 	}
 
@@ -1347,32 +1459,27 @@ export default class ReadLensPlugin extends Plugin {
 		const adapter = vault.adapter;
 		const file = vault.getAbstractFileByPath(path);
 
-		// 新词盖上加入时间(生词本视图按日期分组/排序要用)
-		const stamp = (doc: CanvasDoc, added: VocabCard[]): CanvasDoc => {
-			const at = new Date().toISOString();
-			let next = doc;
-			for (const c of added) {
-				next = setCardText(next, c.word, cardTextWithMeta(c, stage ? { at, stage } : { at })).doc;
-			}
-			return next;
-		};
+		// 新词的节点文本带上加入时间(生词本视图按日期分组/排序要用)
+		const at = new Date().toISOString();
+		const meta: VocabMeta = stage ? { at, stage } : { at };
+		const opts = { textOf: (c: VocabCard) => cardTextWithMeta(c, meta), stage: stage ?? "learning" };
 
 		// 情况一:canvas 文件已存在 -> 原子读改写
 		if (file instanceof TFile) {
 			let added = 0;
 			await vault.process(file, (raw) => {
-				const r = addCardsToDoc(parseCanvas(raw), cards);
+				const r = addCardsToDoc(parseCanvas(raw), cards, opts);
 				added = r.added.length;
-				return JSON.stringify(stamp(r.doc, r.added), null, 2);
+				return JSON.stringify(r.doc, null, 2);
 			});
 			return added;
 		}
 
 		// 情况二:文件不存在 -> 确保目录 + 新建
 		const empty: CanvasDoc = { nodes: [], edges: [] };
-		const { doc, added } = addCardsToDoc(empty, cards);
+		const { doc, added } = addCardsToDoc(empty, cards, opts);
 		void adapter;
-		await this.writeNewCanvas(path, stamp(doc, added));
+		await this.writeNewCanvas(path, doc);
 		return added.length;
 	}
 
@@ -1493,7 +1600,9 @@ export default class ReadLensPlugin extends Plugin {
 			let count = 0;
 			for (const e of entriesFromDoc(doc)) {
 				if (!keys.has(e.word.toLowerCase())) continue;
-				next = setCardText(next, e.word, cardTextWithMeta(e, withStage(e.meta, stage))).doc;
+				next = setCardText(next, e.word, cardTextWithMeta(e, withStage(e.meta, stage)), {
+					color: stageColor(stage),
+				}).doc;
 				count++;
 			}
 			return { doc: next, result: count };
@@ -1762,7 +1871,7 @@ class NotePickerModal extends FuzzySuggestModal<TFile> {
 		private files: TFile[]
 	) {
 		super(plugin.app);
-		this.setPlaceholder("选择要加入阅读库的笔记");
+		this.setPlaceholder("选择要加入阅读库的笔记(按创建时间倒序)");
 	}
 
 	getItems(): TFile[] {

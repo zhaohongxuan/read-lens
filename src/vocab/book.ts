@@ -11,6 +11,7 @@ import {
 	cardMarkdown,
 	parseCardMarkdown,
 	setCardText,
+	stageColor,
 	type CanvasDoc,
 	type VocabCard,
 } from "../canvas";
@@ -248,7 +249,9 @@ export function mergeMasteredIntoBook(
 		const cur = existing.get(key);
 		if (cur) {
 			if (cur.meta.stage === "mastered") continue;
-			doc = setCardText(doc, cur.word, cardTextWithMeta(cur, withStage(cur.meta, "mastered"))).doc;
+			doc = setCardText(doc, cur.word, cardTextWithMeta(cur, withStage(cur.meta, "mastered")), {
+				color: stageColor("mastered"),
+			}).doc;
 			updated++;
 		} else if (!toAdd.some((c) => c.word.toLowerCase() === key)) {
 			const { meta: _meta, nodeId: _id, ...card } = m;
@@ -259,7 +262,9 @@ export function mergeMasteredIntoBook(
 	doc = r.doc;
 	for (const c of r.added) {
 		const orig = entriesFromDoc(mastered).find((m) => m.word.toLowerCase() === c.word.toLowerCase());
-		doc = setCardText(doc, c.word, cardTextWithMeta(c, withStage(orig?.meta ?? {}, "mastered"))).doc;
+		doc = setCardText(doc, c.word, cardTextWithMeta(c, withStage(orig?.meta ?? {}, "mastered")), {
+			color: stageColor("mastered"),
+		}).doc;
 	}
 	return { doc, added: r.added.length, updated };
 }
@@ -331,4 +336,84 @@ export function paginate<T>(
 	const pages = Math.max(1, Math.ceil(total / per));
 	const p = Math.min(Math.max(1, Math.floor(page) || 1), pages);
 	return { items: items.slice((p - 1) * per, p * per), page: p, pages, total };
+}
+
+/**
+ * 把已有的生词本整理成「按文章分组 + 连到文章节点 + 按阶段上色」的样子(旧版是平铺的)。
+ * resolve 把卡片上的来源名解析成笔记完整路径(找不到返回 null,该卡片保持原位不动)。
+ * 幂等:已经带路径的卡片会重新排布,连线与文章节点按稳定 id 复用。
+ */
+export function organizeByArticle(
+	doc: CanvasDoc,
+	resolve: (source: string, sourcePath?: string) => { path: string; vault?: string } | null
+): { doc: CanvasDoc; moved: number; recolored: number } {
+	// 先按阶段补色:只改「没颜色 / 本插件默认的绿 4 / 紫 6」,用户手动设的其他颜色不动
+	const recolored = recolorByStage(doc);
+	doc = recolored.doc;
+	const entries = entriesFromDoc(doc);
+	const movable: { entry: VocabEntry; path: string; vault?: string }[] = [];
+	for (const e of entries) {
+		const src = e.sourcePath ?? e.source;
+		if (!src) continue;
+		const hit = resolve(e.source ?? "", e.sourcePath);
+		if (hit) movable.push({ entry: e, path: hit.path, vault: hit.vault ?? e.vault });
+	}
+	if (movable.length === 0) return { doc, moved: 0, recolored: recolored.count };
+
+	// 先拿掉这些词卡片、它们的连线,以及旧的文章节点 / 分组,再按顺序重新放入
+	const ids = new Set(movable.map((m) => m.entry.nodeId));
+	const kept = doc.nodes.filter(
+		(n) => !ids.has(n.id) && n.type !== "group" && !n.id.startsWith("rl-art-")
+	);
+	const keptGroups = doc.nodes.filter((n) => n.type === "group" && !n.id.startsWith("rl-grp-"));
+	const edges = doc.edges.filter(
+		(e) => !ids.has(e.fromNode) && !ids.has(e.toNode) && !e.fromNode.startsWith("rl-art-") && !e.toNode.startsWith("rl-art-")
+	);
+	let next: CanvasDoc = { nodes: [...kept, ...keptGroups], edges };
+	// 同一篇文章的词挨在一起;文章按词数从多到少排
+	const counts = new Map<string, number>();
+	for (const m of movable) counts.set(m.path, (counts.get(m.path) ?? 0) + 1);
+	movable.sort(
+		(a, b) =>
+			(counts.get(b.path) ?? 0) - (counts.get(a.path) ?? 0) ||
+			a.path.localeCompare(b.path) ||
+			(a.entry.meta.at ?? "").localeCompare(b.entry.meta.at ?? "")
+	);
+	for (const m of movable) {
+		const card: VocabCard = {
+			word: m.entry.word,
+			phonetic: m.entry.phonetic,
+			pos: m.entry.pos,
+			meaning: m.entry.meaning,
+			sentence: m.entry.sentence,
+			source: m.entry.source ?? (m.path.split("/").pop() ?? m.path).replace(/\.md$/i, ""),
+			sourcePath: m.path,
+			vault: m.vault,
+		};
+		next = addCardsToDoc(next, [card], {
+			textOf: (c) => cardTextWithMeta(c, m.entry.meta),
+			stage: m.entry.meta.stage ?? "learning",
+		}).doc;
+	}
+	return { doc: next, moved: movable.length, recolored: recolored.count };
+}
+
+/** 按阶段给词卡补色;只覆盖「没颜色 / 4 / 6」,返回新文档与改动数量。 */
+export function recolorByStage(doc: CanvasDoc): { doc: CanvasDoc; count: number } {
+	const want = new Map<string, string | null>();
+	for (const e of entriesFromDoc(doc)) want.set(e.nodeId, stageColor(e.meta.stage ?? "learning"));
+	let count = 0;
+	const nodes = doc.nodes.map((n) => {
+		if (n.type !== "text" || !want.has(n.id)) return n;
+		const cur = n.color;
+		if (cur !== undefined && cur !== "4" && cur !== "6") return n;
+		const target = want.get(n.id) ?? undefined;
+		if (cur === target) return n;
+		count++;
+		const next = { ...n };
+		if (target === undefined) delete next.color;
+		else next.color = target;
+		return next;
+	});
+	return { doc: count > 0 ? { nodes, edges: doc.edges } : doc, count };
 }

@@ -77,3 +77,88 @@ test("grid layout places cards left-to-right then wraps", () => {
 	assert.equal(ys[0], ys[3]);
 	assert.ok(ys[4] > ys[0]);
 });
+
+// ---------------------------------------------------------------- 按文章分组 / 双链
+
+const mk = (word, path = "Notes/Article One.md") => ({
+	word,
+	sentence: `A sentence with ${word} (see note).`,
+	source: "Article One",
+	sourcePath: path,
+	vault: "My Vault",
+});
+
+test("cardMarkdown with sourcePath writes alias wikilink and locate link; parse round-trips", () => {
+	const md = C.cardMarkdown(mk("rigorous"));
+	assert.ok(md.includes("— [[Notes/Article One|Article One]]"));
+	assert.ok(md.includes("[↗ 定位原句](obsidian://read-lens?file=Notes%2FArticle%20One.md&q="));
+	assert.ok(md.includes("vault=My%20Vault"));
+	// 括号被转义,不会截断 markdown 链接
+	assert.ok(!/q=[^)]*\(/.test(md.split("\n").at(-1)));
+	const back = C.parseCardMarkdown(md);
+	assert.equal(back.source, "Article One");
+	assert.equal(back.sourcePath, "Notes/Article One.md");
+	assert.equal(back.vault, "My Vault");
+	assert.equal(back.sentence, "A sentence with rigorous (see note).");
+});
+
+test("legacy [[name]] source still parses without sourcePath", () => {
+	const back = C.parseCardMarkdown("**foo**\n\n— [[Some Note]]");
+	assert.equal(back.source, "Some Note");
+	assert.equal(back.sourcePath, undefined);
+});
+
+test("addCardsToDoc groups cards by article with an article node and edges", () => {
+	const r = C.addCardsToDoc(empty(), [mk("alpha"), mk("beta"), mk("gamma"), mk("delta", "Other.md")]);
+	const groups = r.doc.nodes.filter((n) => n.type === "group");
+	assert.equal(groups.length, 2);
+	const arts = r.doc.nodes.filter((n) => n.id.startsWith("rl-art-"));
+	assert.equal(arts.length, 2);
+	assert.ok(arts[0].text.includes("[[Notes/Article One|Article One]]"));
+	assert.equal(r.doc.edges.length, 4);
+	for (const e of r.doc.edges) assert.ok(e.fromNode.startsWith("rl-art-"));
+	// 词卡颜色:学习中
+	assert.ok(r.doc.nodes.filter((n) => n.type === "text" && !n.id.startsWith("rl-art-")).every((n) => n.color === "4"));
+});
+
+test("article groups never overlap and contain their cards", () => {
+	const cards = [];
+	for (let i = 0; i < 9; i++) cards.push(mk(`w${i}`));
+	for (let i = 0; i < 5; i++) cards.push(mk(`v${i}`, "B.md"));
+	const doc = C.addCardsToDoc(empty(), cards).doc;
+	const boxes = doc.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.width, h: n.height, g: n.type === "group" }));
+	for (let i = 0; i < boxes.length; i++) {
+		for (let j = i + 1; j < boxes.length; j++) {
+			const a = boxes[i], b = boxes[j];
+			if (a.g !== b.g) continue; // 组与组、卡与卡互不重叠;卡在组里是正常的
+			const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+			assert.equal(overlap, false, `${a.id} overlaps ${b.id}`);
+		}
+	}
+	const g = doc.nodes.find((n) => n.type === "group" && n.label === "Article One");
+	const inside = doc.nodes.filter((n) => n.type === "text" && n.x >= g.x && n.x + n.width <= g.x + g.width && n.y >= g.y && n.y + n.height <= g.y + g.height);
+	assert.equal(inside.length, 9 + 1); // 9 词 + 文章节点
+});
+
+test("cards without sourcePath stay in the flat grid with no edges", () => {
+	const r = C.addCardsToDoc(empty(), [{ word: "plain" }]);
+	assert.equal(r.doc.edges.length, 0);
+	assert.equal(r.doc.nodes.length, 1);
+	assert.ok(r.doc.nodes[0].x < C.GROUP_X0);
+});
+
+test("removing all words of an article removes its article node and group", () => {
+	const doc = C.addCardsToDoc(empty(), [mk("alpha"), mk("beta")]).doc;
+	const r1 = C.removeWordsFromDoc(doc, ["alpha"]);
+	assert.equal(r1.doc.edges.length, 1);
+	assert.ok(r1.doc.nodes.some((n) => n.id.startsWith("rl-art-")));
+	const r2 = C.removeWordsFromDoc(r1.doc, ["beta"]);
+	assert.equal(r2.doc.nodes.length, 0);
+	assert.equal(r2.doc.edges.length, 0);
+});
+
+test("setCardText can recolor / clear color", () => {
+	const doc = C.addCardsToDoc(empty(), [{ word: "alpha" }]).doc;
+	assert.equal(C.setCardText(doc, "alpha", "**alpha**", { color: "6" }).doc.nodes[0].color, "6");
+	assert.equal(C.setCardText(doc, "alpha", "**alpha**", { color: null }).doc.nodes[0].color, undefined);
+});
