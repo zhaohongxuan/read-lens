@@ -1,0 +1,30 @@
+styles.css
+  s_e8a1b0500fa871::t_a17e75f4661e32 971-973
+  s_e8a1b0500fa871::t_078b0057483369 960-961,963,965-968
+  s_e8a1b0500fa871::t_06a5e7e97c559f 969-970,976-980,984,991-992,995-996,1164
+  s_e8a1b0500fa871::t_38ac237d47cf59 2590-2597
+  s_e8a1b0500fa871::t_7bf05454993b1e 985-990
+src/article/view.ts
+  s_e8a1b0500fa871::t_a17e75f4661e32 229
+  s_e8a1b0500fa871::t_cabd8b373ad849 826
+  s_e8a1b0500fa871::t_38ac237d47cf59 12,16,248-253,256-263,269,991-1012
+  s_e8a1b0500fa871::t_bd33735528e5f7 224-225,748-759,798-802,804-807,811-815
+  s_e8a1b0500fa871::t_9897a54dbbb37d 136-139,245-247,270-281,696,865,875,969,990,1013-1041,1087,1096,1159
+  s_e8a1b0500fa871::t_38e6f320255f0b 227-228,230-237
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "26f521c815e00299c83ec61beca50de12f982577",
+  "prompts": {},
+  "sessions": {
+    "s_e8a1b0500fa871": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-c030fe53-0cc0-4902-aaa5-34ced2db7424",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
