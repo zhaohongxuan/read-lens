@@ -1,0 +1,28 @@
+src/library/meta.ts
+  s_e8a1b0500fa871::t_46b5d54087b1c6 14-17,94-97,100,105,114,118-120,125-126,130-131,133,136-139,147-148
+  s_e8a1b0500fa871::t_8e145e7b4aff68 132,134-135,140-146
+test/library-meta.test.mjs
+  s_e8a1b0500fa871::t_46b5d54087b1c6 131-159
+  s_e8a1b0500fa871::t_8e145e7b4aff68 160-169
+src/article/view.ts
+  s_e8a1b0500fa871::t_74462c6589e2d3 31,667,735,744-793,1131-1132,2591-2604
+  s_e8a1b0500fa871::t_b64fb34ac2ba9c 171-175,654-655,824-826,892-896,909,915,926,928-933,940-977,994-996,1033-1036,1049,1056,1065,1067-1072
+styles.css
+  s_e8a1b0500fa871::t_74462c6589e2d3 2521-2556
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "c8c85deeff1c15a9fdfe73c30088a62623508184",
+  "prompts": {},
+  "sessions": {
+    "s_e8a1b0500fa871": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-c030fe53-0cc0-4902-aaa5-34ced2db7424",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
