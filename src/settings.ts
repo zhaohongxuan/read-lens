@@ -5,7 +5,6 @@ import {
 	Notice,
 	PluginSettingTab,
 	requestUrl,
-	requireApiVersion,
 	Setting,
 	type SettingDefinitionGroup,
 	type SettingDefinitionItem,
@@ -137,9 +136,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 	}
 
 	/**
-	 * 设置页由一份「行定义」驱动,两种渲染方式共用:
-	 *   - Obsidian 1.13+:getSettingDefinitions(),设置项能被全局设置搜索搜到;
-	 *   - 更老的版本:display() 按同一份定义逐行渲染。
+	 * 设置页由一份「行定义」驱动,交给 getSettingDefinitions() 声明式渲染,设置项能被全局设置搜索搜到。
 	 * 每行的 build 接收 Obsidian 建好的 Setting,只负责往里加控件。
 	 */
 	private rows(): SettingRow[] {
@@ -478,26 +475,9 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		return out;
 	}
 
-	/** 旧版 Obsidian(< 1.13)的命令式渲染,和 getSettingDefinitions 用同一份行定义。 */
-	display(): void {
-		const { containerEl } = this;
-		containerEl.empty();
-		for (const r of this.rows()) {
-			if ("heading" in r) {
-				new Setting(containerEl).setName(r.heading).setHeading();
-				continue;
-			}
-			const s = new Setting(containerEl).setName(r.name);
-			if (r.desc) s.setDesc(r.desc);
-			if (r.cls) s.setClass(r.cls);
-			r.build(s);
-		}
-	}
-
 	/** 数据变了(重命名生词本、调了词汇水平)后重画设置页。 */
 	private rerender(): void {
-		if (requireApiVersion("1.13.0")) this.update();
-		else this.display();
+		this.update();
 	}
 
 	/** 生词本这一行:重命名输入框 + 按钮 + 在 Canvas 里打开。 */

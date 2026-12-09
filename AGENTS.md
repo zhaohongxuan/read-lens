@@ -258,7 +258,7 @@ npm run lint:fix
 规则(提交前必须满足):
 - `npm run lint` **0 error**;error 不允许用 `eslint-disable` 绕过,除非像上表那样有具体理由并写在注释里。
 - **warning 保持 0**:新增的 warning(未使用的变量 / import、全局 document 等)当场修掉。
-- 用到 `minAppVersion`(当前 1.4.0)之后才有的 API 会报 `no-unsupported-api` error:
+- 用到 `minAppVersion`(当前 1.13.0)之后才有的 API 会报 `no-unsupported-api` error:
   用 `requireApiVersion("x.y.z")` 做版本判断并给旧版本兜底,不要随手抬 `minAppVersion`。
 
 当前状态:**0 errors / 0 warnings**。保持清零:新代码不得引入任何 warning。
