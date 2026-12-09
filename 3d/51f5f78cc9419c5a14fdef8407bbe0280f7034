@@ -1,0 +1,33 @@
+src/settings.ts
+  s_e8a1b0500fa871::t_57d28bd07d53b5 139,480
+CHANGELOG.md
+  s_e8a1b0500fa871::t_66dd6c57edace2 6-15
+  s_e8a1b0500fa871::t_85c335000371a0 20
+versions.json
+  s_e8a1b0500fa871::t_66dd6c57edace2 8-9
+package-lock.json
+  s_e8a1b0500fa871::t_680ef1a73817d0 3,9
+package.json
+  s_e8a1b0500fa871::t_66dd6c57edace2 3
+manifest.json
+  s_e8a1b0500fa871::t_85c335000371a0 5
+  s_e8a1b0500fa871::t_66dd6c57edace2 4
+AGENTS.md
+  s_e8a1b0500fa871::t_85c335000371a0 261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "3d51f5f78cc9419c5a14fdef8407bbe0280f7034",
+  "prompts": {},
+  "sessions": {
+    "s_e8a1b0500fa871": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-c030fe53-0cc0-4902-aaa5-34ced2db7424",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
