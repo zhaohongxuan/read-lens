@@ -1,0 +1,19 @@
+CHANGELOG.md
+  s_e8a1b0500fa871::t_e6f22ccd57cb5e 36,38-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "61aac1cd2f0d4a8070b0d5a7c514e4c2559d2e91",
+  "prompts": {},
+  "sessions": {
+    "s_e8a1b0500fa871": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-c030fe53-0cc0-4902-aaa5-34ced2db7424",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
