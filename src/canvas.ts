@@ -89,12 +89,10 @@ export const ART_H = 70;
 export const GROUP_W = ART_W + GROUP_PAD * 2;
 const ART_PREFIX = "rl-art-";
 
-/** 阶段对应的节点颜色(Canvas 预设色 1-6);不学习不上色。 */
-export type CardStage = "learning" | "ignored" | "mastered";
-export function stageColor(stage: CardStage | undefined): string | null {
-	if (stage === "mastered") return "6";
-	if (stage === "ignored") return null;
-	return "4";
+/** 阶段对应的节点颜色(Canvas 预设色 1-6):学习中绿色,已掌握紫色。 */
+export type CardStage = "learning" | "mastered";
+export function stageColor(stage: CardStage | undefined): string {
+	return stage === "mastered" ? "6" : "4";
 }
 
 /** 生成一个词节点的 Markdown 文本。 */

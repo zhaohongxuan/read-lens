@@ -94,7 +94,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	llmReasoningEffort: "none",
 
 	canvasPath: "Vocabulary.canvas",
-	vocabViewMode: "list",
+	vocabViewMode: "cards",
 
 	articleMaxWords: 20000,
 	articleConcurrency: 2,

@@ -98,9 +98,13 @@ test("setCardText replaces only the matching node", () => {
 // ------------------------------------------------ 元信息
 
 test("encodeMeta / decodeMeta round-trip", () => {
-	const meta = { at: "2026-12-07T07:00:00.000Z", stage: "ignored", tags: ["tech", "ai"] };
+	const meta = { at: "2026-12-07T07:00:00.000Z", stage: "mastered", tags: ["tech", "ai"] };
 	const text = `**alpha**\n\n${B.encodeMeta(meta)}`;
 	assert.deepEqual(B.decodeMeta(text), meta);
+});
+
+test("decodeMeta maps the removed 'ignored' stage to mastered", () => {
+	assert.equal(B.decodeMeta(`**alpha**\n\n%% rl:{"stage":"ignored"} %%`).stage, "mastered");
 });
 
 test("decodeMeta returns empty for missing or broken meta", () => {
@@ -135,7 +139,7 @@ test("cardTextWithMeta writes no meta line for empty meta", () => {
 
 test("withStage / withTags / withoutTag do not mutate", () => {
 	const meta = { at: "x", tags: ["a"] };
-	assert.deepEqual(B.withStage(meta, "ignored"), { at: "x", tags: ["a"], stage: "ignored" });
+	assert.deepEqual(B.withStage(meta, "mastered"), { at: "x", tags: ["a"], stage: "mastered" });
 	assert.deepEqual(B.withTags(meta, ["b", "#a", " "]), { at: "x", tags: ["a", "b"] });
 	assert.deepEqual(B.withoutTag(meta, "A"), { at: "x", tags: [] });
 	assert.deepEqual(meta, { at: "x", tags: ["a"] });
@@ -152,7 +156,7 @@ const entries = () =>
 	B.entriesFromDoc(
 		docWith([
 			{ card: card({ word: "rigorous", meaning: "严谨的", source: "A" }), meta: { at: "2026-12-01T00:00:00.000Z", tags: ["tech"] } },
-			{ card: card({ word: "unnerve", meaning: "使不安", source: "B", sentence: "It unnerved the whole team." }), meta: { at: "2026-12-03T00:00:00.000Z", stage: "ignored" } },
+			{ card: card({ word: "unnerve", meaning: "使不安", source: "B", sentence: "It unnerved the whole team." }), meta: { at: "2026-12-03T00:00:00.000Z", stage: "mastered" } },
 			{ card: card({ word: "jaggedness", meaning: "参差不齐", source: "A", sentence: "the jaggedness of the curve" }), meta: {} },
 		])
 	);
@@ -178,11 +182,12 @@ test("queryEntries searches word, meaning, sentence, source and tags", () => {
 	assert.equal(B.queryEntries(list, { q: "不存在" }).length, 0);
 });
 
-test("queryEntries filters by stage (default is learning)", () => {
+test("queryEntries filters by stage ('all' hides mastered, 'any' does not filter)", () => {
 	const list = entries();
-	assert.equal(B.queryEntries(list, { stage: "all" }).length, 3);
+	assert.equal(B.queryEntries(list, { stage: "all" }).length, 2);
 	assert.deepEqual(B.queryEntries(list, { stage: "learning" }).map((e) => e.word), ["rigorous", "jaggedness"]);
-	assert.deepEqual(B.queryEntries(list, { stage: "ignored" }).map((e) => e.word), ["unnerve"]);
+	assert.deepEqual(B.queryEntries(list, { stage: "mastered" }).map((e) => e.word), ["unnerve"]);
+	assert.equal(B.queryEntries(list, { stage: "any" }).length, 3);
 });
 
 test("queryEntries filters by source and tag", () => {
@@ -194,7 +199,7 @@ test("queryEntries filters by source and tag", () => {
 
 test("queryEntries sorts by date desc, putting undated last", () => {
 	const list = entries();
-	assert.deepEqual(B.queryEntries(list, { sort: "added" }).map((e) => e.word), [
+	assert.deepEqual(B.queryEntries(list, { stage: "any", sort: "added" }).map((e) => e.word), [
 		"unnerve",
 		"rigorous",
 		"jaggedness",
@@ -204,7 +209,7 @@ test("queryEntries sorts by date desc, putting undated last", () => {
 test("queryEntries sorts by rank asc with unknown ranks last", () => {
 	const list = entries();
 	const rankOf = (w) => ({ rigorous: 7000, unnerve: 20000 })[w];
-	assert.deepEqual(B.queryEntries(list, { sort: "rank", rankOf }).map((e) => e.word), [
+	assert.deepEqual(B.queryEntries(list, { stage: "any", sort: "rank", rankOf }).map((e) => e.word), [
 		"rigorous",
 		"unnerve",
 		"jaggedness",
@@ -212,7 +217,7 @@ test("queryEntries sorts by rank asc with unknown ranks last", () => {
 });
 
 test("queryEntries sorts by word", () => {
-	assert.deepEqual(B.queryEntries(entries(), { sort: "word" }).map((e) => e.word), [
+	assert.deepEqual(B.queryEntries(entries(), { stage: "any", sort: "word" }).map((e) => e.word), [
 		"jaggedness",
 		"rigorous",
 		"unnerve",
@@ -226,14 +231,17 @@ test("queryEntries does not mutate the input", () => {
 	assert.deepEqual(list.map((e) => e.word), before);
 });
 
-test("countByStage / listSources / listTags", () => {
+test("countByStage counts all / learning / mastered", () => {
 	const list = entries();
-	assert.deepEqual(B.countByStage(list), { all: 3, learning: 2, ignored: 1, mastered: 0 });
+	assert.deepEqual(B.countByStage(list), { all: 3, learning: 2, mastered: 1 });
+});
+
+test("listSources counts by source", () => {
+	const list = entries();
 	assert.deepEqual(B.listSources(list), [
 		{ source: "A", count: 2 },
 		{ source: "B", count: 1 },
 	]);
-	assert.deepEqual(B.listTags(list), [{ tag: "tech", count: 1 }]);
 });
 
 test("groupByDay groups by local day, newest first, undated last", () => {
@@ -276,14 +284,13 @@ const docOf = (entries) => {
 test("mastered stage round-trips and is hidden from 'all'", () => {
 	const doc = docOf([
 		{ card: card({ word: "rigorous" }) },
-		{ card: card({ word: "unnerve" }), meta: { stage: "ignored" } },
+		{ card: card({ word: "unnerve" }) },
 		{ card: card({ word: "jaggedness" }), meta: { stage: "mastered" } },
 	]);
 	const list = B.entriesFromDoc(doc);
 	assert.equal(list.find((e) => e.word === "jaggedness").meta.stage, "mastered");
 	assert.deepEqual(B.queryEntries(list, { stage: "all" }).map((e) => e.word).sort(), ["rigorous", "unnerve"]);
 	assert.deepEqual(B.queryEntries(list, { stage: "mastered" }).map((e) => e.word), ["jaggedness"]);
-	assert.deepEqual(B.countByStage(list), { all: 2, learning: 1, ignored: 1, mastered: 1 });
 	assert.deepEqual([...B.masteredWords(list)], ["jaggedness"]);
 	assert.deepEqual([...B.bookWords(list)].sort(), ["rigorous", "unnerve"]);
 });
@@ -349,14 +356,18 @@ test("recolorByStage recolors default colors by stage but keeps manual colors", 
 		id: word, type: "text", x: 0, y: 0, width: 1, height: 1, color,
 		text: B.cardTextWithMeta({ word }, { stage }),
 	});
-	const doc = { nodes: [mk("a", "mastered", "4"), mk("b", "learning", "4"), mk("c", "mastered", "1"), mk("d", "ignored", "4")], edges: [] };
+	const doc = {
+		nodes: [mk("a", "mastered", "4"), mk("b", "learning", "4"), mk("c", "mastered", "1"), mk("d", undefined, undefined), mk("e", "mastered", undefined)],
+		edges: [],
+	};
 	const r = B.recolorByStage(doc);
 	const by = Object.fromEntries(r.doc.nodes.map((n) => [n.id, n.color]));
 	assert.equal(by.a, "6");
 	assert.equal(by.b, "4");
 	assert.equal(by.c, "1"); // 手动颜色不动
-	assert.equal(by.d, undefined);
-	assert.equal(r.count, 2);
+	assert.equal(by.d, "4"); // 没颜色、没阶段 -> 学习中
+	assert.equal(by.e, "6"); // 没颜色、已掌握
+	assert.equal(r.count, 3);
 	assert.equal(B.recolorByStage(r.doc).count, 0); // 幂等
 	void C2;
 });
