@@ -42,6 +42,32 @@ npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
 - `deploy` 默认目标是主 iCloud vault;用 `--vault "/path"` 或 `READ_LENS_VAULT` 覆盖。
 - `deploy` 会把本地 `dict/` 一起拷进插件目录;**没有 `dict/` 也没关系**——插件首次启动会自动下载(见下)。
 
+### 在真实应用里验证(Obsidian CLI)
+
+Obsidian 自带命令行 `/Applications/Obsidian.app/Contents/MacOS/obsidian-cli`(1.12+ 提供;
+别名 `obsidian`)。应用开着就能查状态、跑 JS、截图,不必让用户手动点 —— 视图层的行为
+(按钮在不在、图标渲染没渲染、点击有没有反应)都应该用它验证,不要只看单测。
+
+```bash
+CLI=/Applications/Obsidian.app/Contents/MacOS/obsidian-cli
+$CLI vaults verbose                              # 确认 vault 名
+$CLI plugins:enabled versions vault=xuan         # 确认插件已启用 + 版本
+$CLI plugin:reload id=read-lens vault=xuan       # 部署后重载插件(等价于手动关开)
+$CLI dev:errors vault=xuan                       # 插件有没有报错
+$CLI eval vault=xuan "code=$(cat /tmp/x.js)"     # 在渲染进程里跑 JS,返回值打印出来
+$CLI dev:dom vault=xuan selector=".read-lens-word__speak svg" attr=class
+$CLI dev:screenshot vault=xuan path=/tmp/shot.png
+```
+
+要点:
+- `eval` 里能拿到 `app.plugins.plugins["read-lens"]`,可以调它的私有方法造出浮卡 / 卡片来检查 DOM
+  (例如 `p.popover.open(info, content)`、`p.icon.show(rect)`);**代码里要有 `await`**,
+  否则顶层 `return` 会报 `Illegal return statement`。
+- 验证完把测试界面收掉:`p.popover.close()`、`p.icon.hide()`。
+- 截图是 Retina 2 倍像素,DOM 坐标要 ×2 再用 `sips -c <h> <w> --cropOffset <y> <x>` 裁剪;
+  **只看裁剪后的局部**,别把用户整屏笔记贴进对话。
+- `eval` / `dev:*` 只读检查;`reload` / `restart` 会打断用户,除非要让新构建生效,否则先问。
+
 ## 发布与版本约定(重要)
 
 - **release tag 必须与 `manifest.json` 的 `version` 完全一致,不带 `v` 前缀**:
