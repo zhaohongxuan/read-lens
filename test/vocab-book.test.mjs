@@ -371,3 +371,16 @@ test("recolorByStage recolors default colors by stage but keeps manual colors", 
 	assert.equal(B.recolorByStage(r.doc).count, 0); // 幂等
 	void C2;
 });
+
+test("anki sync info round-trips and withAnki does not mutate", () => {
+	const meta = { at: "2026-12-07T00:00:00.000Z", stage: "mastered" };
+	const anki = { id: "1700000000000", key: "rl1234abcd", hash: "deadbeef", at: "2026-12-08T00:00:00.000Z" };
+	const next = B.withAnki(meta, anki);
+	assert.deepEqual(next.anki, anki);
+	assert.equal(meta.anki, undefined);
+	const text = `**alpha**\n\n${B.encodeMeta(next)}`;
+	assert.deepEqual(B.decodeMeta(text), { ...meta, anki });
+	assert.equal(B.isEmptyMeta({ anki }), false);
+	// 不完整的 anki 信息整段丢弃
+	assert.deepEqual(B.decodeMeta(`**alpha**\n\n%% rl:{"anki":{"id":"1"}} %%`), {});
+});

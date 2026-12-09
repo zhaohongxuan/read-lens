@@ -121,6 +121,16 @@ export class VocabView extends ItemView {
 		canvasBtn.addEventListener("click", () => {
 			void this.plugin.openVocabCanvas();
 		});
+		const ankiBtn = this.iconBtn(
+			actions,
+			"send",
+			"同步到 Anki",
+			"",
+			"把生词本里的词推送到 Anki(只推内容,不动复习进度)"
+		);
+		ankiBtn.addEventListener("click", () => {
+			void this.syncAnki(ankiBtn);
+		});
 
 		// 筛选行:左边阶段筛选(全部 / 学习中 / 已掌握),右边搜索、来源、排序、「选择」
 		const filterRow = root.createDiv({ cls: "read-lens-vb__filterrow" });
@@ -677,6 +687,19 @@ export class VocabView extends ItemView {
 	}
 
 	// ------------------------------------------------------------------ 小工具
+
+	/** 同步到 Anki:结果由插件用 Notice 提示,这里只负责禁用按钮与刷新。 */
+	private async syncAnki(btn: HTMLButtonElement): Promise<void> {
+		btn.disabled = true;
+		try {
+			await this.plugin.syncVocabToAnki();
+		} catch (e) {
+			new Notice(`ReadLens:同步到 Anki 失败:${(e as Error).message || e}`);
+		} finally {
+			btn.disabled = false;
+		}
+		await this.refresh();
+	}
 
 	/** 补全上下文:从来源文章里找每个词所在的原句。 */
 	private async fillContexts(btn: HTMLButtonElement): Promise<void> {

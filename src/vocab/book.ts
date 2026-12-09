@@ -27,12 +27,22 @@ export type VocabStage = "learning" | "mastered";
 const STAGE_SET = new Set<string>(["learning", "mastered"]);
 const isStage = (v: unknown): v is VocabStage => typeof v === "string" && STAGE_SET.has(v);
 
+/** Anki 同步信息:Anki 笔记 id、幂等 key、上次同步时的内容哈希、同步时间。 */
+export interface VocabAnki {
+	id: string;
+	key: string;
+	hash: string;
+	at: string;
+}
+
 export interface VocabMeta {
 	/** 加入时间(ISO) */
 	at?: string;
 	/** learning=学习中(默认);mastered=已掌握(精读里不再出卡片和高亮) */
 	stage?: VocabStage;
 	tags?: string[];
+	/** 已推送到 Anki 的笔记(没同步过就没有) */
+	anki?: VocabAnki;
 }
 
 export interface VocabEntry extends VocabCard {
@@ -55,6 +65,9 @@ export function encodeMeta(meta: VocabMeta): string {
 	if (isStage(meta.stage)) clean.stage = meta.stage;
 	const tags = (meta.tags ?? []).map(normalizeTag).filter(Boolean);
 	if (tags.length > 0) clean.tags = Array.from(new Set(tags));
+	if (meta.anki?.id && meta.anki.key && meta.anki.hash) {
+		clean.anki = { id: meta.anki.id, key: meta.anki.key, hash: meta.anki.hash, at: meta.anki.at };
+	}
 	return `%% rl:${JSON.stringify(clean)} %%`;
 }
 
@@ -77,6 +90,10 @@ export function decodeMeta(text: string): VocabMeta {
 					.filter(Boolean);
 				if (tags.length > 0) meta.tags = Array.from(new Set(tags));
 			}
+			const a = j.anki as Partial<VocabAnki> | undefined;
+			if (a && typeof a.id === "string" && typeof a.key === "string" && typeof a.hash === "string") {
+				meta.anki = { id: a.id, key: a.key, hash: a.hash, at: typeof a.at === "string" ? a.at : "" };
+			}
 			return meta;
 		} catch {
 			return {};
@@ -87,7 +104,7 @@ export function decodeMeta(text: string): VocabMeta {
 
 /** 元信息是否为空(空则不写那一行,保持旧卡片文本原样)。 */
 export function isEmptyMeta(meta: VocabMeta): boolean {
-	return !meta.at && !meta.stage && !(meta.tags && meta.tags.length > 0);
+	return !meta.at && !meta.stage && !meta.anki && !(meta.tags && meta.tags.length > 0);
 }
 
 /** 卡片文本 = 正文 + 元信息行(有元信息才加)。 */
@@ -121,6 +138,11 @@ export function withTags(meta: VocabMeta, tags: string[]): VocabMeta {
 		if (n) next.add(n);
 	}
 	return { ...meta, tags: Array.from(next) };
+}
+
+/** 记录 Anki 同步信息(返回新元信息,不原地改)。 */
+export function withAnki(meta: VocabMeta, anki: VocabAnki): VocabMeta {
+	return { ...meta, anki };
 }
 
 /** 去掉一个标签。 */
