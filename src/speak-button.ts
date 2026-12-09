@@ -1,9 +1,15 @@
 // 单词卡片上的「朗读」按钮。浮卡 / 侧边栏 / 精读 / 生词本四处共用,避免各写一遍。
 // 不 import obsidian:只用 DOM,便于在 jsdom 里测。
 
-/** 喇叭图标(本文件内的常量 SVG,不接触用户数据)。 */
+/**
+ * 喇叭图标(本文件内的常量 SVG,不接触用户数据)。
+ *
+ * **必须带 xmlns**:DOMParser 按 XML 解析,没有 xmlns 的 `<svg>` 落在无命名空间,
+ * importNode 进 HTML 文档后只是普通 Element,浏览器不会当 SVG 渲染(图标空白)。
+ * (走 `<template>.innerHTML` 时 HTML 解析器会自动补命名空间,换 DOMParser 后就不会了。)
+ */
 const SVG_SPEAKER =
-	'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>';
+	'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>';
 
 export type SpeakFn = (word: string) => Promise<unknown> | void;
 

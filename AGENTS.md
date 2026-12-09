@@ -252,7 +252,7 @@ npm run lint:fix
 | 规则 | 坑 | 修法 |
 | --- | --- | --- |
 | `no-static-styles-assignment` | `el.style.x = "固定值"` **和** `setCssProps({x:"固定值"})` 都会被拦 | 固定值改用 CSS class(`read-lens-hidden` 等);`setCssProps` 只用于**计算值**(定位/尺寸) |
-| `no-unsanitized/property` / `no-inner-html` | 图标用 `innerHTML` 赋值(`<template>.innerHTML` 也会报) | 用 `DOMParser` 解析本文件内的常量 SVG,再 `importNode` 进容器 |
+| `no-unsanitized/property` / `no-inner-html` | 图标用 `innerHTML` 赋值(`<template>.innerHTML` 也会报) | 用 `DOMParser` 解析本文件内的常量 SVG,再 `importNode` 进容器。**源码里必须带 `xmlns="http://www.w3.org/2000/svg"`**:XML 解析不会像 HTML 解析那样自动补命名空间,缺了它节点只是无命名空间的 `Element`,浏览器不渲染(按钮在、能点、图标空白——0.5.x 踩过,`test/svg-icons.test.mjs` 兜底) |
 | `prefer-active-doc` | 用了全局 `document` / `document.body`,弹出窗口里不生效 | 元素用 `el.doc` / `el.win`;新建浮层挂到 `activeDocument.body`;全局监听在主窗口和每个 `window-open` 的窗口各注册一份 |
 | `prefer-instanceof` ↔ `no-deprecated` | `instanceof Element` 与 `.instanceOf(Element)` 两条规则互相矛盾 | 按 `nodeType` 判断(`selection.ts` 的 `isElement`),与窗口无关,两条都不报 |
 | `prefer-setting-definitions` | 设置页只有 `display()`,1.13+ 的设置搜索搜不到 | 设置项写成一份行定义,`getSettingDefinitions()`(1.13+)和 `display()`(旧版)共用 |

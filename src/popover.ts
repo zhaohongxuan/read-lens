@@ -95,7 +95,8 @@ export function tagDisplay(w: { tag?: string; level?: number }): { text: string;
 }
 
 function svg(inner: string): string {
-	return `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+	// xmlns 不能省:DOMParser 按 XML 解析,缺了它 `<svg>` 不在 SVG 命名空间,图标不会渲染
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 }
 function SVG_LIGHT() {
 	return svg('<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V18h6v-1.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/>');
