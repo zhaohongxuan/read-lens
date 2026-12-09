@@ -1,0 +1,40 @@
+src/anki/sync.ts
+  s_e8a1b0500fa871::t_21776ed2a97ca1 1-153
+src/main.ts
+  s_e8a1b0500fa871::t_64a6515f755472 8,69-70,76-78,417-436,1514-1611
+src/anki/connect.ts
+  s_e8a1b0500fa871::t_1b4105a9162002 1-44,48-146
+  s_e8a1b0500fa871::t_a6abadaff6c3fb 45-47
+src/settings.ts
+  s_e8a1b0500fa871::t_64a6515f755472 61-70,108-111,269-332
+src/canvas.ts
+  s_e8a1b0500fa871::t_0c67b5db17e735 137-138,142-147
+src/vocab/view.ts
+  s_e8a1b0500fa871::t_64a6515f755472 124-133,691-702
+test/anki-sync.test.mjs
+  s_e8a1b0500fa871::t_941ea21ac219ca 1-94
+src/vocab/book.ts
+  s_e8a1b0500fa871::t_0c67b5db17e735 30-37,44-45,68-70,93-96,107,143-145
+test/anki-protocol.test.mjs
+  s_e8a1b0500fa871::t_42dc213b09daac 1-35
+test/vocab-book.test.mjs
+  s_e8a1b0500fa871::t_856a2bb0b04e67 374-386
+src/anki/protocol.ts
+  s_e8a1b0500fa871::t_83b41e7a34adb0 1-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "047401044da092cdaa8c05a63078ce98cca39c97",
+  "prompts": {},
+  "sessions": {
+    "s_e8a1b0500fa871": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-c030fe53-0cc0-4902-aaa5-34ced2db7424",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
