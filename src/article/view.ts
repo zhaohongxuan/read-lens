@@ -286,6 +286,12 @@ export class ArticleView extends ItemView {
 		this.cancelBtn.addClass("read-lens-hidden");
 		this.cancelBtn.addEventListener("click", () => this.cancel());
 
+		// 生词本入口(纯图标,放在工具条最右)
+		const vocabBtn = this.iconBtn(actions, "bookmark", "", "", "打开生词本");
+		vocabBtn.addEventListener("click", () => {
+			void this.plugin.activateVocabView();
+		});
+
 		// 搜索栏(默认隐藏)
 		this.searchBarEl = root.createDiv({ cls: "read-lens-al-search" });
 		this.searchBarEl.addClass("read-lens-hidden");

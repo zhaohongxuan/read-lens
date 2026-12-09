@@ -296,6 +296,14 @@
 	background: var(--interactive-accent);
 }
 
+/* 主题的 button:not(.clickable-icon) 给所有按钮加了一圈 1px 内阴影(--input-shadow),优先级高于插件按钮的
+   单类选择器;叠在插件自己的 1px 边框上就成了 2px 的一圈,太粗。这里去掉内阴影,每个按钮只留一圈边框。 */
+button.read-lens-btn,
+button.read-lens-vb__chip,
+button.read-lens-library__filter {
+	box-shadow: none;
+}
+
 /* 未配置 LLM 提示 */
 .read-lens-hint {
 	margin-top: 0.5em;
@@ -2137,8 +2145,13 @@ body.theme-dark .read-lens-vl {
 	top: auto;
 	cursor: default;
 	padding: 0.7em 0.85em 0.6em;
-	background: color-mix(in srgb, var(--interactive-accent) 6%, var(--background-secondary));
+	/* 不染主题色:和其他卡片一样的底色 */
+	background: var(--background-secondary);
 	border-color: color-mix(in srgb, var(--interactive-accent) 30%, var(--background-modifier-border));
+}
+/* 悬停时底色变成很浅的主题色 */
+.read-lens-article__right .read-lens-al-card.read-lens-summary:hover {
+	background: color-mix(in srgb, var(--interactive-accent) 6%, var(--background-secondary));
 }
 .read-lens-summary.is-loading {
 	opacity: 0.7;
