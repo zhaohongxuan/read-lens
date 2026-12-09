@@ -89,6 +89,12 @@ export interface ReadLensSettings {
 	/** 重点词汇默认展示数量,超出可展开。 */
 	maxVocab: number;
 
+	// --- 发音 ---
+	/** 单词卡片上的发音:off=不显示喇叭;online=真人录音(点击时联网,抓到后本地缓存);system=只用系统语音。 */
+	pronunciation: "off" | "online" | "system";
+	/** 发音口音。 */
+	accent: "us" | "uk";
+
 	// --- 浮卡小节顺序 / 显隐 ---
 	sectionOrder: string[];
 }
@@ -118,6 +124,9 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 
 	useContext: false,
 	maxVocab: 5,
+
+	pronunciation: "online",
+	accent: "us",
 
 	sectionOrder: ["translation", "structure", "vocab"],
 };
@@ -247,6 +256,41 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					await save();
 				});
 			})
+		);
+
+		// ------------------------------------------------ 发音
+		heading("发音");
+		row(
+			"单词卡片发音",
+			"在单词卡片上显示喇叭按钮。真人发音只在你点击时联网获取(有道公开接口),抓到后缓存在插件目录,之后离线可用;获取失败自动退回系统语音。",
+			(s) =>
+				s.addDropdown((d) => {
+					d.addOption("online", "真人发音(点击时联网,自动缓存)");
+					d.addOption("system", "仅系统语音(完全离线)");
+					d.addOption("off", "关闭(不显示喇叭)");
+					d.setValue(st.pronunciation).onChange(async (v) => {
+						st.pronunciation = v === "system" || v === "off" ? v : "online";
+						await save();
+					});
+				})
+		);
+		row("口音", "美式或英式发音。", (s) =>
+			s.addDropdown((d) => {
+				d.addOption("us", "美式 (US)");
+				d.addOption("uk", "英式 (UK)");
+				d.setValue(st.accent).onChange(async (v) => {
+					st.accent = v === "uk" ? "uk" : "us";
+					await save();
+				});
+			})
+		);
+		row("清除发音缓存", "删除已缓存的音频文件(之后点喇叭会重新获取)。", (s) =>
+			s.addButton((b) =>
+				b.setButtonText("清除").onClick(async () => {
+					const ok = await this.plugin.clearPronunciationCache();
+					new Notice(ok ? "发音缓存已清除" : "清除失败");
+				})
+			)
 		);
 
 		// ------------------------------------------------ 生词本

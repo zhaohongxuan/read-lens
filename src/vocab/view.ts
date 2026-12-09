@@ -18,6 +18,7 @@ import {
 } from "./book";
 import { VIEW_TYPE_LIBRARY, VIEW_TYPE_VOCAB } from "../view-types";
 import { ALL_EXAM_TAGS, TAG_LABELS, examLabels } from "../popover";
+import { createSpeakButton } from "../speak-button";
 export { VIEW_TYPE_VOCAB };
 
 const PAGE_SIZE = 100;
@@ -538,11 +539,14 @@ export class VocabView extends ItemView {
 			});
 		}
 
-		// 单词 + 音标 + 标签
+		// 单词 + 喇叭 + 音标 + 标签
 		const wordCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__word" });
 		wordCell.createSpan({ cls: "read-lens-vb__word-text", text: e.word });
 		if (e.phonetic) {
 			wordCell.createSpan({ cls: "read-lens-vb__ipa", text: `/${e.phonetic}/` });
+		}
+		if (this.plugin.settings.pronunciation !== "off") {
+			createSpeakButton(wordCell, e.word, (word) => this.plugin.speakWord(word));
 		}
 		for (const t of e.meta.tags ?? []) {
 			wordCell.createSpan({ cls: "read-lens-vb__tag", text: `#${t}` });
@@ -637,6 +641,9 @@ export class VocabView extends ItemView {
 		const title = head.createDiv({ cls: "read-lens-vb__card-title" });
 		title.createSpan({ cls: "read-lens-vb__word-text", text: e.word });
 		if (e.phonetic) title.createSpan({ cls: "read-lens-vb__ipa", text: `/${e.phonetic}/` });
+		if (this.plugin.settings.pronunciation !== "off") {
+			createSpeakButton(title, e.word, (word) => this.plugin.speakWord(word));
+		}
 		// 来源:只留一个图标放在卡片顶部(操作按钮之前),省掉底部一整行
 		this.renderSourceLink(head, e, true);
 		const tools = head.createDiv({ cls: "read-lens-vb__tools read-lens-vb__card-tools" });

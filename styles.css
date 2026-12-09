@@ -254,6 +254,24 @@
 	cursor: default;
 }
 
+/* 朗读按钮(喇叭):无底色,悬停强调;点击到出声之间显示「加载中」 */
+.read-lens-word__speak.read-lens-iconbtn {
+	background: transparent;
+	color: var(--text-muted);
+	min-width: 1.5em;
+	height: 1.4em;
+	padding: 0 0.2em;
+}
+.read-lens-word__speak.read-lens-iconbtn:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-accent);
+}
+.read-lens-word__speak.read-lens-iconbtn.is-loading {
+	color: var(--text-accent);
+	opacity: 0.55;
+	cursor: progress;
+}
+
 /* 底部动作条 */
 .read-lens-actions {
 	display: flex;

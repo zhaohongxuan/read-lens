@@ -10,6 +10,7 @@
 //   底部动作条: 加入全部 / 复制译文 / 重新分析
 
 import type { SelectionInfo } from "./selection";
+import { createSpeakButton } from "./speak-button";
 
 export interface VocabItem {
 	word: string;
@@ -37,6 +38,8 @@ export interface PopoverCallbacks {
 	onAddWord?: (item: VocabItem) => Promise<void> | void;
 	onAddAll?: (items: VocabItem[]) => Promise<void> | void;
 	onReanalyze?: () => void;
+	/** 朗读一个词;不传则不显示喇叭按钮(设置里关闭了发音)。 */
+	onSpeak?: (word: string) => Promise<void> | void;
 }
 
 /** 小节元信息:标签 + 内联 SVG 图标。 */
@@ -276,12 +279,13 @@ export class Popover {
 	): void {
 		const row = list.createDiv({ cls: "read-lens-word" });
 
-		// 顶行:词 + 音标 + 词性 + 难度 + 加号
+		// 顶行:词 + 音标 + 喇叭 + 词性 + 难度 + 加号
 		const top = row.createDiv({ cls: "read-lens-word__top" });
 		top.createSpan({ cls: "read-lens-word__text", text: w.word });
 		if (w.phonetic) {
 			top.createSpan({ cls: "read-lens-word__ipa", text: `/ ${w.phonetic} /` });
 		}
+		if (cb.onSpeak) createSpeakButton(top, w.word, cb.onSpeak);
 		if (w.pos) {
 			top.createSpan({ cls: "read-lens-tag", text: w.pos });
 		}

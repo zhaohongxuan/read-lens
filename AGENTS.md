@@ -117,6 +117,9 @@ src/
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
   dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘
   dict-download.ts   词典下载(requestUrl)、ensure/redownload、Notice 提示
+  pronounce.ts       (纯) 口音映射、缓存文件名、请求地址、系统语音挑选
+  audio.ts           发音服务:有道录音抓取(requestUrl)→ 插件目录 audio/ 缓存 → 播放 → 系统语音兜底
+  speak-button.ts    (纯 DOM) 单词卡片上的喇叭按钮,浮卡 / 侧边栏 / 精读 / 生词本共用
   canvas.ts          (纯) Canvas 生词本读写、卡片文本反向解析、删词/改文本、网格排布、去重
   tokenize.ts        (纯) 分词、停用词、重点词打分
   lemma.ts           (纯) 词形还原候选
@@ -220,13 +223,18 @@ docs/                screenshots(README 用)、social(分享图)
 ### 通用约定
 
 - **纯逻辑与 Obsidian 依赖分离**:`selection` / `prompt` / `tokenize` / `lemma` / `canvas` /
-  `dict` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` / `anki/protocol.ts` /
+  `dict` / `pronounce` / `speak-button` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` / `anki/protocol.ts` /
   `anki/sync.ts` 都不 import `obsidian`,
   便于单测。
 - **LLM 一律走 `requestUrl`**(主进程,免 CORS),不要用浏览器 `fetch`。
 - **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:
   否则图标与文字按基线排,SVG 会偏高(踩过)。
 - 三个卡片按钮用**不同图标**区分:`+`→`check`(已加生词本)、`graduation-cap`(已掌握)、`x`(删除)。
+- **发音只在点击时联网**:渲染卡片绝不预取音频(hover/渲染是高频动作,不能拿别人的免费接口做
+  重复轰炸);抓到一次就缓存进 `<pluginDir>/audio/`,之后离线;**确认没有录音才记负缓存**
+  (非 200),断网不记(下次还能重试);失败一律静默退回系统语音,UI 不出错误态。
+- **喇叭按钮必须 `stopPropagation`**:精读卡片整体有点击行为(固定/取消固定),冒泡会被当成点了卡片。
+  `speak` 要在点击的同步执行期间调用(音频播放要求用户手势),不能用 `Promise.resolve().then(...)` 推迟。
 
 ## Lint(提交社区插件前必须 0 error)
 
@@ -270,6 +278,8 @@ npm run lint:fix
 - 需要 DOM 的用 **jsdom**(`article-dom-integration.test.mjs`、`library-view-cover.test.mjs`)。
 - 视图层无法在 CI 里点,所以**关键行为要有集成测试兜底**(包裹/解包、父子排布、选区换算、封面降级)。
 - `dict-install.test.mjs` 用 `fflate` 在 node 里造 zip,验证解压/校验/落盘/失败不写半截。
+- `audio-service.test.mjs` 用 esbuild 插件把 `obsidian` 换成桩,配合内存版 adapter 与假的
+  `<audio>` / `speechSynthesis`,验证发音的缓存优先、负缓存、兜底与「连按只播后一个」。
 - CI:`.github/workflows/ci.yml`,push/PR 到 main 跑测试 + 构建(Node 20/22)。
 
 ## Reference

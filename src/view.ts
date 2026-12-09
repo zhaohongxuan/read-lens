@@ -10,6 +10,7 @@ import { ItemView, WorkspaceLeaf, Notice } from "obsidian";
 import type { SelectionInfo } from "./selection";
 import type { PopoverContent, VocabItem } from "./popover";
 import { tagDisplay } from "./popover";
+import { createSpeakButton } from "./speak-button";
 import type ReadLensPlugin from "./main";
 
 import { VIEW_TYPE_READLENS } from "./view-types";
@@ -231,6 +232,9 @@ export class ReadLensView extends ItemView {
 		const top = row.createDiv({ cls: "read-lens-word__top" });
 		top.createSpan({ cls: "read-lens-word__text", text: w.word });
 		if (w.phonetic) top.createSpan({ cls: "read-lens-word__ipa", text: `/ ${w.phonetic} /` });
+		if (this.plugin.settings.pronunciation !== "off") {
+			createSpeakButton(top, w.word, (word) => this.plugin.speakWord(word));
+		}
 		if (w.pos) top.createSpan({ cls: "read-lens-tag", text: w.pos });
 		for (const t of tagDisplay(w)) {
 			const cls = t.level ? `read-lens-level read-lens-level--${t.level}` : "read-lens-exam";
