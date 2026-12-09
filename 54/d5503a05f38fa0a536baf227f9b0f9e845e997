@@ -1,0 +1,43 @@
+src/settings.ts
+  s_e8a1b0500fa871::t_4b567c20aafc39 97
+src/vocab/book.ts
+  s_e8a1b0500fa871::t_f8fe300ff328ec 202,211,214
+  s_e8a1b0500fa871::t_52927383327947 21,23,25,27,33,72,140-141,160-161
+src/canvas.ts
+  s_e8a1b0500fa871::t_52927383327947 92-95
+src/vocab/view.ts
+  s_e8a1b0500fa871::t_f8fe300ff328ec 26,28,125,127,282,316-317,319,323,325
+  s_e8a1b0500fa871::t_5085eba114eb0d 126,128-130,159,166
+  s_e8a1b0500fa871::t_4b567c20aafc39 1,407-418,420,422-425,428,458-461,469,531,567,569,631
+  s_e8a1b0500fa871::t_3204f7981fdee0 25,61,234
+  s_e8a1b0500fa871::t_a203a43da9a02b 65,278,419,421,427,429-449,574,579,615,630
+styles.css
+  s_e8a1b0500fa871::t_5085eba114eb0d 2432,2470,2472-2473,2504,2513-2514,2517,2519-2520,2522
+  s_e8a1b0500fa871::t_f2ef23d5cf96c9 2369-2370
+  s_e8a1b0500fa871::t_4b567c20aafc39 1541,1571,1576,1580-1594,1623-1627,1629,1635,1667-1674,2431,2433-2434,2438-2463,2524-2525
+  s_e8a1b0500fa871::t_a33e0abf8e6f36 2507-2509,2515-2516,2518
+  s_e8a1b0500fa871::t_32c5d250cc918d 1632,1704-1707,2379,2512
+  s_e8a1b0500fa871::t_f8fe300ff328ec 2466-2467,2476-2480,2482-2500
+  s_e8a1b0500fa871::t_ea073556d9ffa7 2367-2368,2371-2376
+  s_e8a1b0500fa871::t_ce943e47cf0ca2 2510-2511,2521,2523
+test/vocab-book.test.mjs
+  s_e8a1b0500fa871::t_5bae4f3698b495 202,212,220
+  s_e8a1b0500fa871::t_f8fe300ff328ec 234-238
+  s_e8a1b0500fa871::t_52927383327947 101,106-109,142,159,185,187,189-190,239,287,359-362,368-370
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "54d5503a05f38fa0a536baf227f9b0f9e845e997",
+  "prompts": {},
+  "sessions": {
+    "s_e8a1b0500fa871": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-c030fe53-0cc0-4902-aaa5-34ced2db7424",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
