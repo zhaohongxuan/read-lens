@@ -58,6 +58,16 @@ export interface ReadLensSettings {
 	/** 生词本视图的展示方式:list=列表(表格),cards=卡片。 */
 	vocabViewMode: "list" | "cards";
 
+	// --- Anki 同步(仅桌面端) ---
+	/** AnkiConnect 地址 */
+	ankiUrl: string;
+	/** AnkiConnect 的 API Key(没配就留空) */
+	ankiApiKey: string;
+	/** 同步到哪个牌组(不存在会自动创建) */
+	ankiDeck: string;
+	/** 同步范围:learning=只推「学习中」(默认);all=包含已掌握 */
+	ankiScope: "learning" | "all";
+
 	// --- 整篇文章分析 ---
 	/** 单篇文章词数上限,超过则拒绝分析(避免超长耗时/成本)。 */
 	articleMaxWords: number;
@@ -94,7 +104,11 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	llmReasoningEffort: "none",
 
 	canvasPath: "Vocabulary.canvas",
-	vocabViewMode: "list",
+	vocabViewMode: "cards",
+	ankiUrl: "http://127.0.0.1:8765",
+	ankiApiKey: "",
+	ankiDeck: "ReadLens",
+	ankiScope: "learning",
 
 	articleMaxWords: 20000,
 	articleConcurrency: 2,
@@ -250,6 +264,72 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		);
 		row("关联其他 Canvas", "改用 vault 里已有的另一个 Canvas 作为生词本(原文件不动)。", (s) =>
 			this.buildLinkCanvasRow(s, path)
+		);
+
+		// ------------------------------------------------ Anki
+		heading("Anki");
+		row(
+			"AnkiConnect 地址",
+			"在 Anki 桌面端安装 AnkiConnect 插件并保持 Anki 运行,才能同步。仅桌面端可用。",
+			(s) =>
+				s.addText((t) => {
+					t.setPlaceholder(DEFAULT_SETTINGS.ankiUrl)
+						.setValue(st.ankiUrl)
+						.onChange(async (v) => {
+							st.ankiUrl = v.trim() || DEFAULT_SETTINGS.ankiUrl;
+							await save();
+						});
+				})
+		);
+		row("API Key", "AnkiConnect 的配置里设了 apiKey 时填写,否则留空。", (s) =>
+			s.addText((t) => {
+				t.setPlaceholder("(可选)").setValue(st.ankiApiKey).onChange(async (v) => {
+					st.ankiApiKey = v.trim();
+					await save();
+				});
+			})
+		);
+		row("牌组", "同步到 Anki 的哪个牌组,不存在会自动创建。", (s) =>
+			s.addText((t) => {
+				t.setPlaceholder(DEFAULT_SETTINGS.ankiDeck).setValue(st.ankiDeck).onChange(async (v) => {
+					st.ankiDeck = v.trim() || DEFAULT_SETTINGS.ankiDeck;
+					await save();
+				});
+			})
+		);
+		row("同步范围", "默认只推送「学习中」的词;选「全部」则包含已掌握。", (s) =>
+			s.addDropdown((d) => {
+				d.addOption("learning", "仅学习中");
+				d.addOption("all", "全部(含已掌握)");
+				d.setValue(st.ankiScope).onChange(async (v) => {
+					st.ankiScope = v === "all" ? "all" : "learning";
+					await save();
+				});
+			})
+		);
+		row(
+			"同步",
+			"只推送内容(单词、释义、原句、来源链接),不改动 Anki 里的复习进度;在 Obsidian 里删词不会删 Anki 笔记。",
+			(s) => {
+				s.addButton((b) =>
+					b.setButtonText("测试连接").onClick(() => {
+						void this.plugin
+							.testAnki()
+							.then((v) => new Notice(`ReadLens:Anki 连接正常(AnkiConnect v${v})`))
+							.catch((e: unknown) => new Notice(`ReadLens:${(e as Error).message || e}`));
+					})
+				);
+				s.addButton((b) =>
+					b
+						.setButtonText("立即同步")
+						.setCta()
+						.onClick(() => {
+							void this.plugin
+								.syncVocabToAnki()
+								.catch((e: unknown) => new Notice(`ReadLens:${(e as Error).message || e}`));
+						})
+				);
+			}
 		);
 
 		// ------------------------------------------------ LLM

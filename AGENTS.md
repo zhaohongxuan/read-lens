@@ -123,7 +123,8 @@ src/
   prompt.ts          (纯) 单句分析 prompt 与解析
   article/           整篇精读(见下)
   library/           阅读库(见下)
-  vocab/             生词本(book.ts 纯逻辑 + view.ts 表格视图,见下)
+  vocab/             生词本(book.ts 纯逻辑 + view.ts 列表 / 卡片视图,见下)
+  anki/              Anki 同步(protocol / sync 纯逻辑 + connect 依赖 obsidian,见下)
 test/                单测(纯逻辑 + jsdom 集成),helper.mjs 负责把 .ts 打成临时 mjs
 tools/               build-dict.mjs / deploy.mjs
 docs/                screenshots(README 用)、social(分享图)
@@ -181,24 +182,46 @@ docs/                screenshots(README 用)、social(分享图)
 | 文件 | 职责 | 单测 |
 | --- | --- | --- |
 | `book.ts` | (纯) 卡片元信息编解码、条目读取、搜索/筛选/排序、按日分组、分页 | `vocab-book.test.mjs` |
-| `view.ts` | 表格 `ItemView`:搜索、来源/阶段/标签筛选、排序、批量操作、分页 | — |
+| `view.ts` | 列表 / 卡片 `ItemView`:搜索、来源 / 阶段筛选、排序、批量操作、分页 | — |
 
 要点:
 - **存储仍然是 Canvas 生词本**,这个视图只是它的管理界面;不要另起一份数据。
-- **元信息写在卡片文本末尾的一行隐藏注释里**:`%% rl:{"at":…,"stage":…,"tags":[…]} %%`。
+- **元信息写在卡片文本末尾的一行隐藏注释里**:`%% rl:{"at":…,"stage":…,"tags":[…],"anki":{…}} %%`。
   Obsidian 渲染 Markdown 时会隐藏 `%%…%%`,不依赖 Canvas 的 JSON 字段(那些字段保存时可能丢)。
   旧卡片没有这一行也能读(阶段默认 `learning`、无时间)。
-- 阶段只有 `learning` / `ignored` / `mastered`,**刻意不做间隔重复**(本插件是阅读助手,不是复习工具)。
-  「标记为已掌握」= 阶段改为 `mastered`,卡片留在生词本里;「全部」筛选不显示已掌握的词。
+- 阶段只有 `learning` / `mastered`(旧版的 `ignored` 已移除,读到旧卡片时按 `mastered` 处理),
+  **刻意不做间隔重复**(本插件是阅读助手,不是复习工具;复习交给 Anki,见下节)。
+  「标记为已掌握」= 阶段改为 `mastered`,卡片留在生词本里;筛选默认「学习中」,「全部」包含已掌握。
 - 旧版的「已掌握词汇.canvas」在启动时自动合并进生词本(阶段 mastered),合并写盘成功后才删旧文件
   (`main.ts` 的 `migrateMasteredCanvas`)。旧默认文件名 `生词本.canvas` 存在且用户没存过路径时继续沿用。
 - 卡片文本必须能被 `parseCardMarkdown` 读回来(生词本视图靠它),改 `cardMarkdown` 时两边一起改。
 - 新词入库时由 `main.ts` 的 `addWordsToCanvas` 盖上 `at`,否则列表里没有日期分组。
 
+### Anki 同步(`src/anki/`)
+
+| 文件 | 职责 | 单测 |
+| --- | --- | --- |
+| `protocol.ts` | (纯) AnkiConnect 旧版 v6 请求体构造、响应解析、`AnkiError` | `anki-protocol.test.mjs` |
+| `sync.ts` | (纯) 笔记内容(HTML)、幂等 key、内容哈希、同步计划 | `anki-sync.test.mjs` |
+| `connect.ts` | `AnkiClient`:`requestUrl` 调 AnkiConnect(建牌组 / 笔记类型、查 / 增 / 改笔记) | — |
+
+要点:
+- **单向推送**:Obsidian 是内容的权威来源,Anki 只管复习调度。只新增笔记、更新字段和标签;
+  不碰 Anki 的调度数据,**不删 Anki 里的笔记**。
+- 走 AnkiConnect 旧版 v6(`POST {action, version: 6, params}`),用 `requestUrl`(主进程,不受 CORS 限制)。
+  需要 Anki 桌面端正在运行并安装 AnkiConnect;仅桌面端可用(`Platform.isDesktopApp`)。
+- 笔记类型 `ReadLens`(首次同步自动创建):`Front` 单词 + 音标,`Back` 释义 / 原句 / 来源链接
+  (`obsidian://read-lens?…` 回到精读视图并定位原句),`ReadLensID` 存幂等 key
+  (只和词形有关,与 Canvas 节点 id 无关,整理 Canvas 后仍然有效)。
+- 同步后把 Anki 笔记 id、key、内容哈希写回卡片元信息的 `anki` 字段;哈希没变就跳过更新。
+- 默认范围是「学习中」(`settings.ankiScope`);编排(读生词本、查远端、执行计划、写回元信息)在
+  `main.ts` 的 `syncVocabToAnki`。
+
 ### 通用约定
 
 - **纯逻辑与 Obsidian 依赖分离**:`selection` / `prompt` / `tokenize` / `lemma` / `canvas` /
-  `dict` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` 都不 import `obsidian`,
+  `dict` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` / `anki/protocol.ts` /
+  `anki/sync.ts` 都不 import `obsidian`,
   便于单测。
 - **LLM 一律走 `requestUrl`**(主进程,免 CORS),不要用浏览器 `fetch`。
 - **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:

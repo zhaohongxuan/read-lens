@@ -1,4 +1,4 @@
-// 生词本视图:把 Canvas 生词本里的词以表格形式列出来,支持搜索、筛选、排序与批量操作。
+// 生词本视图:把 Canvas 生词本里的词以列表或卡片形式列出来,支持搜索、筛选、排序与批量操作。
 //
 // 存储仍然是 Canvas(见 src/canvas.ts):这里只是它的「管理界面」。
 // 纯逻辑(解析、元信息、搜索/筛选/排序/分组/分页)都在 vocab/book.ts,可单测;
@@ -10,7 +10,6 @@ import {
 	queryEntries,
 	countByStage,
 	listSources,
-	listTags,
 	groupByDay,
 	paginate,
 	type VocabEntry,
@@ -23,17 +22,19 @@ export { VIEW_TYPE_VOCAB };
 
 const PAGE_SIZE = 100;
 
+/** 已掌握过滤:默认只显示还在学习的词 */
+type StageFilter = "all" | "learning" | "mastered";
+
+const STAGE_FILTERS: { id: StageFilter; label: string; icon: string }[] = [
+	{ id: "all", label: "全部", icon: "layers" },
+	{ id: "learning", label: "学习中", icon: "book-open" },
+	{ id: "mastered", label: "已掌握", icon: "graduation-cap" },
+];
+
 const SORTS: { id: VocabSort; label: string }[] = [
 	{ id: "added", label: "日期" },
 	{ id: "rank", label: "词频" },
 	{ id: "word", label: "字母" },
-];
-
-const STAGES: { id: "all" | VocabStage; label: string; icon: string }[] = [
-	{ id: "all", label: "全部", icon: "layers" },
-	{ id: "learning", label: "学习中", icon: "book-open" },
-	{ id: "ignored", label: "不学习", icon: "ban" },
-	{ id: "mastered", label: "已掌握", icon: "graduation-cap" },
 ];
 
 export class VocabView extends ItemView {
@@ -42,9 +43,8 @@ export class VocabView extends ItemView {
 	private titleCountEl!: HTMLElement;
 	private searchInputEl!: HTMLInputElement;
 	private sourceSelectEl!: HTMLSelectElement;
-	private sortBtnEl!: HTMLButtonElement;
 	private chipsEl!: HTMLElement;
-	private tagChipsEl!: HTMLElement;
+	private sortBtnEl!: HTMLButtonElement;
 	private bulkEl!: HTMLElement;
 	private tableEl!: HTMLElement;
 	private footerEl!: HTMLElement;
@@ -57,13 +57,12 @@ export class VocabView extends ItemView {
 	private canvasMissing = false;
 
 	private q = "";
-	private stage: "all" | VocabStage = "all";
 	private source = "all";
-	private tag = "";
+	private stageFilter: StageFilter = "learning";
 	private sortBy: VocabSort = "added";
 	private page = 1;
 	private selected = new Set<string>();
-	/** 选择模式:开着才显示勾选框(列表和卡片通用) */
+	/** 选择模式:开着才显示勾选框 */
 	private selectMode = false;
 	private searchTimer: number | null = null;
 	private renderSeq = 0;
@@ -122,9 +121,23 @@ export class VocabView extends ItemView {
 		canvasBtn.addEventListener("click", () => {
 			void this.plugin.openVocabCanvas();
 		});
+		const ankiBtn = this.iconBtn(
+			actions,
+			"send",
+			"同步到 Anki",
+			"",
+			"把生词本里的词推送到 Anki(只推内容,不动复习进度)"
+		);
+		ankiBtn.addEventListener("click", () => {
+			void this.syncAnki(ankiBtn);
+		});
 
-		const toolbar = root.createDiv({ cls: "read-lens-vb__toolbar" });
-		const searchWrap = toolbar.createDiv({ cls: "read-lens-vb__search" });
+		// 筛选行:左边阶段筛选(全部 / 学习中 / 已掌握),右边搜索、来源、排序、「选择」
+		const filterRow = root.createDiv({ cls: "read-lens-vb__filterrow" });
+		this.chipsEl = filterRow.createDiv({ cls: "read-lens-vb__chips" });
+		const tools = filterRow.createDiv({ cls: "read-lens-vb__viewtools" });
+
+		const searchWrap = tools.createDiv({ cls: "read-lens-vb__search" });
 		setIcon(searchWrap.createSpan({ cls: "read-lens-btn__icon" }), "search");
 		this.searchInputEl = searchWrap.createEl("input", {
 			cls: "read-lens-vb__input",
@@ -153,14 +166,14 @@ export class VocabView extends ItemView {
 			}, 200);
 		});
 
-		this.sourceSelectEl = toolbar.createEl("select", { cls: "read-lens-vb__select" });
+		this.sourceSelectEl = tools.createEl("select", { cls: "read-lens-vb__select" });
 		this.sourceSelectEl.addEventListener("change", () => {
 			this.source = this.sourceSelectEl.value;
 			this.page = 1;
 			this.render();
 		});
 
-		this.sortBtnEl = this.iconBtn(toolbar, "arrow-up-down", "日期", "", "排序(点击切换)");
+		this.sortBtnEl = this.iconBtn(tools, "arrow-up-down", "日期", "", "排序(点击切换)");
 		this.sortBtnEl.addEventListener("click", () => {
 			const i = SORTS.findIndex((x) => x.id === this.sortBy);
 			this.sortBy = SORTS[(i + 1) % SORTS.length].id;
@@ -168,10 +181,6 @@ export class VocabView extends ItemView {
 			this.render();
 		});
 
-		// 筛选行:左边阶段筛选,右边「选择」和视图切换
-		const filterRow = root.createDiv({ cls: "read-lens-vb__filterrow" });
-		this.chipsEl = filterRow.createDiv({ cls: "read-lens-vb__chips" });
-		const tools = filterRow.createDiv({ cls: "read-lens-vb__viewtools" });
 		const selectBtn = this.iconBtn(tools, "check-square", "选择", "", "选择多个词做批量操作");
 		selectBtn.addEventListener("click", () => {
 			this.selectMode = !this.selectMode;
@@ -199,7 +208,6 @@ export class VocabView extends ItemView {
 		cardsBtn.addEventListener("click", () => setMode("cards"));
 		syncMode();
 
-		this.tagChipsEl = root.createDiv({ cls: "read-lens-vb__chips read-lens-vb__chips--tags" });
 		this.bulkEl = root.createDiv({ cls: "read-lens-vb__bulk" });
 		this.tableEl = root.createDiv({ cls: "read-lens-vb__table" });
 		this.footerEl = root.createDiv({ cls: "read-lens-vb__footer" });
@@ -233,9 +241,8 @@ export class VocabView extends ItemView {
 	private visible(): VocabEntry[] {
 		return queryEntries(this.entries, {
 			q: this.q,
-			stage: this.stage,
+			stage: this.stageFilter === "all" ? "any" : this.stageFilter,
 			source: this.source,
-			tag: this.tag,
 			sort: this.sortBy,
 			rankOf: (w) => this.ranks.get(w.toLowerCase()),
 		});
@@ -278,13 +285,11 @@ export class VocabView extends ItemView {
 	// ------------------------------------------------------------------ 渲染
 
 	private render(): void {
-		// 异步补词频后重绘行:用序号丢弃过期的重绘,避免快速切换筛选时旧行盖住新行
+		// 异步补词频后重绘:用序号丢弃过期的重绘,避免快速切换筛选时旧卡片盖住新卡片
 		const seq = ++this.renderSeq;
-		const counts = countByStage(this.entries);
 		this.titleCountEl.setText(`${this.entries.length}`);
 
-		this.renderChips(counts);
-		this.renderTagChips();
+		this.renderChips();
 		this.renderSourceOptions();
 
 		const sortLabel = SORTS.find((x) => x.id === this.sortBy)?.label ?? "";
@@ -318,33 +323,16 @@ export class VocabView extends ItemView {
 		this.renderFooter(page.page, page.pages, page.total);
 	}
 
-	private renderChips(counts: Record<"all" | VocabStage, number>): void {
+	private renderChips(): void {
+		const counts = countByStage(this.entries);
 		this.chipsEl.empty();
-		for (const s of STAGES) {
+		for (const s of STAGE_FILTERS) {
 			const btn = this.chipsEl.createEl("button", { cls: "read-lens-vb__chip" });
 			setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), s.icon);
 			btn.createSpan({ cls: "read-lens-btn__text", text: `${s.label} ${counts[s.id]}` });
-			if (s.id === this.stage) btn.addClass("is-active");
+			if (s.id === this.stageFilter) btn.addClass("is-active");
 			btn.addEventListener("click", () => {
-				this.stage = s.id;
-				this.page = 1;
-				this.render();
-			});
-		}
-	}
-
-	private renderTagChips(): void {
-		this.tagChipsEl.empty();
-		const tags = listTags(this.entries);
-		if (tags.length === 0) return;
-		for (const t of tags) {
-			const btn = this.tagChipsEl.createEl("button", {
-				cls: "read-lens-vb__chip read-lens-vb__chip--tag",
-				text: `#${t.tag} ${t.count}`,
-			});
-			if (this.tag === t.tag) btn.addClass("is-active");
-			btn.addEventListener("click", () => {
-				this.tag = this.tag === t.tag ? "" : t.tag;
+				this.stageFilter = s.id;
 				this.page = 1;
 				this.render();
 			});
@@ -387,22 +375,6 @@ export class VocabView extends ItemView {
 			});
 		});
 
-		const ignoreBtn = this.iconBtn(this.bulkEl, "ban", "不学习", "", "设为「不学习」(默认筛选下隐藏)");
-		ignoreBtn.addEventListener("click", () => {
-			void this.runBulk(async () => {
-				const n = await this.plugin.setVocabStage(words, "ignored");
-				new Notice(`已把 ${n} 个词设为「不学习」`);
-			});
-		});
-
-		const learnBtn = this.iconBtn(this.bulkEl, "book-open", "恢复学习", "", "改回「学习中」");
-		learnBtn.addEventListener("click", () => {
-			void this.runBulk(async () => {
-				const n = await this.plugin.setVocabStage(words, "learning");
-				new Notice(`已把 ${n} 个词改回「学习中」`);
-			});
-		});
-
 		const delBtn = this.iconBtn(this.bulkEl, "trash-2", "删除", "", "从生词本删除");
 		delBtn.addEventListener("click", () => {
 			void this.runBulk(async () => {
@@ -442,6 +414,61 @@ export class VocabView extends ItemView {
 		await this.refresh();
 	}
 
+	/**
+	 * 来源链接:点开精读并定位原句。
+	 * iconOnly=true 时只显示图标(卡片用,省空间);否则图标 + 笔记名(列表用)。
+	 */
+	private renderSourceLink(parent: HTMLElement, e: VocabEntry, iconOnly: boolean): void {
+		if (!e.source) {
+			if (!iconOnly) {
+				parent.addClass("read-lens-vb__muted");
+				parent.setText("—");
+			}
+			return;
+		}
+		const tip = `打开精读并定位原句:${e.source}`;
+		// 不用 <button>:Obsidian 给按钮固定了高度和边框,两行省略会被截成半行(踩过)
+		const link = parent.createEl("a", {
+			cls: iconOnly ? "read-lens-vb__link read-lens-vb__link--icon" : "read-lens-vb__link",
+			attr: iconOnly
+				? { href: "#", "aria-label": tip, "data-tooltip-position": "top" }
+				: { href: "#", title: tip },
+		});
+		setIcon(link.createSpan({ cls: "read-lens-vb__link-icon" }), "file-text");
+		if (!iconOnly) link.createSpan({ cls: "read-lens-vb__link-text", text: e.source });
+		link.addEventListener("click", (ev) => {
+			ev.preventDefault();
+			void this.plugin.openArticleAt(e.sourcePath ?? e.source ?? "", e.sentence);
+		});
+	}
+
+	private renderTools(parent: HTMLElement, e: VocabEntry, stage: VocabStage): void {
+		const mastered = stage === "mastered";
+		const masterBtn = this.iconAction(
+			parent,
+			"graduation-cap",
+			mastered ? "已掌握(点击改回学习中)" : "标记为已掌握(精读里不再出现)"
+		);
+		if (mastered) masterBtn.addClass("is-on");
+		masterBtn.addEventListener("click", () => {
+			void this.runBulk(async () => {
+				await this.plugin.setVocabStage([e.word], mastered ? "learning" : "mastered");
+				this.selected.delete(e.word);
+				new Notice(mastered ? `已改回学习中:${e.word}` : `已标记为已掌握:${e.word}`);
+			});
+		});
+		const delBtn = this.iconAction(parent, "x", "从生词本删除");
+		delBtn.addEventListener("click", () => {
+			void this.runBulk(async () => {
+				await this.plugin.removeVocabWords([e.word]);
+				this.selected.delete(e.word);
+				new Notice(`已删除:${e.word}`);
+			});
+		});
+	}
+
+	// ------------------------------------------------------------------ 列表
+
 	private renderRows(items: VocabEntry[]): void {
 		if (this.plugin.settings.vocabViewMode === "cards") {
 			this.renderCards(items);
@@ -449,7 +476,7 @@ export class VocabView extends ItemView {
 		}
 		this.tableEl.empty();
 		if (items.length === 0) {
-			this.tableEl.createDiv({ cls: "read-lens-vb__empty" }).setText("这个筛选下没有词。");
+			this.tableEl.createDiv({ cls: "read-lens-vb__empty" }).setText("没有匹配的词。");
 			return;
 		}
 
@@ -472,7 +499,6 @@ export class VocabView extends ItemView {
 			["释义", ""],
 			["排名", "read-lens-vb__rank"],
 			["上下文", ""],
-			["阶段", "read-lens-vb__stage"],
 			["来源", ""],
 			["", ""],
 		];
@@ -500,8 +526,6 @@ export class VocabView extends ItemView {
 		const row = this.tableEl.createDiv({ cls: "read-lens-vb__row" });
 		row.dataset.word = e.word;
 		if (this.selected.has(e.word)) row.addClass("is-selected");
-		if (stage === "ignored") row.addClass("is-ignored");
-		if (stage === "mastered") row.addClass("is-mastered");
 
 		if (this.selectMode) {
 			const box = row.createEl("input", { attr: { type: "checkbox", "aria-label": `选择 ${e.word}` } });
@@ -514,7 +538,7 @@ export class VocabView extends ItemView {
 			});
 		}
 
-		// 单词 + 音标
+		// 单词 + 音标 + 标签
 		const wordCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__word" });
 		wordCell.createSpan({ cls: "read-lens-vb__word-text", text: e.word });
 		if (e.phonetic) {
@@ -548,81 +572,21 @@ export class VocabView extends ItemView {
 		if (e.sentence) highlightWord(ctx, e.sentence, e.word);
 		else ctx.setText("—");
 
-		// 阶段:点击在「学习中 / 不学习」之间切换
-		const stageCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__stage" });
-		this.renderStageBtn(stageCell, e, stage);
-
 		// 来源:能打开就点开精读
 		const srcCell = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__source" });
-		this.renderSourceLink(srcCell, e);
+		this.renderSourceLink(srcCell, e, false);
 
-		// 行操作
+		// 行操作:已掌握 <-> 学习中、删除
 		const tools = row.createDiv({ cls: "read-lens-vb__cell read-lens-vb__tools" });
 		this.renderTools(tools, e, stage);
 	}
 
-	private renderStageBtn(parent: HTMLElement, e: VocabEntry, stage: VocabStage): void {
-		const STAGE_BTN: Record<VocabStage, { icon: string; tip: string; next: VocabStage }> = {
-			learning: { icon: "book-open", tip: "学习中(点击设为不学习)", next: "ignored" },
-			ignored: { icon: "ban", tip: "不学习(点击改回学习中)", next: "learning" },
-			mastered: { icon: "graduation-cap", tip: "已掌握(点击改回学习中)", next: "learning" },
-		};
-		const sb = STAGE_BTN[stage];
-		const stageBtn = this.iconAction(parent, sb.icon, sb.tip);
-		stageBtn.addEventListener("click", () => {
-			const next: VocabStage = sb.next;
-			void this.runBulk(async () => {
-				await this.plugin.setVocabStage([e.word], next);
-			});
-		});
-	}
-
-	private renderSourceLink(parent: HTMLElement, e: VocabEntry): void {
-		if (e.source) {
-			// 不用 <button>:Obsidian 给按钮固定了高度和边框,两行省略会被截成半行(踩过)
-			const link = parent.createEl("a", {
-				cls: "read-lens-vb__link",
-				attr: { href: "#", title: `打开精读并定位原句:${e.source}` },
-			});
-			setIcon(link.createSpan({ cls: "read-lens-vb__link-icon" }), "file-text");
-			link.createSpan({ cls: "read-lens-vb__link-text", text: e.source });
-			link.addEventListener("click", (ev) => {
-				ev.preventDefault();
-				void this.plugin.openArticleAt(e.sourcePath ?? e.source ?? "", e.sentence);
-			});
-		} else {
-			parent.addClass("read-lens-vb__muted");
-			parent.setText("—");
-		}
-	}
-
-	private renderTools(parent: HTMLElement, e: VocabEntry, stage: VocabStage): void {
-		if (stage !== "mastered") {
-			const masterBtn = this.iconAction(parent, "graduation-cap", "标记为已掌握(精读里不再出现)");
-			masterBtn.addEventListener("click", () => {
-				void this.runBulk(async () => {
-					await this.plugin.masterVocabWords([e.word]);
-					this.selected.delete(e.word);
-					new Notice(`已标记为已掌握:${e.word}`);
-				});
-			});
-		}
-		const delBtn = this.iconAction(parent, "x", "从生词本删除");
-		delBtn.addEventListener("click", () => {
-			void this.runBulk(async () => {
-				await this.plugin.removeVocabWords([e.word]);
-				this.selected.delete(e.word);
-				new Notice(`已删除:${e.word}`);
-			});
-		});
-	}
-
-	// ------------------------------------------------------------------ 卡片视图
+	// ------------------------------------------------------------------ 卡片
 
 	private renderCards(items: VocabEntry[]): void {
 		this.tableEl.empty();
 		if (items.length === 0) {
-			this.tableEl.createDiv({ cls: "read-lens-vb__empty" }).setText("这个筛选下没有词。");
+			this.tableEl.createDiv({ cls: "read-lens-vb__empty" }).setText("没有匹配的词。");
 			return;
 		}
 
@@ -656,10 +620,9 @@ export class VocabView extends ItemView {
 		const card = grid.createDiv({ cls: "read-lens-vb__card" });
 		card.dataset.word = e.word;
 		if (this.selected.has(e.word)) card.addClass("is-selected");
-		if (stage === "ignored") card.addClass("is-ignored");
 		if (stage === "mastered") card.addClass("is-mastered");
 
-		// 头部:勾选 + 单词 + 音标 + 右侧阶段/操作
+		// 头部:勾选 + 单词 + 音标;右侧来源图标 + 操作
 		const head = card.createDiv({ cls: "read-lens-vb__card-head" });
 		if (this.selectMode) {
 			const box = head.createEl("input", { attr: { type: "checkbox", "aria-label": `选择 ${e.word}` } });
@@ -674,8 +637,9 @@ export class VocabView extends ItemView {
 		const title = head.createDiv({ cls: "read-lens-vb__card-title" });
 		title.createSpan({ cls: "read-lens-vb__word-text", text: e.word });
 		if (e.phonetic) title.createSpan({ cls: "read-lens-vb__ipa", text: `/${e.phonetic}/` });
+		// 来源:只留一个图标放在卡片顶部(操作按钮之前),省掉底部一整行
+		this.renderSourceLink(head, e, true);
 		const tools = head.createDiv({ cls: "read-lens-vb__tools read-lens-vb__card-tools" });
-		this.renderStageBtn(tools, e, stage);
 		this.renderTools(tools, e, stage);
 
 		// 徽标:排名在最前,考试标签和自定义标签在后
@@ -700,10 +664,6 @@ export class VocabView extends ItemView {
 			const ctx = card.createDiv({ cls: "read-lens-vb__card-ctx" });
 			highlightWord(ctx, e.sentence, e.word);
 		}
-
-		// 来源
-		const foot = card.createDiv({ cls: "read-lens-vb__card-foot read-lens-vb__source" });
-		this.renderSourceLink(foot, e);
 	}
 
 	private renderFooter(page: number, pages: number, total: number): void {
@@ -727,6 +687,19 @@ export class VocabView extends ItemView {
 	}
 
 	// ------------------------------------------------------------------ 小工具
+
+	/** 同步到 Anki:结果由插件用 Notice 提示,这里只负责禁用按钮与刷新。 */
+	private async syncAnki(btn: HTMLButtonElement): Promise<void> {
+		btn.disabled = true;
+		try {
+			await this.plugin.syncVocabToAnki();
+		} catch (e) {
+			new Notice(`ReadLens:同步到 Anki 失败:${(e as Error).message || e}`);
+		} finally {
+			btn.disabled = false;
+		}
+		await this.refresh();
+	}
 
 	/** 补全上下文:从来源文章里找每个词所在的原句。 */
 	private async fillContexts(btn: HTMLButtonElement): Promise<void> {

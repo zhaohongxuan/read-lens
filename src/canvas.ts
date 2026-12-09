@@ -89,12 +89,10 @@ export const ART_H = 70;
 export const GROUP_W = ART_W + GROUP_PAD * 2;
 const ART_PREFIX = "rl-art-";
 
-/** 阶段对应的节点颜色(Canvas 预设色 1-6);不学习不上色。 */
-export type CardStage = "learning" | "ignored" | "mastered";
-export function stageColor(stage: CardStage | undefined): string | null {
-	if (stage === "mastered") return "6";
-	if (stage === "ignored") return null;
-	return "4";
+/** 阶段对应的节点颜色(Canvas 预设色 1-6):学习中绿色,已掌握紫色。 */
+export type CardStage = "learning" | "mastered";
+export function stageColor(stage: CardStage | undefined): string {
+	return stage === "mastered" ? "6" : "4";
 }
 
 /** 生成一个词节点的 Markdown 文本。 */
@@ -136,12 +134,17 @@ function encodeUriPart(v: string): string {
 	return encodeURIComponent(v).replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
-/** 「定位原句」链接:点开后插件在精读视图里定位并闪烁这一句。 */
-export function locateLink(path: string, sentence: string, vault?: string): string {
+/** 「定位原句」的 URI:点开后插件在精读视图里定位并闪烁这一句。 */
+export function locateUri(path: string, sentence: string, vault?: string): string {
 	const q = sentence.replace(/\s+/g, " ").trim().slice(0, 160);
 	let uri = `obsidian://read-lens?file=${encodeUriPart(path)}&q=${encodeUriPart(q)}`;
 	if (vault) uri += `&vault=${encodeUriPart(vault)}`;
-	return `[↗ 定位原句](${uri})`;
+	return uri;
+}
+
+/** 「定位原句」链接(卡片文本里的 Markdown 写法)。 */
+export function locateLink(path: string, sentence: string, vault?: string): string {
+	return `[↗ 定位原句](${locateUri(path, sentence, vault)})`;
 }
 
 /** 从一个画布节点文本里解析出词形(用于去重)。兼容我们生成的格式。 */

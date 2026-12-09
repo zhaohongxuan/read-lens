@@ -296,6 +296,14 @@
 	background: var(--interactive-accent);
 }
 
+/* 主题的 button:not(.clickable-icon) 给所有按钮加了一圈 1px 内阴影(--input-shadow),优先级高于插件按钮的
+   单类选择器;叠在插件自己的 1px 边框上就成了 2px 的一圈,太粗。这里去掉内阴影,每个按钮只留一圈边框。 */
+button.read-lens-btn,
+button.read-lens-vb__chip,
+button.read-lens-library__filter {
+	box-shadow: none;
+}
+
 /* 未配置 LLM 提示 */
 .read-lens-hint {
 	margin-top: 0.5em;
@@ -957,28 +965,45 @@ body.theme-dark .read-lens-article--hl-dashed .read-lens-al-hl--strong {
 	min-width: 0;
 }
 .read-lens-article__crumb-sep {
-	color: var(--text-faint);
+	display: inline-flex;
+	align-items: center;
 	flex: 0 0 auto;
+	color: var(--text-faint);
 }
-.read-lens-article__crumb-title {
+.read-lens-article__crumb-sep svg {
+	width: 0.9em;
+	height: 0.9em;
+}
+/* 标题区:一行内联排版。字号不同的文字在行内天然按基线对齐;不用 flex 的 baseline,
+   因为带省略号的容器(overflow: hidden)会被当成「基线 = 盒子底边」,标题会被抬高(踩过)。
+   整组在头部里按中线对齐,和右侧工具条一致。放不下时在行尾省略。
+   类名特意不叫 __crumb:样式表里旧版面包屑栏占用了那个类名,会继承它的 flex / 内边距 / 下边框。 */
+.read-lens-article__heading {
 	flex: 0 1 auto;
 	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.read-lens-article__crumb-title {
 	font-weight: 600;
 	font-size: 0.95em;
 	color: var(--text-normal);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+}
+/* 标题后面的「打开本地笔记」:做成和文字等高的紧凑按钮。
+   默认 32px 高的按钮会把行框撑大,标题相对右侧工具条上移约 2px(踩过)。 */
+.read-lens-article__header .read-lens-article__heading .read-lens-btn--icon {
+	min-height: 0;
+	height: 1.5em;
+	padding: 0 0.3em;
+	vertical-align: middle;
+	margin-left: 0.2em;
 }
 .read-lens-article__status {
-	flex: 1 1 auto;
-	min-width: 0;
+	display: inline;
+	margin-left: 0.4em;
 	color: var(--text-faint);
 	font-size: 0.8em;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	padding-left: 0.4em;
 }
 .read-lens-article__status:empty {
 	display: none;
@@ -1144,10 +1169,9 @@ body.theme-dark .read-lens-al-card--difficult .read-lens-al-card__badge {
 	font-size: 0.76em;
 }
 .read-lens-article__added {
-	flex: 0 0 auto;
+	margin-left: 0.35em;
 	color: var(--text-faint);
 	font-size: 0.78em;
-	white-space: nowrap;
 }
 .read-lens-article__added:empty {
 	display: none;
@@ -1451,14 +1475,6 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 	gap: 0.35em;
 	line-height: 1;
 }
-.read-lens-vb__toolbar {
-	display: flex;
-	align-items: center;
-	gap: 0.6em;
-	padding: 0.6em 1em 0.3em;
-	flex: 0 0 auto;
-	flex-wrap: wrap;
-}
 .read-lens-vb__search {
 	display: flex;
 	align-items: center;
@@ -1495,38 +1511,6 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 	flex: 0 1 auto;
 	max-width: 16em;
 }
-.read-lens-vb__chips {
-	display: flex;
-	align-items: center;
-	gap: 0.4em;
-	padding: 0.3em 1em;
-	flex: 0 0 auto;
-	flex-wrap: wrap;
-}
-.read-lens-vb__chips--tags:empty {
-	display: none;
-}
-.read-lens-vb__chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.3em;
-	padding: 0.2em 0.7em;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: 999px;
-	background: var(--background-primary);
-	color: var(--text-muted);
-	font-size: 0.92em;
-	cursor: pointer;
-	box-shadow: none;
-}
-.read-lens-vb__chip.is-active {
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-	border-color: transparent;
-}
-.read-lens-vb__chip--tag {
-	color: var(--text-accent);
-}
 .read-lens-vb__bulk {
 	display: flex;
 	align-items: center;
@@ -1554,7 +1538,7 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 }
 .read-lens-vb__row {
 	display: grid;
-	/* 勾选 / 单词 / 释义 / 排名 / 上下文 / 阶段 / 来源 / 操作
+	/* 勾选 / 单词 / 释义 / 排名 / 上下文 / 来源 / 操作
 	   单词列尽量窄(词本身很短,音标与标签会换行);来源列固定上限并省略,
 	   操作列固定宽度 —— 之前来源的按钮文字不换行,会溢出到操作列上(踩过)。 */
 	grid-template-columns:
@@ -1563,7 +1547,6 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 		minmax(9em, 1.3fr)
 		4.6em
 		minmax(12em, 2.6fr)
-		2.4em
 		minmax(8em, 1fr)
 		3.8em;
 	align-items: start;
@@ -1585,14 +1568,28 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 .read-lens-vb__tools:focus-within {
 	opacity: 1;
 }
-/* 窄屏:先收起排名、阶段两列 */
+/* 窄屏:先收起排名列 */
 @container (max-width: 760px) {
 	.read-lens-vb__row {
 		grid-template-columns: 1.6em minmax(6em, 0.8fr) minmax(8em, 1.3fr) minmax(10em, 2.2fr) minmax(6em, 1fr) 3.8em;
 	}
-	.read-lens-vb__rank,
-	.read-lens-vb__stage {
+	.read-lens-vb__rank {
 		display: none;
+	}
+}
+/* 不在选择模式时收起勾选列(行里没有勾选框) */
+.read-lens-vb__table:not(.is-select-mode) .read-lens-vb__row {
+	grid-template-columns:
+		minmax(7em, 0.8fr)
+		minmax(9em, 1.3fr)
+		4.6em
+		minmax(12em, 2.6fr)
+		minmax(8em, 1fr)
+		3.8em;
+}
+@container (max-width: 760px) {
+	.read-lens-vb__table:not(.is-select-mode) .read-lens-vb__row {
+		grid-template-columns: minmax(6em, 0.8fr) minmax(8em, 1.3fr) minmax(10em, 2.2fr) minmax(6em, 1fr) 3.8em;
 	}
 }
 .read-lens-vb__row--head {
@@ -1609,10 +1606,6 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 .read-lens-vb__row.is-selected {
 	background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
 }
-.read-lens-vb__row.is-ignored .read-lens-vb__word-text {
-	color: var(--text-faint);
-	text-decoration: line-through;
-}
 .read-lens-vb__cell {
 	min-width: 0;
 	word-break: break-word;
@@ -1627,19 +1620,19 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 	gap: 0.3em;
 	flex-wrap: wrap;
 }
+/* 列表的排名列:表头只有图标,单元格是橙色徽标 */
+.read-lens-vb__row--head .read-lens-vb__rank {
+	display: flex;
+	justify-content: flex-end;
+	color: var(--color-orange, #e08a1e);
+}
+.read-lens-vb__row .read-lens-vb__rank .read-lens-vb__card-rank {
+	font-size: 0.85em;
+}
 .read-lens-vb__word-text {
 	font-weight: 600;
 	border-bottom: 2px solid color-mix(in srgb, var(--interactive-accent) 70%, transparent);
-}
-.read-lens-vb__ipa {
-	color: var(--text-muted);
-	font-size: 0.9em;
-}
-.read-lens-vb__tag {
-	color: var(--text-accent);
-	font-size: 0.85em;
-}
-.read-lens-vb__meaning {
+}.read-lens-vb__meaning {
 	color: var(--text-normal);
 }
 .read-lens-vb__exams {
@@ -1659,11 +1652,6 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 	-webkit-line-clamp: 3;
 	-webkit-box-orient: vertical;
 }
-.read-lens-vb__pos {
-	color: var(--text-muted);
-	font-style: italic;
-	margin-right: 0.3em;
-}
 .read-lens-vb__muted {
 	color: var(--text-faint);
 }
@@ -1676,16 +1664,33 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 .read-lens-vb__ctx {
 	color: var(--text-muted);
 }
+.read-lens-vb__link-text {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+}
+.read-lens-vb__ipa {
+	color: var(--text-muted);
+	font-size: 0.9em;
+}
+.read-lens-vb__tag {
+	color: var(--text-accent);
+	font-size: 0.85em;
+}
+.read-lens-vb__pos {
+	color: var(--text-muted);
+	font-style: italic;
+	margin-right: 0.3em;
+}
 .read-lens-vb__ctx-word {
 	background: color-mix(in srgb, var(--interactive-accent) 22%, transparent);
 	color: inherit;
 	border-radius: 2px;
 	padding: 0 2px;
 }
-.read-lens-vb__stage {
-	justify-content: center;
-}
-.read-lens-vb__stage,
 .read-lens-vb__tools {
 	display: flex;
 	align-items: center;
@@ -1695,6 +1700,10 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 .read-lens-vb__tools {
 	justify-content: flex-end;
 	flex-wrap: nowrap;
+}
+/* 卡片上「已掌握」状态的按钮:主题色 */
+.read-lens-vb__tools .read-lens-iconbtn.is-on {
+	color: var(--text-accent);
 }
 /* 来源:文档图标 + 笔记名,最多两行省略;用 <a> 而不是 <button>,
    Obsidian 的按钮样式有固定高度/边框,两行文字会被截成半行(踩过) */
@@ -1729,14 +1738,6 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 .read-lens-vb__link-icon svg {
 	width: 1em;
 	height: 1em;
-}
-.read-lens-vb__link-text {
-	min-width: 0;
-	overflow-wrap: anywhere;
-	overflow: hidden;
-	display: -webkit-box;
-	-webkit-line-clamp: 2;
-	-webkit-box-orient: vertical;
 }
 .read-lens-vb__group {
 	margin-top: 0.4em;
@@ -2121,8 +2122,13 @@ body.theme-dark .read-lens-vl {
 	top: auto;
 	cursor: default;
 	padding: 0.7em 0.85em 0.6em;
-	background: color-mix(in srgb, var(--interactive-accent) 6%, var(--background-secondary));
+	/* 不染主题色:和其他卡片一样的底色 */
+	background: var(--background-secondary);
 	border-color: color-mix(in srgb, var(--interactive-accent) 30%, var(--background-modifier-border));
+}
+/* 悬停时底色变成很浅的主题色 */
+.read-lens-article__right .read-lens-al-card.read-lens-summary:hover {
+	background: color-mix(in srgb, var(--interactive-accent) 6%, var(--background-secondary));
 }
 .read-lens-summary.is-loading {
 	opacity: 0.7;
@@ -2249,36 +2255,6 @@ body.theme-dark .read-lens-vl {
 }
 
 /* 生词本:列表 / 卡片切换 */
-.read-lens-vb__mode {
-	display: inline-flex;
-	align-items: center;
-	gap: 2px;
-	box-sizing: border-box;
-	/* 与旁边的按钮等高(32px):内层按钮 28 + 上下各 2 */
-	height: 32px;
-	padding: 2px;
-	border-radius: var(--radius-m);
-	background: var(--background-modifier-hover);
-}
-/* 切换按钮:选中的有一层紫色底 + 紫色图标;未选中的透明 + 灰色图标 */
-.read-lens-vb__mode .read-lens-btn {
-	height: 28px;
-	min-height: 0;
-	padding-top: 0;
-	padding-bottom: 0;
-	background: transparent;
-	border: none;
-	box-shadow: none;
-	color: var(--text-faint);
-}
-.read-lens-vb__mode .read-lens-btn:hover {
-	background: transparent;
-	color: var(--text-muted);
-}
-.read-lens-vb__mode .read-lens-btn.is-active {
-	background: color-mix(in srgb, var(--interactive-accent) 40%, var(--background-primary));
-	color: var(--interactive-accent);
-}
 
 /* 生词本:卡片视图 */
 .read-lens-vb__cards-bar {
@@ -2314,13 +2290,6 @@ body.theme-dark .read-lens-vl {
 .read-lens-vb__card.is-selected {
 	border-color: var(--interactive-accent);
 	background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-primary));
-}
-.read-lens-vb__card.is-mastered {
-	border-left: 3px solid var(--color-purple, var(--interactive-accent));
-}
-.read-lens-vb__card.is-ignored .read-lens-vb__word-text {
-	color: var(--text-faint);
-	text-decoration: line-through;
 }
 .read-lens-vb__card-head {
 	display: flex;
@@ -2395,48 +2364,25 @@ body.theme-dark .read-lens-vl {
 	-webkit-box-orient: vertical;
 	overflow: hidden;
 }
-.read-lens-vb__card-foot {
-	margin-top: auto;
-	padding-top: 0.2em;
+/* 卡片视图的来源:只留一个图标 */
+.read-lens-vb__link--icon {
+	display: inline-flex;
+	width: fit-content;
+	align-items: center;
+	padding: 0.15em;
+	margin: 0;
+}
+.read-lens-vb__link--icon .read-lens-vb__link-icon {
+	margin-top: 0;
 }
 
-/* 选择按钮:开着时和视图切换一样,淡紫底 + 紫色图标 */
+/* 选择按钮:开着时淡紫底 + 紫色图标 */
 .read-lens-vb__actions > .read-lens-btn.is-active {
 	background: color-mix(in srgb, var(--interactive-accent) 40%, var(--background-primary));
 	color: var(--interactive-accent);
 }
-/* 列表:不在选择模式时收起勾选列(行里没有勾选框) */
-.read-lens-vb__table:not(.is-select-mode) .read-lens-vb__row {
-	grid-template-columns:
-		minmax(7em, 0.8fr)
-		minmax(9em, 1.3fr)
-		4.6em
-		minmax(12em, 2.6fr)
-		2.4em
-		minmax(8em, 1fr)
-		3.8em;
-}
-@container (max-width: 760px) {
-	.read-lens-vb__table:not(.is-select-mode) .read-lens-vb__row {
-		grid-template-columns: minmax(6em, 0.8fr) minmax(8em, 1.3fr) minmax(10em, 2.2fr) minmax(6em, 1fr) 3.8em;
-	}
-}
-/* 列表的排名列:表头只有图标,单元格是橙色徽标 */
-.read-lens-vb__row--head .read-lens-vb__rank {
-	display: flex;
-	justify-content: flex-end;
-	color: var(--color-orange, #e08a1e);
-}
-.read-lens-vb__row .read-lens-vb__rank .read-lens-vb__card-rank {
-	font-size: 0.85em;
-}
-
 /* ---- 生词本工具栏整理 ---- */
 /* 搜索:只有一层边框,更高一点,聚焦时边框变主题色 */
-.read-lens-vb__toolbar {
-	gap: 0.5em;
-	padding: 0.7em 1em 0.4em;
-}
 .read-lens-vb__search {
 	flex: 1 1 18em;
 	min-width: 10em;
@@ -2482,30 +2428,101 @@ body.theme-dark .read-lens-vl {
 	width: 12px;
 	height: 12px;
 }
-/* 来源下拉、排序按钮和搜索框等高 */
-.read-lens-vb__toolbar .read-lens-vb__select,
-.read-lens-vb__toolbar > .read-lens-btn {
+/* 工具行里的控件等高:来源下拉、排序、选择、视图切换 */
+.read-lens-vb__viewtools > .read-lens-vb__select,
+.read-lens-vb__viewtools > .read-lens-btn,
+.read-lens-vb__viewtools > .read-lens-vb__mode {
 	height: 34px;
 	box-sizing: border-box;
 }
+/* 列表 / 卡片切换:选中的有一层紫色底 + 紫色图标;未选中的透明 + 灰色图标 */
+.read-lens-vb__mode {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 2px;
+	border-radius: var(--radius-m);
+	background: var(--background-modifier-hover);
+}
+.read-lens-vb__mode .read-lens-btn {
+	height: 30px;
+	min-height: 0;
+	padding-top: 0;
+	padding-bottom: 0;
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	color: var(--text-faint);
+}
+.read-lens-vb__mode .read-lens-btn:hover {
+	background: transparent;
+	color: var(--text-muted);
+}
+.read-lens-vb__mode .read-lens-btn.is-active {
+	background: color-mix(in srgb, var(--interactive-accent) 40%, var(--background-primary));
+	color: var(--interactive-accent);
+}
 
-/* 筛选行:左边阶段筛选,右边选择 + 视图切换 */
+/* 筛选行:左边阶段筛选 chip,右边搜索、来源、排序、选择。
+   右侧整组保持一行(放不下时整组换到下一行);窄到一行都放不下时,组内再折行。 */
 .read-lens-vb__filterrow {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.6em;
-	padding-right: 1em;
+	gap: 0.4em 0.6em;
+	padding: 0.5em 1em 0.3em;
 	flex: 0 0 auto;
 }
-.read-lens-vb__filterrow .read-lens-vb__chips {
-	flex: 1 1 auto;
-	min-width: 0;
-}
-.read-lens-vb__viewtools {
+.read-lens-vb__chips {
 	display: flex;
 	align-items: center;
 	gap: 0.4em;
+	flex: 0 1 auto;
+	min-width: 0;
+	flex-wrap: wrap;
+}
+.read-lens-vb__chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
+	padding: 0.2em 0.7em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 999px;
+	background: var(--background-primary);
+	color: var(--text-muted);
+	font-size: 0.92em;
+	cursor: pointer;
+	box-shadow: none;
+}
+.read-lens-vb__chip.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	border-color: transparent;
+}
+.read-lens-vb__viewtools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4em;
+	/* 控件靠右;不被挤扁成两行(最小宽度取整组的单行宽度,窄到比这还窄时由 max-width 兜底,组内折行) */
+	justify-content: flex-end;
+	flex: 1 1 auto;
+	min-width: max-content;
+	max-width: 100%;
+	margin-left: auto;
+}
+.read-lens-vb__viewtools .read-lens-vb__search {
+	/* 搜索框不再跟着窗口拉宽:最多 18em */
+	flex: 1 1 15em;
+	min-width: 9em;
+	max-width: 18em;
+}
+.read-lens-vb__viewtools .read-lens-vb__select {
+	flex: 0 0 auto;
+	max-width: 12em;
+}
+.read-lens-vb__viewtools > .read-lens-btn,
+.read-lens-vb__viewtools > .read-lens-vb__mode {
 	flex: 0 0 auto;
 }
 .read-lens-vb__viewtools .read-lens-btn {
@@ -2541,11 +2558,28 @@ body.theme-dark .read-lens-vl {
 .read-lens-article__meta-line {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 0.25em 1.2em;
+	align-items: center;
+	gap: 0.3em 1.2em;
 	color: var(--text-muted);
 	font-size: 0.9em;
 	line-height: 1.6;
+}
+.read-lens-article__meta-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+}
+/* 单色图标:跟文字同色,不抢眼 */
+.read-lens-article__meta-icon {
+	display: inline-flex;
+	flex: 0 0 auto;
+	width: 1em;
+	height: 1em;
+	color: var(--text-faint);
+}
+.read-lens-article__meta-icon svg {
+	width: 1em;
+	height: 1em;
 }
 .read-lens-article__meta-link {
 	color: var(--text-accent);
@@ -2553,4 +2587,12 @@ body.theme-dark .read-lens-vl {
 }
 .read-lens-article__meta-link:hover {
 	text-decoration: underline;
+}
+
+/* 重新分析的二次确认弹窗:按钮靠右 */
+.read-lens-confirm__buttons {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.5em;
+	margin-top: 1.2em;
 }

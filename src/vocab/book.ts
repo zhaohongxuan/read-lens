@@ -18,20 +18,31 @@ import {
 
 /**
  * 生词本里的阶段(刻意不做间隔重复:本插件是阅读助手,不是复习工具)。
- *   learning 学习中(默认) / ignored 不学习 / mastered 已掌握
+ *   learning 学习中(默认) / mastered 已掌握
  * 「已掌握」的词不出精读卡片、不做弱高亮;以前存在单独的「已掌握词汇」Canvas,现在合并为一个阶段。
+ * 旧版的 ignored(不学习)已移除:读到旧卡片时按 mastered 处理,免得这些词重新出现在精读里。
  */
-export type VocabStage = "learning" | "ignored" | "mastered";
+export type VocabStage = "learning" | "mastered";
 
-const STAGE_SET = new Set<string>(["learning", "ignored", "mastered"]);
+const STAGE_SET = new Set<string>(["learning", "mastered"]);
 const isStage = (v: unknown): v is VocabStage => typeof v === "string" && STAGE_SET.has(v);
+
+/** Anki 同步信息:Anki 笔记 id、幂等 key、上次同步时的内容哈希、同步时间。 */
+export interface VocabAnki {
+	id: string;
+	key: string;
+	hash: string;
+	at: string;
+}
 
 export interface VocabMeta {
 	/** 加入时间(ISO) */
 	at?: string;
-	/** learning=学习中(默认);ignored=不学习;mastered=已掌握(「全部」里不显示) */
+	/** learning=学习中(默认);mastered=已掌握(精读里不再出卡片和高亮) */
 	stage?: VocabStage;
 	tags?: string[];
+	/** 已推送到 Anki 的笔记(没同步过就没有) */
+	anki?: VocabAnki;
 }
 
 export interface VocabEntry extends VocabCard {
@@ -54,6 +65,9 @@ export function encodeMeta(meta: VocabMeta): string {
 	if (isStage(meta.stage)) clean.stage = meta.stage;
 	const tags = (meta.tags ?? []).map(normalizeTag).filter(Boolean);
 	if (tags.length > 0) clean.tags = Array.from(new Set(tags));
+	if (meta.anki?.id && meta.anki.key && meta.anki.hash) {
+		clean.anki = { id: meta.anki.id, key: meta.anki.key, hash: meta.anki.hash, at: meta.anki.at };
+	}
 	return `%% rl:${JSON.stringify(clean)} %%`;
 }
 
@@ -68,12 +82,17 @@ export function decodeMeta(text: string): VocabMeta {
 			const meta: VocabMeta = {};
 			if (typeof j.at === "string" && j.at.trim()) meta.at = j.at;
 			if (isStage(j.stage)) meta.stage = j.stage;
+			else if (j.stage === "ignored") meta.stage = "mastered"; // 旧版「不学习」已移除
 			if (Array.isArray(j.tags)) {
 				const tags = j.tags
 					.filter((t): t is string => typeof t === "string")
 					.map(normalizeTag)
 					.filter(Boolean);
 				if (tags.length > 0) meta.tags = Array.from(new Set(tags));
+			}
+			const a = j.anki as Partial<VocabAnki> | undefined;
+			if (a && typeof a.id === "string" && typeof a.key === "string" && typeof a.hash === "string") {
+				meta.anki = { id: a.id, key: a.key, hash: a.hash, at: typeof a.at === "string" ? a.at : "" };
 			}
 			return meta;
 		} catch {
@@ -85,7 +104,7 @@ export function decodeMeta(text: string): VocabMeta {
 
 /** 元信息是否为空(空则不写那一行,保持旧卡片文本原样)。 */
 export function isEmptyMeta(meta: VocabMeta): boolean {
-	return !meta.at && !meta.stage && !(meta.tags && meta.tags.length > 0);
+	return !meta.at && !meta.stage && !meta.anki && !(meta.tags && meta.tags.length > 0);
 }
 
 /** 卡片文本 = 正文 + 元信息行(有元信息才加)。 */
@@ -121,6 +140,11 @@ export function withTags(meta: VocabMeta, tags: string[]): VocabMeta {
 	return { ...meta, tags: Array.from(next) };
 }
 
+/** 记录 Anki 同步信息(返回新元信息,不原地改)。 */
+export function withAnki(meta: VocabMeta, anki: VocabAnki): VocabMeta {
+	return { ...meta, anki };
+}
+
 /** 去掉一个标签。 */
 export function withoutTag(meta: VocabMeta, tag: string): VocabMeta {
 	const key = normalizeTag(tag);
@@ -135,8 +159,8 @@ export type VocabSort = "added" | "rank" | "word";
 export interface VocabQuery {
 	/** 关键词:匹配词形 / 释义 / 原句 / 来源 / 标签 */
 	q?: string;
-	/** all=全部(不含已掌握);否则按阶段筛 */
-	stage?: "all" | VocabStage;
+	/** any=不按阶段筛;all=全部(不含已掌握);否则按阶段筛 */
+	stage?: "any" | "all" | VocabStage;
 	/** 来源筛选:"all"=全部;""=无来源;否则精确匹配 */
 	source?: string;
 	/** 标签筛选(精确匹配) */
@@ -155,8 +179,8 @@ export function queryEntries(entries: VocabEntry[], query: VocabQuery = {}): Voc
 
 	let out = entries.filter((e) => {
 		const st = e.meta.stage ?? "learning";
-		// 「全部」= 还在生词本里的词;已掌握的只在「已掌握」筛选下出现
-		if (stage === "all" ? st === "mastered" : st !== stage) return false;
+		// 「全部」= 还在生词本里的词;已掌握的只在「已掌握」筛选下出现;any 不按阶段筛
+		if (stage !== "any" && (stage === "all" ? st === "mastered" : st !== stage)) return false;
 		if (source !== "all" && (e.source ?? "") !== source) return false;
 		if (tag && !(e.meta.tags ?? []).map(normalizeTag).includes(tag)) return false;
 		if (q) {
@@ -197,23 +221,19 @@ export function queryEntries(entries: VocabEntry[], query: VocabQuery = {}): Voc
 	return out;
 }
 
-/** 各阶段数量(默认阶段 learning 也算进去;all 不含已掌握)。 */
+/** 各阶段数量:all=全部;learning=学习中(含没写阶段的);mastered=已掌握。 */
 export function countByStage(entries: VocabEntry[]): {
 	all: number;
 	learning: number;
-	ignored: number;
 	mastered: number;
 } {
 	let learning = 0;
-	let ignored = 0;
 	let mastered = 0;
 	for (const e of entries) {
-		const st = e.meta.stage ?? "learning";
-		if (st === "ignored") ignored++;
-		else if (st === "mastered") mastered++;
+		if ((e.meta.stage ?? "learning") === "mastered") mastered++;
 		else learning++;
 	}
-	return { all: learning + ignored, learning, ignored, mastered };
+	return { all: entries.length, learning, mastered };
 }
 
 /** 已掌握的词(小写):精读不出卡片、不做弱高亮。 */
@@ -279,20 +299,6 @@ export function listSources(entries: VocabEntry[]): { source: string; count: num
 	return Array.from(map.entries())
 		.map(([source, count]) => ({ source, count }))
 		.sort((a, b) => b.count - a.count || a.source.localeCompare(b.source));
-}
-
-/** 标签列表(按数量降序)。 */
-export function listTags(entries: VocabEntry[]): { tag: string; count: number }[] {
-	const map = new Map<string, number>();
-	for (const e of entries) {
-		for (const t of e.meta.tags ?? []) {
-			const n = normalizeTag(t);
-			if (n) map.set(n, (map.get(n) ?? 0) + 1);
-		}
-	}
-	return Array.from(map.entries())
-		.map(([tag, count]) => ({ tag, count }))
-		.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
 /** 按本地日期分组(YYYY-MM-DD);没有时间的归到空串组,并排在最后。 */

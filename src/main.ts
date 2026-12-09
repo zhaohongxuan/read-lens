@@ -5,6 +5,7 @@ import {
 	Plugin,
 	Menu,
 	Notice,
+	Platform,
 	TFile,
 	FuzzySuggestModal,
 	normalizePath,
@@ -65,11 +66,16 @@ import {
 	organizeByArticle,
 	withStage,
 	withTags,
+	withAnki,
+	type VocabAnki,
 	type VocabEntry,
 	type VocabMeta,
 	type VocabStage,
 } from "./vocab/book";
 import { findSentenceInSentences, pickSourceForWord, sentencesFromMarkdown } from "./vocab/context";
+import { AnkiClient } from "./anki/connect";
+import { AnkiError, isDuplicateError } from "./anki/protocol";
+import { ankiKey, planSync } from "./anki/sync";
 import { buildExamRanks, dropInflectedForms, isProperNameGloss, type ExamRanks, type RankedWord } from "./vocab/level";
 import { VocabLevelModal } from "./vocab/level-modal";
 import {
@@ -405,6 +411,26 @@ export default class ReadLensPlugin extends Plugin {
 			icon: "bookmark",
 			callback: () => {
 				void this.activateVocabView();
+			},
+		});
+
+		this.addCommand({
+			id: "anki-test",
+			name: "测试 Anki 连接",
+			icon: "plug",
+			callback: () => {
+				void this.testAnki()
+					.then((v) => new Notice(`ReadLens:Anki 连接正常(AnkiConnect v${v})`))
+					.catch((e: unknown) => new Notice(`ReadLens:${(e as Error).message || e}`));
+			},
+		});
+
+		this.addCommand({
+			id: "anki-sync",
+			name: "同步生词本到 Anki",
+			icon: "send",
+			callback: () => {
+				void this.syncVocabToAnki().catch((e: unknown) => new Notice(`ReadLens:${(e as Error).message || e}`));
 			},
 		});
 
@@ -1484,6 +1510,105 @@ export default class ReadLensPlugin extends Plugin {
 	}
 
 	// ------------------------------------------------------------------ 生词本
+
+	// ------------------------------------------------------------------ Anki
+
+	/** 测试 Anki 连接:返回 AnkiConnect 协议版本;失败抛 AnkiError。 */
+	async testAnki(): Promise<number> {
+		if (!Platform.isDesktopApp) throw new AnkiError("Anki 同步只能在桌面端使用");
+		const v = await new AnkiClient(this.settings.ankiUrl, this.settings.ankiApiKey).version();
+		if (typeof v !== "number" || v < 6) {
+			throw new AnkiError(`AnkiConnect 版本过低(${String(v)}),请升级 AnkiConnect 插件`);
+		}
+		return v;
+	}
+
+	/**
+	 * 把生词本推送到 Anki(单向):新增笔记、更新已同步过的笔记的字段与标签;
+	 * 不动 Anki 的复习进度,也不删除 Anki 里的笔记。完成后把笔记 id 与内容哈希写回卡片元信息。
+	 * 结果用 Notice 提示;连接不上等整体性失败抛 AnkiError。
+	 */
+	async syncVocabToAnki(): Promise<void> {
+		if (!Platform.isDesktopApp) {
+			new Notice("ReadLens:Anki 同步只能在桌面端使用");
+			return;
+		}
+		const { entries, missing } = await this.loadVocabEntries();
+		if (missing || entries.length === 0) {
+			new Notice("ReadLens:生词本还是空的");
+			return;
+		}
+		const scope = this.settings.ankiScope;
+		const todo = entries.filter((e) => scope === "all" || (e.meta.stage ?? "learning") === "learning");
+
+		const client = new AnkiClient(this.settings.ankiUrl, this.settings.ankiApiKey);
+		await client.version();
+		await client.ensureDeck(this.settings.ankiDeck);
+		await client.ensureModel();
+
+		// 1) Anki 里已有的笔记:先按卡片里记的 id 批量确认,失效的再按 key 找
+		const remote = new Map<string, { id: string; hash?: string }>();
+		const known = todo.filter((e) => e.meta.anki?.id);
+		const alive = await client.existingIds(known.map((e) => e.meta.anki?.id ?? ""));
+		for (const e of known) {
+			const id = e.meta.anki?.id ?? "";
+			if (alive.has(id)) remote.set(e.word.toLowerCase(), { id, hash: e.meta.anki?.hash });
+		}
+		for (const e of todo) {
+			if (remote.has(e.word.toLowerCase())) continue;
+			const id = await client.findByKey(ankiKey(e.word));
+			if (id) remote.set(e.word.toLowerCase(), { id });
+		}
+
+		// 2) 计划 + 执行
+		const plan = planSync(todo, this.app.vault.getName(), (e) => remote.get(e.word.toLowerCase()) ?? null);
+		const at = new Date().toISOString();
+		const done = new Map<string, VocabAnki>();
+		let added = 0;
+		let updated = 0;
+		let duplicates = 0;
+		const errors: string[] = [];
+		for (const op of plan.ops) {
+			try {
+				let id: string;
+				if (op.kind === "add") {
+					id = await client.addNote(op.note, this.settings.ankiDeck);
+					added++;
+				} else {
+					id = op.id ?? "";
+					await client.updateNote(id, op.note);
+					updated++;
+				}
+				done.set(op.entry.word.toLowerCase(), { id, key: op.note.key, hash: op.note.hash, at });
+			} catch (e) {
+				const msg = e instanceof Error ? e.message : String(e);
+				if (isDuplicateError(msg)) duplicates++;
+				else errors.push(`${op.entry.word}:${msg}`);
+			}
+		}
+
+		// 3) 把 Anki 笔记 id / 内容哈希写回卡片元信息
+		if (done.size > 0) {
+			await this.mutateVocabCanvas((doc) => {
+				let next = doc;
+				for (const e of entriesFromDoc(doc)) {
+					const anki = done.get(e.word.toLowerCase());
+					if (!anki) continue;
+					next = setCardText(next, e.word, cardTextWithMeta(e, withAnki(e.meta, anki))).doc;
+				}
+				return { doc: next, result: null };
+			});
+		}
+
+		const parts = [`新增 ${added}`, `更新 ${updated}`, `未变 ${plan.unchanged}`];
+		if (duplicates > 0) parts.push(`Anki 里已有同名卡片,跳过 ${duplicates}`);
+		if (errors.length > 0) parts.push(`失败 ${errors.length}`);
+		new Notice(
+			`ReadLens:已同步到 Anki(${todo.length} 个词):${parts.join(",")}` +
+				(errors.length > 0 ? `\n${errors.slice(0, 3).join("\n")}` : ""),
+			errors.length > 0 ? 15000 : 6000
+		);
+	}
 
 	/** 生词本 Canvas 路径。 */
 	vocabCanvasPath(): string {
