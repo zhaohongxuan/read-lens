@@ -27,7 +27,7 @@ import {
 } from "./settings";
 import { readSelection, type SelectionInfo } from "./selection";
 import { TriggerIcon } from "./trigger-icon";
-import { Popover, type PopoverContent, type VocabItem } from "./popover";
+import { Popover, ALL_LABEL_IDS, type PopoverContent, type VocabItem } from "./popover";
 import { LLMClient, LLMError } from "./llm";
 import { buildSystemPrompt, buildUserPrompt, parseAnalysis } from "./prompt";
 import { Dictionary, addCoreRows, type DictEntry, type ShardData } from "./dict";
@@ -235,6 +235,7 @@ export default class ReadLensPlugin extends Plugin {
 		this.popover = new Popover({
 			sectionOrder: () => this.settings.sectionOrder,
 			maxVocab: () => this.settings.maxVocab ?? 5,
+			shownLabels: () => this.settings.shownLabels,
 			onClose: () => this.pronouncer?.stop(),
 			callbacks: () => ({
 				onAddWord: async (item) => {
@@ -1997,6 +1998,14 @@ export default class ReadLensPlugin extends Plugin {
 		const accent: Accent = this.settings.accent;
 		if (accent !== "us" && accent !== "uk") {
 			this.settings.accent = DEFAULT_SETTINGS.accent;
+		}
+		// 显示的词汇标签:只保留认识的 id(旧版本没有这个字段时用默认全选)
+		const shown: unknown = this.settings.shownLabels;
+		if (!Array.isArray(shown)) {
+			this.settings.shownLabels = DEFAULT_SETTINGS.shownLabels.slice();
+		} else {
+			const set = new Set(shown.filter((x): x is string => typeof x === "string"));
+			this.settings.shownLabels = ALL_LABEL_IDS.filter((id) => set.has(id));
 		}
 		// 默认生词本名改成了 Vocabulary.canvas:没存过路径、但旧默认文件还在的用户,继续用旧文件
 		if (!loaded?.canvasPath) {

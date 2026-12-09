@@ -236,7 +236,7 @@ export class ReadLensView extends ItemView {
 			createSpeakButton(top, w.word, (word) => this.plugin.speakWord(word));
 		}
 		if (w.pos) top.createSpan({ cls: "read-lens-tag", text: w.pos });
-		for (const t of tagDisplay(w)) {
+		for (const t of tagDisplay(w, this.plugin.settings.shownLabels)) {
 			const cls = t.level ? `read-lens-level read-lens-level--${t.level}` : "read-lens-exam";
 			top.createSpan({ cls, text: t.text });
 		}

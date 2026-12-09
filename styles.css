@@ -254,19 +254,25 @@
 	cursor: default;
 }
 
-/* 朗读按钮(喇叭):无底色,悬停强调;点击到出声之间显示「加载中」 */
-.read-lens-word__speak.read-lens-iconbtn {
+/* 朗读按钮(喇叭):无底色无描边,悬停强调;点击到出声之间显示「加载中」 */
+button.read-lens-word__speak.read-lens-iconbtn {
 	background: transparent;
+	/* Obsidian 的 button:not(.clickable-icon) 特异性更高,会盖掉 .read-lens-iconbtn 的 box-shadow:none,
+	   留下 1px 内阴影描边;这里用「标签 + 两个类」压过它 */
+	box-shadow: none;
 	color: var(--text-muted);
 	min-width: 1.5em;
 	height: 1.4em;
 	padding: 0 0.2em;
+	/* 行是基线对齐:按钮底边压在文字基线上,图标中心会比字母的视觉中心高几个像素。
+	   整体下移 0.3em 对齐大写字母中线;用 transform 不占布局空间,行高不变 */
+	transform: translateY(0.3em);
 }
-.read-lens-word__speak.read-lens-iconbtn:hover {
+button.read-lens-word__speak.read-lens-iconbtn:hover {
 	background: var(--background-modifier-hover);
 	color: var(--text-accent);
 }
-.read-lens-word__speak.read-lens-iconbtn.is-loading {
+button.read-lens-word__speak.read-lens-iconbtn.is-loading {
 	color: var(--text-accent);
 	opacity: 0.55;
 	cursor: progress;

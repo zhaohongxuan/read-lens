@@ -132,6 +132,7 @@ After enabling: **Settings → ReadLens**
 | Vocabulary notebook | Canvas, default `Vocabulary.canvas`; rename or link another Canvas in settings. Known words live in the same Canvas with the "mastered" status |
 | Word pronunciation | Recorded audio (fetched on click, cached locally) / system voice only (offline) / off |
 | Accent | US / UK |
+| Vocabulary labels | Which labels to show on word cards (multi-select): CET4 / CET6 / IELTS / TOEFL / GRE / difficulty level (fallback when a word has no exam tag); turn all off to hide labels |
 
 ---
 

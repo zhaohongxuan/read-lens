@@ -78,17 +78,36 @@ export const ALL_EXAM_TAGS: ReadonlySet<string> = new Set([
 ]);
 
 /** 把原始 tag 串(如 "zk gk cet4 ky")转成要显示的考试标签,固定顺序、去重。 */
-export function examLabels(tag: string | undefined): string[] {
+export function examLabels(tag: string | undefined, enabled?: readonly string[]): string[] {
 	const have = new Set((tag || "").toLowerCase().split(/\s+/).filter(Boolean));
 	return Object.keys(TAG_LABELS)
-		.filter((k) => have.has(k))
+		.filter((k) => have.has(k) && (!enabled || enabled.includes(k)))
 		.map((k) => TAG_LABELS[k]);
 }
 
-/** 把词的原始 tag 转成显示用的标签数组;没有考试标签时用难度等级兜底。 */
-export function tagDisplay(w: { tag?: string; level?: number }): { text: string; level?: number }[] {
-	const out: { text: string; level?: number }[] = examLabels(w.tag).map((text) => ({ text }));
-	if (out.length === 0 && w.level) {
+/**
+ * 设置页里可选的标签:五个考试标签 + 难度等级兜底。
+ * id 存进 `settings.shownLabels`(可多选);不传 enabled 时视为全选。
+ */
+export const LABEL_OPTIONS: { id: string; label: string }[] = [
+	...Object.entries(TAG_LABELS).map(([id, label]) => ({ id, label })),
+	{ id: "level", label: "难度等级(没有考试标签时)" },
+];
+
+/** 全部可选标签的 id(默认全选)。 */
+export const ALL_LABEL_IDS: string[] = LABEL_OPTIONS.map((o) => o.id);
+
+/**
+ * 把词的原始 tag 转成显示用的标签数组;没有考试标签时用难度等级兜底。
+ * `enabled` 是设置里勾选的标签 id;关掉「难度等级」后兜底标签也不显示。
+ */
+export function tagDisplay(
+	w: { tag?: string; level?: number },
+	enabled?: readonly string[]
+): { text: string; level?: number }[] {
+	const out: { text: string; level?: number }[] = examLabels(w.tag, enabled).map((text) => ({ text }));
+	const levelOn = !enabled || enabled.includes("level");
+	if (out.length === 0 && w.level && levelOn) {
 		out.push({ text: LEVEL_LABELS[w.level] ?? `L${w.level}`, level: w.level });
 	}
 	return out;
@@ -133,6 +152,8 @@ export class Popover {
 			callbacks: () => PopoverCallbacks;
 			/** 重点词默认展示数量。 */
 			maxVocab?: () => number;
+			/** 设置里勾选要显示的词汇标签 id(不传 = 全显示)。 */
+			shownLabels?: () => string[];
 			onClose?: () => void;
 		}
 	) {}
@@ -291,7 +312,7 @@ export class Popover {
 			top.createSpan({ cls: "read-lens-tag", text: w.pos });
 		}
 		// 考试标签(高考/四级/雅思…),没有则用难度等级兜底
-		for (const t of tagDisplay(w)) {
+		for (const t of tagDisplay(w, this.opts.shownLabels?.())) {
 			const cls = t.level ? `read-lens-level read-lens-level--${t.level}` : "read-lens-exam";
 			top.createSpan({ cls, text: t.text });
 		}

@@ -11,6 +11,7 @@ import {
 	type SettingDefinitionRender,
 } from "obsidian";
 import type ReadLensPlugin from "./main";
+import { ALL_LABEL_IDS, LABEL_OPTIONS } from "./popover";
 
 /** 选区去抖:拖选停顿多久后才响应(ms)。 */
 export const SELECTION_SETTLE_MS = 350;
@@ -95,6 +96,12 @@ export interface ReadLensSettings {
 	/** 发音口音。 */
 	accent: "us" | "uk";
 
+	/**
+	 * 单词卡片上显示哪些词汇标签(可多选,存 LABEL_OPTIONS 里的 id):
+	 * cet4 / cet6 / ielts / toefl / gre 五个考试标签 + level(没有考试标签时的难度兜底)。
+	 */
+	shownLabels: string[];
+
 	// --- 浮卡小节顺序 / 显隐 ---
 	sectionOrder: string[];
 }
@@ -127,6 +134,8 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 
 	pronunciation: "online",
 	accent: "us",
+
+	shownLabels: ALL_LABEL_IDS.slice(),
 
 	sectionOrder: ["translation", "structure", "vocab"],
 };
@@ -257,6 +266,26 @@ export class ReadLensSettingTab extends PluginSettingTab {
 				});
 			})
 		);
+
+		row("显示的词汇标签", "单词卡片上显示哪些标签(可多选);全部关闭则不显示标签。", () => undefined);
+		for (const opt of LABEL_OPTIONS) {
+			row(
+				opt.label,
+				"",
+				(s) =>
+					s.addToggle((t) =>
+						t.setValue(st.shownLabels.includes(opt.id)).onChange(async (v) => {
+							const set = new Set(st.shownLabels);
+							if (v) set.add(opt.id);
+							else set.delete(opt.id);
+							// 按固定顺序存,data.json 里 diff 稳定
+							st.shownLabels = ALL_LABEL_IDS.filter((id) => set.has(id));
+							await save();
+						})
+					),
+				"read-lens-setting--sub"
+			);
+		}
 
 		// ------------------------------------------------ 发音
 		heading("发音");

@@ -261,6 +261,12 @@ docs/                screenshots(README 用)、social(分享图)
   (非 200),断网不记(下次还能重试);失败一律静默退回系统语音,UI 不出错误态。
 - **喇叭按钮必须 `stopPropagation`**:精读卡片整体有点击行为(固定/取消固定),冒泡会被当成点了卡片。
   `speak` 要在点击的同步执行期间调用(音频播放要求用户手势),不能用 `Promise.resolve().then(...)` 推迟。
+- **喇叭图标与文字对齐**:单词行是 `align-items: baseline`,按钮底边被压在文字基线上,图标中心会比
+  字母的视觉中心高几个像素 —— 用 `transform: translateY(0.3em)` 整体下移(`transform` 不占布局,
+  行高不变)。Obsidian 的 `button:not(.clickable-icon)` 特异性高于 `.read-lens-iconbtn`,它的
+  1px 内阴影描边要用 `button.read-lens-word__speak.read-lens-iconbtn` 才压得住。
+- **显示哪些词汇标签**由 `settings.shownLabels` 控制(存 `LABEL_OPTIONS` 的 id,默认全选);
+  `examLabels(tag, enabled)` / `tagDisplay(w, enabled)` 第二个参数不传 = 全选,视图层都要传设置进去。
 
 ## Lint(提交社区插件前必须 0 error)
 

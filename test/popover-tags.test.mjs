@@ -41,3 +41,31 @@ test("a word with only hidden tags falls back to the level label", { skip: !P },
 test("tagDisplay ignores unknown tags", { skip: !P }, () => {
 	assert.deepEqual(P.tagDisplay({ tag: "unknown" }), []);
 });
+
+test("examLabels only shows the labels enabled in settings", { skip: !P }, () => {
+	// 不传第二个参数 = 全选(旧行为)
+	assert.deepEqual(P.examLabels("cet4 cet6 toefl"), ["CET4", "CET6", "TOEFL"]);
+	assert.deepEqual(P.examLabels("cet4 cet6 toefl", ["cet6", "toefl"]), ["CET6", "TOEFL"]);
+	assert.deepEqual(P.examLabels("cet4 cet6", ["gre"]), []);
+	assert.deepEqual(P.examLabels("cet4 cet6", []), [], "全不选 = 不显示考试标签");
+	// 顺序固定,不跟设置里的勾选顺序走
+	assert.deepEqual(P.examLabels("gre cet4 ielts", ["gre", "cet4", "ielts"]), ["CET4", "IELTS", "GRE"]);
+});
+
+test("tagDisplay: the level fallback respects the level toggle", { skip: !P }, () => {
+	assert.deepEqual(P.tagDisplay({ tag: "zk", level: 2 }), [{ text: "高考", level: 2 }]);
+	assert.deepEqual(P.tagDisplay({ tag: "zk", level: 2 }, ["level"]), [{ text: "高考", level: 2 }]);
+	assert.deepEqual(P.tagDisplay({ tag: "zk", level: 2 }, ["cet4"]), [], "关掉难度等级后不再兜底");
+	// 有考试标签时不用难度兜底,即使难度等级开着
+	assert.deepEqual(P.tagDisplay({ tag: "cet4", level: 2 }, ["cet4", "level"]), [{ text: "CET4" }]);
+	// 只开难度等级:考试标签不显示,退回难度
+	assert.deepEqual(P.tagDisplay({ tag: "cet4", level: 3 }, ["level"]), [{ text: "四六级", level: 3 }]);
+});
+
+test("LABEL_OPTIONS covers the five exam labels plus the level fallback", { skip: !P }, () => {
+	assert.deepEqual(P.ALL_LABEL_IDS, ["cet4", "cet6", "ielts", "toefl", "gre", "level"]);
+	assert.deepEqual(
+		P.LABEL_OPTIONS.map((o) => o.label),
+		["CET4", "CET6", "IELTS", "TOEFL", "GRE", "难度等级(没有考试标签时)"]
+	);
+});

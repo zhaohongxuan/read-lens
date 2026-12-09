@@ -262,11 +262,19 @@ export class VocabView extends ItemView {
 		el.createSpan({ text: String(rank) });
 	}
 
-	/** 考试标签 = 词典里的(为准) + 卡片文本里残留的,去重后按固定顺序。 */
+	/** 考试标签 = 词典里的(为准) + 卡片文本里残留的,去重后按固定顺序;只留设置里勾选的。 */
 	private mergedExams(e: VocabEntry, fromCard: string[]): string[] {
 		const set = new Set<string>([...examLabels(this.dictTags.get(e.word.toLowerCase())), ...fromCard]);
 		const order = Object.values(TAG_LABELS);
-		return Array.from(set).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+		const shown = this.plugin.settings.shownLabels;
+		const allowed = new Set(
+			Object.keys(TAG_LABELS)
+				.filter((k) => shown.includes(k))
+				.map((k) => TAG_LABELS[k])
+		);
+		return Array.from(set)
+			.filter((l) => allowed.has(l))
+			.sort((a, b) => order.indexOf(a) - order.indexOf(b));
 	}
 
 	/** 给当前页的词补词频名次(查不到留空)。 */
