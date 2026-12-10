@@ -552,12 +552,14 @@ button.read-lens-library__filter {
 	pointer-events: none;
 }
 
-/* 连线 */
+/* 连线
+   非激活态一律很淡:连线会从高亮右缘横穿正文到右栏,画重了会干扰阅读。
+   只有悬停 / 选中(两侧任一边)时才加深、变粗。 */
 .read-lens-article__line {
 	fill: none;
 	stroke: var(--text-faint);
 	stroke-width: 1.2;
-	opacity: 0.55;
+	opacity: 0.32;
 	transition: stroke 0.12s ease, opacity 0.12s ease, stroke-width 0.12s ease;
 }
 .read-lens-article__line--vocab {
@@ -1134,17 +1136,17 @@ body.theme-dark .read-lens-article--hl-dashed .read-lens-al-hl--strong {
 /* ================= 难点(句子):卡片与连线用黄色,与左栏荧光黄高亮呼应 ================= */
 .read-lens-article__line--difficult {
 	stroke: #f08c00;
-	opacity: 0.65;
+	opacity: 0.22;
 }
 .read-lens-article__line--difficult.is-active {
 	stroke: #ffd43b;
 	stroke-width: 2;
 	opacity: 1;
 }
-/* 手动添加的句子:连线用强调色 */
+/* 手动添加的句子:连线用强调色,同样压淡(它也是难点卡片) */
 .read-lens-article__line--manual {
 	stroke: var(--interactive-accent);
-	opacity: 0.7;
+	opacity: 0.22;
 }
 .read-lens-article__line--manual.is-active {
 	stroke: var(--interactive-accent);
@@ -1309,7 +1311,7 @@ body.theme-dark .read-lens-al-card--difficult .read-lens-al-card__badge {
 .read-lens-article__line--child {
 	stroke: #f08c00;
 	stroke-dasharray: 2 3;
-	opacity: 0.55;
+	opacity: 0.3;
 }
 .read-lens-article__line--child.is-active {
 	stroke: #ffd43b;
