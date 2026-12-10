@@ -1,189 +1,7 @@
 /* ReadLens —— 视觉参考 wordfolio-obsidian:紧凑 em 尺寸、主题变量、细边框、柔和阴影。
-   自适应明暗主题,不写死颜色。含图标标签 chip / 角标 / 词性 tag。 */
+   自适应明暗主题,不写死颜色。 */
 
-/* ---------------- 选区旁小「分析」图标 ---------------- */
-.read-lens-trigger {
-	position: fixed;
-	z-index: var(--layer-tooltip, 60);
-	display: none;
-	align-items: center;
-	justify-content: center;
-	width: 1.9em;
-	height: 1.9em;
-	padding: 0;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-s);
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-	box-shadow: var(--shadow-s);
-	cursor: pointer;
-	opacity: 0;
-	transform: scale(0.9);
-	transition: opacity 0.12s ease, transform 0.12s ease;
-}
-.read-lens-trigger--visible {
-	display: inline-flex;
-	opacity: 1;
-	transform: scale(1);
-}
-.read-lens-trigger:hover {
-	filter: brightness(1.08);
-}
-
-/* ---------------- 浮卡 ---------------- */
-.read-lens-popover {
-	position: fixed;
-	z-index: var(--layer-tooltip, 60);
-	width: min(52em, calc(100vw - 24px));
-	min-width: 320px;
-	resize: none;
-	max-height: 80vh;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	padding: 1em 1.2em;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-l, var(--radius-m));
-	background: var(--background-secondary);
-	box-shadow: var(--shadow-l, var(--shadow-s));
-	font-size: var(--font-ui-medium, 15px);
-	line-height: 1.6;
-	color: var(--text-normal);
-}
-
-/* 头部 */
-.read-lens-popover__head {
-	display: flex;
-	align-items: center;
-	gap: 0.5em;
-	margin-bottom: 0.55em;
-}
-.read-lens-popover__brand {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.4em;
-	font-size: 0.74em;
-	font-weight: 700;
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
-	color: var(--text-faint);
-}
-.read-lens-popover__dot {
-	width: 0.55em;
-	height: 0.55em;
-	border-radius: 50%;
-	background: var(--interactive-accent);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--interactive-accent) 20%, transparent);
-}
-.read-lens-popover__close {
-	margin-left: auto;
-}
-
-/* 原句卡 */
-.read-lens-quote {
-	position: relative;
-	margin: 0 0 0.7em;
-	padding: 0.55em 0.75em;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-s);
-	background: var(--background-primary);
-	font-style: normal;
-	color: var(--text-normal);
-	user-select: text;
-	display: flex;
-	flex-direction: column;
-	gap: 0.2em;
-}
-
-/* 原句里的重点词高亮 */
-.read-lens-quote__hl {
-	background: color-mix(in srgb, var(--interactive-accent) 26%, transparent);
-	color: var(--text-normal);
-	border-bottom: 2px solid color-mix(in srgb, var(--interactive-accent) 75%, transparent);
-	border-radius: 2px;
-	padding: 0 2px;
-}
-.read-lens-quote__badge {
-	align-self: flex-start;
-	font-size: 0.7em;
-	font-style: normal;
-	font-weight: 600;
-	letter-spacing: 0.04em;
-	padding: 0.1em 0.5em;
-	border-radius: 999px;
-	background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
-	color: var(--text-accent);
-}
-.read-lens-quote__text {
-	word-break: break-word;
-}
-
-/* 通用小节 */
-.read-lens-section {
-	margin-bottom: 0.65em;
-}
-.read-lens-section__title {
-	margin-bottom: 0.3em;
-}
-
-/* 图标标签 chip */
-.read-lens-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.35em;
-	padding: 0.1em 0.55em 0.1em 0.4em;
-	border-radius: 999px;
-	background: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary));
-	color: var(--text-accent);
-	font-size: 0.78em;
-	font-weight: 600;
-	letter-spacing: 0.02em;
-}
-.read-lens-chip__icon {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-}
-.read-lens-chip__icon svg {
-	display: block;
-}
-.read-lens-chip__label {
-	line-height: 1;
-}
-
-/* 正文 */
-.read-lens-section__body {
-	color: var(--text-normal);
-	white-space: pre-wrap;
-	word-break: break-word;
-	user-select: text;
-	padding-left: 0.15em;
-}
-.read-lens-section__body--pending {
-	color: var(--text-faint);
-	padding-left: 0.15em;
-}
-
-/* 词条行 */
-.read-lens-vocab {
-	display: flex;
-	flex-direction: column;
-	gap: 0.35em;
-}
-.read-lens-word {
-	padding: 0.35em 0.5em;
-	border-radius: var(--radius-s);
-	background: var(--background-primary);
-	transition: background 0.1s ease;
-}
-.read-lens-word:hover {
-	background: var(--background-modifier-hover);
-}
-.read-lens-word__top {
-	display: flex;
-	align-items: baseline;
-	gap: 0.45em;
-	flex-wrap: wrap;
-}
+/* 单词行:词形 + 音标(精读 / 生词本卡片共用) */
 .read-lens-word__text {
 	font-weight: 700;
 	font-size: 1.05em;
@@ -194,29 +12,7 @@
 	font-family: var(--font-monospace);
 	font-size: 0.88em;
 }
-.read-lens-word__def {
-	margin-top: 0.15em;
-	color: var(--text-muted);
-	font-size: 0.94em;
-	line-height: 1.45;
-	user-select: text;
-}
-.read-lens-word__add {
-	margin-left: auto;
-}
-
-/* 词性 / 小标签 tag */
-.read-lens-tag {
-	font-size: 0.72em;
-	font-weight: 600;
-	letter-spacing: 0.03em;
-	padding: 0.05em 0.42em;
-	border-radius: var(--radius-s);
-	background: var(--background-modifier-border);
-	color: var(--text-muted);
-}
-
-/* 图标按钮(关闭 / [+]) */
+/* 图标按钮(卡片上的小操作:加生词本 / 已掌握 / 删除 / 喇叭等) */
 .read-lens-iconbtn {
 	box-sizing: border-box;
 	display: inline-flex;
@@ -237,23 +33,6 @@
 	width: 13px;
 	height: 13px;
 }
-.read-lens-popover__close.read-lens-iconbtn {
-	background: var(--background-modifier-border);
-	color: var(--text-muted);
-}
-.read-lens-popover__close.read-lens-iconbtn:hover {
-	color: var(--text-normal);
-}
-.read-lens-word__add.read-lens-iconbtn {
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-}
-.read-lens-word__add.read-lens-iconbtn.is-added {
-	background: var(--color-green, #2f9e44);
-	color: #fff;
-	cursor: default;
-}
-
 /* 朗读按钮(喇叭):无底色无描边,悬停强调;点击到出声之间显示「加载中」 */
 button.read-lens-word__speak.read-lens-iconbtn {
 	background: transparent;
@@ -278,15 +57,6 @@ button.read-lens-word__speak.read-lens-iconbtn.is-loading {
 	cursor: progress;
 }
 
-/* 底部动作条 */
-.read-lens-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.4em;
-	margin-top: 0.7em;
-	padding-top: 0.65em;
-	border-top: 1px solid var(--background-modifier-border);
-}
 .read-lens-btn {
 	box-sizing: border-box;
 	display: inline-flex;
@@ -326,23 +96,6 @@ button.read-lens-btn,
 button.read-lens-vb__chip,
 button.read-lens-library__filter {
 	box-shadow: none;
-}
-
-/* 未配置 LLM 提示 */
-.read-lens-hint {
-	margin-top: 0.5em;
-	padding: 0.55em 0.75em;
-	border-radius: var(--radius-s);
-	background: var(--background-primary);
-	color: var(--text-muted);
-	font-size: 0.88em;
-	border: 1px dashed var(--background-modifier-border);
-}
-
-/* 设置页:「显示的小节」下的子开关缩进,与上一行形成层级 */
-.read-lens-setting--sub {
-	padding-left: 1.5em;
-	border-top: none;
 }
 
 /* 设置页:下拉多选(显示的词汇标签)——按钮像下拉框,浮层里是复选框 */
@@ -392,63 +145,6 @@ button.read-lens-library__filter {
 	margin: 0;
 }
 
-/* 拖动柄:头部空白区可拖 */
-.read-lens-drag-handle {
-	cursor: grab;
-	user-select: none;
-}
-.read-lens-drag-handle:active {
-	cursor: grabbing;
-}
-
-/* 右下角缩放手柄 */
-.read-lens-resize-handle {
-	position: absolute;
-	right: 2px;
-	bottom: 2px;
-	width: 14px;
-	height: 14px;
-	cursor: nwse-resize;
-	opacity: 0.45;
-	background-image: linear-gradient(135deg, transparent 45%, var(--text-faint) 45%, var(--text-faint) 55%, transparent 55%);
-	background-size: 6px 6px;
-	background-repeat: no-repeat;
-	background-position: bottom right;
-}
-.read-lens-resize-handle:hover {
-	opacity: 0.8;
-}
-
-/* 难度标签 */
-.read-lens-level {
-	font-size: 0.7em;
-	font-weight: 600;
-	letter-spacing: 0.02em;
-	padding: 0.05em 0.42em;
-	border-radius: 999px;
-	color: #fff;
-	background: var(--text-faint);
-}
-.read-lens-level--1 { background: #38a169; }
-.read-lens-level--2 { background: #3182ce; }
-.read-lens-level--3 { background: #805ad5; }
-.read-lens-level--4 { background: #dd6b20; }
-.read-lens-level--5 { background: #c53030; }
-
-/* 展开/收起按钮 */
-.read-lens-vocab-toggle {
-	margin-top: 0.3em;
-	padding: 0.25em 0.5em;
-	font-size: 0.85em;
-	color: var(--text-accent);
-	cursor: pointer;
-	border-radius: var(--radius-s);
-	user-select: none;
-}
-.read-lens-vocab-toggle:hover {
-	background: var(--background-modifier-hover);
-}
-
 /* 考试标签(高考/四级/雅思/GRE…) */
 .read-lens-exam {
 	font-size: 0.7em;
@@ -461,33 +157,7 @@ button.read-lens-library__filter {
 	border: 1px solid color-mix(in srgb, var(--interactive-accent) 28%, transparent);
 }
 
-/* ---------------- 侧边栏视图 ---------------- */
-.read-lens-sidebar {
-	padding: 0.6em 0.8em;
-	font-size: var(--font-ui-small);
-	line-height: 1.55;
-}
-.read-lens-sidebar__head {
-	display: flex;
-	align-items: center;
-	gap: 0.5em;
-	margin-bottom: 0.6em;
-}
-.read-lens-sidebar__title {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.4em;
-	font-weight: 700;
-	color: var(--text-muted);
-	font-size: 0.9em;
-}
-.read-lens-sidebar__head .read-lens-btn {
-	margin-left: auto;
-}
-.read-lens-sidebar__body {
-	display: block;
-}
-.read-lens-sidebar__empty {
+.read-lens-article__empty {
 	color: var(--text-faint);
 	text-align: center;
 	padding: 2em 0.5em;
@@ -1472,13 +1142,6 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 .read-lens-hidden {
 	display: none !important;
 }
-.read-lens-popover--measuring {
-	visibility: hidden;
-}
-.read-lens-popover--resized {
-	max-height: none;
-}
-
 /* ================= 动态定位/尺寸:通过 CSS 自定义属性驱动 =================
    组件用 setCssProps({ "--read-lens-xxx": ... }) 写入计算值,
    这里把它们落到真实样式上(遵循 obsidianmd/no-static-styles-assignment)。 */
@@ -1499,18 +1162,6 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 		var(--read-lens-cover-from, #667eea),
 		var(--read-lens-cover-to, #764ba2)
 	);
-}
-
-/* 浮卡拖动 */
-.read-lens-popover {
-	left: var(--read-lens-left, unset);
-	top: var(--read-lens-top, unset);
-}
-
-/* 选区旁小图标 */
-.read-lens-trigger {
-	left: var(--read-lens-left, 0);
-	top: var(--read-lens-top, 0);
 }
 
 /* ================= 生词本(表格视图) ================= */
@@ -1851,8 +1502,8 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 
 /* ================= 词汇水平面板 =================
    注意:类名前缀用 read-lens-vl,**不能**用 read-lens-level ——
-   那是浮卡/侧边栏里「难度标签」的类名(0.7em 白字灰底圆角),
-   撞名会把整个面板变成一个巨大的灰色药丸(踩过)。
+   那是以前浮卡/侧边栏里「难度标签」的类名(0.7em 白字灰底圆角),
+   撞名会把整个面板变成一个巨大的灰色药丸(踩过;该类已随浮卡移除)。
    字号跟随 Obsidian 界面(--font-ui-small / --font-ui-smaller),不自己放大。 */
 /* 尺寸用 px / vw,不用 em:面板字号是界面小字号,用 em 会把整个弹窗算小(踩过) */
 .read-lens-vl__modal {

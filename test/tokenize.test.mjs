@@ -4,39 +4,30 @@ import { loadModule } from "./helper.mjs";
 
 const T = await loadModule("tokenize.ts");
 
-test("tokenize extracts latin words lowercased", () => {
-	assert.deepEqual(T.tokenize("The Quick, brown-fox!"), ["the", "quick", "brown-fox"]);
+test("contentWords keeps content words, lowercased and de-duplicated in order", () => {
+	assert.deepEqual(
+		T.contentWords("The economic historian explains the productivity paradox."),
+		["economic", "historian", "explains", "productivity", "paradox"]
+	);
 });
 
-test("pickKeyWords drops stopwords and short words", () => {
-	const words = T.pickKeyWords("The economic historian explains the productivity paradox.", 10);
+test("contentWords drops stopwords and short words", () => {
+	const words = T.contentWords("The cat is on the mat with a very big dog");
 	assert.ok(!words.includes("the"), "stopword 'the' should be removed");
+	assert.ok(!words.includes("cat"), "3-letter word should be removed");
 	for (const w of words) assert.ok(w.length >= 4, `${w} too short`);
 });
 
-test("pickKeyWords skips contractions and possessives", () => {
-	const words = T.pickKeyWords("It wasn't Paul's rigorous rigorous approach.", 10);
+test("contentWords skips contractions and possessives", () => {
+	const words = T.contentWords("It wasn't Paul's rigorous approach.");
 	assert.ok(!words.includes("wasn't"));
 	assert.ok(!words.includes("paul's"));
-	assert.ok(words.includes("rigorous"));
+	assert.deepEqual(words, ["rigorous", "approach"]);
 });
 
-test("pickKeyWords ranks longer / repeated content words higher", () => {
-	const words = T.pickKeyWords("productivity productivity manifest discrepancy a an the", 3);
-	// productivity 出现两次,应排第一
-	assert.equal(words[0], "productivity");
-});
-
-test("pickKeyWords respects limit", () => {
-	const words = T.pickKeyWords("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda", 4);
-	assert.equal(words.length, 4);
-});
-
-test("mergeTerms puts LLM terms first, de-dups case-insensitively", () => {
-	const merged = T.mergeTerms(["Rigorous", "unnerve"], ["rigorous", "machine", "factories"]);
-	assert.deepEqual(merged, ["rigorous", "unnerve", "machine", "factories"]);
-});
-
-test("mergeTerms handles undefined llm terms", () => {
-	assert.deepEqual(T.mergeTerms(undefined, ["a", "b"]), ["a", "b"]);
+test("contentWords returns every candidate (no Top-N truncation)", () => {
+	// 11 个词里只有 eta 不足 4 个字母,其余全部保留
+	const words = T.contentWords("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda");
+	assert.equal(words.length, 10);
+	assert.ok(!words.includes("eta"));
 });

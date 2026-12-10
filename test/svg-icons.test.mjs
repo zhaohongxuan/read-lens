@@ -12,7 +12,7 @@ import { loadModule } from "./helper.mjs";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 let dom;
-let S, T, P;
+let S;
 
 before(async () => {
 	dom = new JSDOM(`<!DOCTYPE html><body></body>`);
@@ -77,8 +77,6 @@ before(async () => {
 	globalThis.createEl = create;
 
 	S = await loadModule("speak-button.ts");
-	T = await loadModule("trigger-icon.ts");
-	P = await loadModule("popover.ts");
 });
 
 after(() => dom?.window.close());
@@ -98,30 +96,3 @@ test("朗读按钮的喇叭图标在 SVG 命名空间", () => {
 	assertRealSvg(host, ".read-lens-word__speak svg", "喇叭");
 });
 
-test("选区旁触发图标的镜片在 SVG 命名空间", () => {
-	const icon = new T.TriggerIcon({ onActivate: () => {} });
-	icon.show({ left: 10, top: 10, right: 60, bottom: 30 });
-	assertRealSvg(document.body, ".read-lens-trigger svg", "触发图标");
-	icon.destroy();
-});
-
-test("浮卡里的小节图标、加生词本图标、喇叭都在 SVG 命名空间", () => {
-	const popover = new P.Popover({
-		sectionOrder: () => ["vocab"],
-		callbacks: () => ({ onSpeak: () => {} }),
-	});
-	popover.open(
-		{ sentence: "The result was unnerved.", rect: { left: 0, top: 0, right: 100, bottom: 20 } },
-		{
-			sentence: "The result was unnerved.",
-			llmAvailable: true,
-			vocab: [{ word: "unnerved", phonetic: "ʌnˈnɜːvd", meaning: "使紧张" }],
-		}
-	);
-	const el = document.querySelector(".read-lens-popover");
-	assert.ok(el, "浮卡应已挂到 body");
-	assertRealSvg(el, ".read-lens-chip__icon svg", "小节图标");
-	assertRealSvg(el, ".read-lens-word__add svg", "加生词本图标");
-	assertRealSvg(el, ".read-lens-word__speak svg", "喇叭");
-	popover.close();
-});

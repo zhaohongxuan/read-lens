@@ -4,8 +4,36 @@
 //   - 精读视图里已经知道词在全文中的区间 -> sentenceAround(plain, start, end)
 //   - 只有词形和来源笔记 -> findSentenceInMarkdown(md, word)(生词本补全用)
 
-import { splitSentences } from "../selection";
 import { normalizeToParagraphs } from "../article/chunk";
+
+/** 常见缩写(句点不该被当成句末)。 */
+const ABBREVIATIONS = [
+	"Mr", "Mrs", "Ms", "Dr", "Prof", "St", "vs", "etc",
+	"e.g", "i.e", "Inc", "Ltd", "Jr", "Sr",
+];
+
+/**
+ * 把一段文本按句切开(简单规则:. ! ? 后接空白,含缩写兜底)。
+ *
+ * 不用 lookbehind(iOS 16.4 以下不支持),也不用控制字符占位:
+ * 改为「先按句末标点切,再把标点接回前一句」。
+ */
+export function splitSentences(text: string): string[] {
+	// 保护缩写:把缩写后的句点临时换成不会参与切分的标记
+	const GUARD = "\u2060"; // word joiner,不可见且不是标点
+	let guarded = text;
+	for (const abbr of ABBREVIATIONS) {
+		guarded = guarded.split(abbr + ".").join(abbr + GUARD);
+	}
+
+	// 在句末标点后插入分隔符,再切分(避免 lookbehind)
+	const marked = guarded.replace(/([.!?])(\s+)/g, "$1\n$2");
+	const parts = marked
+		.split("\n")
+		.map((p) => p.split(GUARD).join(".").trim())
+		.filter(Boolean);
+	return parts;
+}
 
 /** 词形匹配:词本身 + 常见变形(与生词本视图里高亮原句用的规则一致)。 */
 export function wordPattern(word: string): RegExp {

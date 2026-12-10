@@ -55,7 +55,7 @@ import {
 } from "./store";
 import { locateQuote } from "./anchor";
 import { sentenceAround } from "../vocab/context";
-import { examLabels } from "../popover";
+import { examLabels } from "../labels";
 import {
 	buildTextIndex,
 	planWrap,
@@ -852,7 +852,7 @@ export class ArticleView extends ItemView {
 
 	private renderEmpty(): void {
 		this.leftEl.empty();
-		this.leftEl.createDiv({ cls: "read-lens-sidebar__empty" }).setText(
+		this.leftEl.createDiv({ cls: "read-lens-article__empty" }).setText(
 			"用命令「ReadLens:分析整篇文章」打开一篇笔记开始精读。打开后选中句子右键,可单独分析这一句。"
 		);
 	}

@@ -17,7 +17,7 @@ import {
 	type VocabStage,
 } from "./book";
 import { VIEW_TYPE_LIBRARY, VIEW_TYPE_VOCAB } from "../view-types";
-import { ALL_EXAM_TAGS, TAG_LABELS, examLabels } from "../popover";
+import { ALL_EXAM_TAGS, TAG_LABELS, examLabels } from "../labels";
 import { createSpeakButton } from "../speak-button";
 export { VIEW_TYPE_VOCAB };
 
@@ -309,7 +309,7 @@ export class VocabView extends ItemView {
 			this.tableEl.empty();
 			this.tableEl
 				.createDiv({ cls: "read-lens-vb__empty" })
-				.setText("生词本还不存在:先在文章里给某个词点 [+],或在浮卡里加入生词本。");
+				.setText("生词本还不存在:先在文章里给某个词点 [+]。");
 			this.footerEl.empty();
 			return;
 		}

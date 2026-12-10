@@ -126,3 +126,21 @@ test("pickSourceForWord picks the article with most hits and returns a sentence 
 	assert.ok(r.sentence.includes("agent"));
 	assert.equal(X.pickSourceForWord(arts, "zebra"), null);
 });
+
+// ---------------------------------------------------------------- splitSentences
+
+test("splitSentences splits on . ! ? followed by whitespace", () => {
+	assert.deepEqual(X.splitSentences("One. Two! Three? Four"), ["One.", "Two!", "Three?", "Four"]);
+	assert.deepEqual(X.splitSentences(""), []);
+});
+
+test("splitSentences keeps abbreviations intact", () => {
+	assert.deepEqual(X.splitSentences("Dr. Smith said so. Then e.g. this."), [
+		"Dr. Smith said so.",
+		"Then e.g. this.",
+	]);
+});
+
+test("splitSentences does not split decimals or mid-word dots", () => {
+	assert.deepEqual(X.splitSentences("It costs 3.5 dollars today."), ["It costs 3.5 dollars today."]);
+});
