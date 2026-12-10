@@ -1,9 +1,8 @@
 // ReadLens —— 插件入口。
-// 选中 → 浮出小「分析」图标 → 弹出浮卡:语境解读/结构/语法(LLM) + 重点词汇(本地 ECDICT) + 翻译。
+// 整篇精读(双栏:左栏原文 + 高亮,右栏讲解卡片)+ 阅读库 Gallery + 生词本(Canvas)。
 
 import {
 	Plugin,
-	Menu,
 	Notice,
 	Platform,
 	TFile,
@@ -18,23 +17,15 @@ import {
 	ReadLensSettings,
 	DEFAULT_SETTINGS,
 	ReadLensSettingTab,
-	SELECTION_SETTLE_MS,
-	CONTEXT_SENTENCES_BEFORE,
-	CONTEXT_SENTENCES_AFTER,
 	ARTICLE_CHUNK_WORDS,
 	FALLBACK_MIN_LEVEL,
 	REMOVED_SETTING_KEYS,
 } from "./settings";
-import { readSelection, type SelectionInfo } from "./selection";
-import { TriggerIcon } from "./trigger-icon";
-import { Popover, ALL_LABEL_IDS, type PopoverContent, type VocabItem } from "./popover";
+import { ALL_LABEL_IDS } from "./labels";
 import { LLMClient, LLMError } from "./llm";
-import { buildSystemPrompt, buildUserPrompt, parseAnalysis } from "./prompt";
 import { Dictionary, addCoreRows, type DictEntry, type ShardData } from "./dict";
 import { Pronouncer } from "./audio";
 import type { Accent, PronunciationMode } from "./pronounce";
-import { pickKeyWords, mergeTerms } from "./tokenize";
-import { ReadLensView, VIEW_TYPE_READLENS } from "./view";
 import { ArticleView, VIEW_TYPE_ARTICLE } from "./article/view";
 import {
 	ensureDict,
@@ -120,21 +111,18 @@ import {
 /** 旧版「已掌握词汇」Canvas 的默认路径(只用于一次性迁移)。 */
 const LEGACY_MASTERED_PATH = "已掌握词汇.canvas";
 
+/**
+ * MVP 时期的「选中一句 → 侧边栏分析」视图类型(已移除,不再注册)。
+ * 留着这个字面量只是为了在启动时把工作区里遗留的旧标签页关掉。
+ */
+const LEGACY_SIDEBAR_VIEW_TYPE = "read-lens-sidebar";
+
 export default class ReadLensPlugin extends Plugin {
 	settings!: ReadLensSettings;
 
-	private icon!: TriggerIcon;
-	private popover!: Popover;
 	private llm!: LLMClient;
 	private dict!: Dictionary;
 	private pronouncer!: Pronouncer;
-	private settleTimer: number | null = null;
-	/** 分析结果缓存:同句同上下文同模型不重复请求。 */
-	private cache = new Map<string, PopoverContent>();
-	/** 当前分析的序号,晚到的旧结果丢弃。 */
-	private gen = 0;
-	/** 最近一次有效的选区信息,供点图标时使用(点击可能清空选区)。 */
-	private lastSelection: SelectionInfo | null = null;
 	/** 词频名次表缓存(词汇水平面板用) */
 	private freqList: RankedWord[] | null = null;
 	/** 考试词表名次分布缓存(词汇水平面板用) */
@@ -146,12 +134,6 @@ export default class ReadLensPlugin extends Plugin {
 
 	private async init(): Promise<void> {
 		await this.loadSettings();
-
-		// 侧边栏视图
-		this.registerView(
-			VIEW_TYPE_READLENS,
-			(leaf) => new ReadLensView(leaf, this)
-		);
 
 		// 整篇文章精读视图(主区域全宽)
 		this.registerView(
@@ -232,46 +214,6 @@ export default class ReadLensPlugin extends Plugin {
 			}
 		);
 
-		this.popover = new Popover({
-			sectionOrder: () => this.settings.sectionOrder,
-			maxVocab: () => this.settings.maxVocab ?? 5,
-			shownLabels: () => this.settings.shownLabels,
-			onClose: () => this.pronouncer?.stop(),
-			callbacks: () => ({
-				onAddWord: async (item) => {
-					const n = await this.addWordsToCanvas([this.itemToCard(item)]);
-					if (n > 0) new Notice(`已加入生词本:${item.word}`);
-					else new Notice(`生词本里已有:${item.word}`);
-				},
-				onAddAll: async (items) => {
-					const n = await this.addWordsToCanvas(items.map((i) => this.itemToCard(i)));
-					new Notice(`已加入生词本 ${n} 个词${n < items.length ? `（${items.length - n} 个已存在）` : ""}`);
-				},
-				onReanalyze: () => {
-					if (this.lastSelection) this.openAndAnalyze(this.lastSelection, true);
-				},
-				onSpeak:
-					this.settings.pronunciation === "off"
-						? undefined
-						: (word) => this.speakWord(word),
-			}),
-		});
-		this.icon = new TriggerIcon({
-			onActivate: () => {
-				const info = this.lastSelection;
-				if (!info) return;
-				this.icon.hide();
-				this.lastSelection = info;
-				void this.activateView().then((v) => v?.show(info));
-			},
-		});
-
-		// 选区监听:主窗口 + 每个弹出窗口各注册一份(弹出窗口里选词也能出小图标)
-		this.registerSelectionListeners(activeWindow);
-		this.registerEvent(
-			this.app.workspace.on("window-open", (_win, w) => this.registerSelectionListeners(w))
-		);
-
 		// obsidian://read-lens?file=<路径>&q=<原句>:生词本卡片里的「定位原句」链接
 		this.registerObsidianProtocolHandler("read-lens", (params) => {
 			void this.openArticleAt(params.file ?? "", params.q);
@@ -321,37 +263,6 @@ export default class ReadLensPlugin extends Plugin {
 				);
 
 				new Notice("ReadLens 诊断:\n" + results.join("\n"), 60000);
-			},
-		});
-
-		this.addCommand({
-			id: "analyze-selection",
-			name: "分析选中的英文",
-			icon: "book-open",
-			editorCheckCallback: (checking, editor) => {
-				const sel = editor.getSelection();
-				if (!sel.trim()) return false;
-				if (!checking) this.openCardFromEditor(editor.getSelection());
-				return true;
-			},
-		});
-
-		this.addCommand({
-			id: "open-sidebar",
-			name: "打开侧边栏",
-			icon: "sidebar-right",
-			callback: () => this.activateView(),
-		});
-
-		this.addCommand({
-			id: "analyze-in-sidebar",
-			name: "分析选中内容(侧边栏)",
-			icon: "sidebar-right",
-			editorCheckCallback: (checking, editor) => {
-				const sel = editor.getSelection();
-				if (!sel.trim()) return false;
-				if (!checking) void this.analyzeIntoViewFromEditor(sel);
-				return true;
 			},
 		});
 
@@ -461,32 +372,9 @@ export default class ReadLensPlugin extends Plugin {
 			},
 		});
 
-		// 编辑器右键菜单:选中英文后右键可「分析选中内容」
-		this.registerEvent(
-			this.app.workspace.on("editor-menu", (menu: Menu, editor) => {
-				const sel = editor.getSelection();
-				if (!sel.trim() || !/[A-Za-z]/.test(sel)) return;
-				menu.addItem((item) =>
-					item
-						.setTitle("ReadLens：分析选中内容")
-						.setIcon("book-open")
-						.onClick(() => this.openCardFromEditor(sel))
-				);
-				menu.addItem((item) =>
-					item
-						.setTitle("ReadLens：发送到侧边栏")
-						.setIcon("sidebar-right")
-						.onClick(() => this.analyzeIntoViewFromEditor(sel))
-				);
-			})
-		);
-
-		// 侧栏入口:ribbon 图标(左侧竖排按钮)
+		// 侧栏入口:ribbon 图标(左侧竖排按钮)。只留阅读库;生词本从精读视图顶栏或命令打开
 		this.addRibbonIcon("library", "ReadLens 阅读库", () => {
 			void this.activateLibraryView(true);
-		});
-		this.addRibbonIcon("bookmark", "ReadLens 生词本", () => {
-			void this.activateVocabView();
 		});
 
 		// 文件列表右键:加入阅读库
@@ -517,84 +405,25 @@ export default class ReadLensPlugin extends Plugin {
 				if (this.settings.autoDownloadDict) await this.downloadDictionary(false);
 				await this.ensureCoreIndex();
 			})();
+			this.closeLegacySidebarLeaves();
 		});
 	}
 
 	onunload() {
-		this.icon?.destroy();
-		this.popover?.close();
 		this.pronouncer?.dispose();
-		if (this.settleTimer) window.clearTimeout(this.settleTimer);
-	}
-
-	// ------------------------------------------------------------------ 选区
-
-	private onSelectionChange(): void {
-		if (!this.settings.selectionIcon) {
-			this.icon.hide();
-			return;
-		}
-		if (this.settleTimer) window.clearTimeout(this.settleTimer);
-		this.settleTimer = window.setTimeout(() => {
-			const info = this.readSelectionWithSource();
-			if (!info) {
-				this.lastSelection = null;
-				if (!this.popover.isOpen) this.icon.hide();
-				return;
-			}
-			this.lastSelection = info;
-			this.icon.show(info.rect);
-		}, SELECTION_SETTLE_MS);
 	}
 
 	/**
-	 * 在某个窗口上监听选区变化 / 点击 / 滚动。
-	 * registerDomEvent 会在插件卸载时自动解绑;窗口关闭时 DOM 随之销毁,监听也一起没了。
+	 * MVP 时期的侧边栏分析视图已移除:工作区里若还留着它的标签页,关掉。
+	 * (视图类型不再注册,留着只会显示成一个打不开的空标签页。)
 	 */
-	private registerSelectionListeners(win: Window): void {
-		const doc = win.document;
-		// 选区变化:去抖后决定显示/隐藏小图标
-		this.registerDomEvent(doc, "selectionchange", () => {
-			this.onSelectionChange();
-		});
-		// 点击别处 / 滚动时收起小图标
-		this.registerDomEvent(doc, "mousedown", (ev) => {
-			const t = ev.target as Node;
-			if (this.icon.visible && !this.iconElContains(t)) {
-				// 点击浮卡外部由 Popover 自己处理;这里只管小图标
-				if (!this.popover.isOpen) this.icon.hide();
-			}
-		});
-		this.registerDomEvent(win, "scroll", () => this.icon.hide(), true);
+	private closeLegacySidebarLeaves(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(LEGACY_SIDEBAR_VIEW_TYPE)) {
+			leaf.detach();
+		}
 	}
 
-	private iconElContains(node: Node): boolean {
-		const el = activeDocument.querySelector(".read-lens-trigger");
-		return !!el && el.contains(node);
-	}
-
-	// ------------------------------------------------------------------ 浮卡
-
-	private openFromLastSelection(): void {
-		const info = this.lastSelection;
-		if (!info) return;
-		this.icon.hide();
-		this.openAndAnalyze(info);
-	}
-
-	private openCardFromEditor(sel: string): void {
-		// 命令/右键入口:改为打开侧边栏分析(只保留侧边栏形态)
-		void this.analyzeIntoViewFromEditor(sel);
-	}
-
-	// ------------------------------------------------------------------ 侧边栏
-
-	/** 读取选区并附上来源笔记(用于生词本关联)。 */
-	private readSelectionWithSource(): SelectionInfo | null {
-		const info = readSelection(CONTEXT_SENTENCES_BEFORE, CONTEXT_SENTENCES_AFTER);
-		if (info) info.sourceFile = this.app.workspace.getActiveFile()?.basename;
-		return info;
-	}
+	// ------------------------------------------------------------------ 视图
 
 	/**
 	 * 取出 leaf 上的真实视图。
@@ -613,75 +442,6 @@ export default class ReadLensPlugin extends Plugin {
 		const ws = this.app.workspace as { revealLeaf?: (l: WorkspaceLeaf) => Promise<void> | void };
 		if (typeof ws.revealLeaf === "function") await ws.revealLeaf(leaf);
 		return leaf.view instanceof ctor ? leaf.view : null;
-	}
-
-	/** 打开(或聚焦)侧边栏视图。 */
-	async activateView(): Promise<ReadLensView | null> {
-		const { workspace } = this.app;
-		const existing = workspace.getLeavesOfType(VIEW_TYPE_READLENS);
-		let leaf: WorkspaceLeaf | null;
-		if (existing.length > 0) {
-			leaf = existing[0];
-		} else {
-			leaf = workspace.getRightLeaf(false);
-			if (!leaf) return null;
-			await leaf.setViewState({ type: VIEW_TYPE_READLENS, active: true });
-		}
-		return this.resolveLeafView(leaf, ReadLensView);
-	}
-
-	/** 从当前选区分析到侧边栏。 */
-	async analyzeSelectionIntoView(): Promise<void> {
-		const info = await this.getActiveSelection();
-		if (!info) {
-			new Notice("ReadLens:先在笔记里选中一段英文");
-			return;
-		}
-		this.lastSelection = info;
-		const view = await this.activateView();
-		await view?.show(info);
-	}
-
-	/** 从编辑器选区分析到侧边栏(命令/右键用)。 */
-	private async analyzeIntoViewFromEditor(sel: string): Promise<void> {
-		const info =
-			this.readSelectionWithSource() ?? this.withSource(this.fallbackSelection(sel));
-		this.lastSelection = info;
-		const view = await this.activateView();
-		await view?.show(info);
-	}
-
-	/** 给选区补上来源笔记。 */
-	private withSource(info: SelectionInfo): SelectionInfo {
-		if (!info.sourceFile) info.sourceFile = this.app.workspace.getActiveFile()?.basename;
-		return info;
-	}
-
-	/** 取当前窗口的选区(供视图调用)。 */
-	async getActiveSelection(): Promise<SelectionInfo | null> {
-		return this.readSelectionWithSource();
-	}
-
-	/** 对外:分析一个选区,返回可渲染的内容(视图调用)。 */
-	async analyzeToContent(info: SelectionInfo): Promise<PopoverContent> {
-		if (info.singleWord) {
-			const entry = await this.dict.lookup(info.text.trim());
-			const vocab: VocabItem[] = entry
-				? [{ word: entry.word, phonetic: entry.phonetic, pos: entry.pos, meaning: entry.translation, level: entry.level, tag: entry.tag }]
-				: [{ word: info.text.trim().toLowerCase() }];
-			return { sentence: info.text.trim(), llmAvailable: this.llm.available, vocab };
-		}
-		return this.analyze(info);
-	}
-
-	/** 对外:把单个词加入生词本。 */
-	async addVocabItem(item: VocabItem): Promise<void> {
-		await this.addWordsToCanvas([this.itemToCard(item)]);
-	}
-
-	/** 对外:批量加入生词本。 */
-	async addVocabItems(items: VocabItem[]): Promise<void> {
-		await this.addWordsToCanvas(items.map((i) => this.itemToCard(i)));
 	}
 
 	// ------------------------------------------------------------------ 整篇文章
@@ -1328,137 +1088,6 @@ export default class ReadLensPlugin extends Plugin {
 		}
 	}
 
-	/** 打开浮卡并异步跑分析,结果回来就回填。force=true 时忽略缓存(重新分析)。 */
-	private openAndAnalyze(info: SelectionInfo, force = false): void {
-		// 单个词:只查本地词典,不调 LLM(省钱、即时)
-		if (info.singleWord) {
-			void this.openWordOnly(info);
-			return;
-		}
-
-		const initial: PopoverContent = {
-			sentence: info.sentence,
-			llmAvailable: this.llm.available,
-		};
-		this.popover.open(info, initial);
-
-		const cacheKey = [
-			info.sentence,
-			info.contextBefore,
-			info.contextAfter,
-			this.settings.llmModel,
-		].join("\u0001");
-		if (!force) {
-			const cached = this.cache.get(cacheKey);
-			if (cached) {
-				this.popover.update(info, cached);
-				return;
-			}
-		}
-
-		const myGen = ++this.gen;
-		this.analyze(info)
-			.then((content) => {
-				if (myGen !== this.gen) return; // 已被新的分析取代
-				this.cache.set(cacheKey, content);
-				this.popover.update(info, content);
-			})
-			.catch((e: unknown) => {
-				if (myGen !== this.gen) return;
-				const msg = e instanceof LLMError ? e.message : (e instanceof Error ? e.message : String(e));
-				this.popover.update(info, {
-					sentence: info.sentence,
-					llmAvailable: true,
-					context: `分析失败:${msg}`,
-				});
-			});
-	}
-
-	/** 本地挑重点词并查词典 -> 词汇条目(不依赖 LLM,总能出)。按「词汇水平」过滤,无词频名次的词退回 FALLBACK_MIN_LEVEL。 */
-	private async buildVocab(words: string[]): Promise<VocabItem[]> {
-		const entries: DictEntry[] = await this.dict.lookupMany(words);
-		const minLevel = FALLBACK_MIN_LEVEL;
-		const vocabLevel = this.settings.vocabLevel ?? 4000;
-		const seen = new Set<string>();
-		const items: VocabItem[] = [];
-		for (const e of entries) {
-			if (seen.has(e.word)) continue;
-			// 有词频名次:名次 ≤ 词汇水平 = 已知;没有名次:按难度兜底
-			if (e.freq && e.freq > 0) {
-				if (e.freq <= vocabLevel) continue;
-			} else if (e.level < minLevel) {
-				continue;
-			}
-			seen.add(e.word);
-			items.push({
-				word: e.word,
-				phonetic: e.phonetic,
-				pos: e.pos,
-				meaning: e.translation,
-				level: e.level,
-				tag: e.tag,
-			});
-		}
-		// 词典里查不到释义(或低于难度)的词不列入浮卡——避免出现一堆只有词形没有释义的裸词
-		return items;
-	}
-
-	/** 单个词:只查本地词典,展示音标/词性/释义,可加生词本。 */
-	private async openWordOnly(info: SelectionInfo): Promise<void> {
-		const word = info.text.trim();
-		this.popover.open(info, {
-			sentence: word,
-			llmAvailable: this.llm.available,
-			vocab: [],
-		});
-		const entry = await this.dict.lookup(word);
-		const vocab: VocabItem[] = entry
-			? [{ word: entry.word, phonetic: entry.phonetic, pos: entry.pos, meaning: entry.translation }]
-			: [{ word: word.toLowerCase() }];
-		this.popover.update(info, {
-			sentence: word,
-			llmAvailable: this.llm.available,
-			context: entry ? undefined : "本地词典未收录该词。",
-			vocab,
-		});
-	}
-
-	/** LLM 难句分析;词汇走本地词典,LLM 的 keyTerms 作为优先候选合并。 */
-	private async analyze(info: SelectionInfo): Promise<PopoverContent> {
-		const localWords = pickKeyWords(info.sentence, 12);
-		const useContext = this.settings.useContext;
-
-		if (!this.llm.available) {
-			return {
-				sentence: info.sentence,
-				llmAvailable: false,
-				vocab: await this.buildVocab(localWords),
-			};
-		}
-
-		const raw = await this.llm.chat(
-			buildSystemPrompt(useContext),
-			buildUserPrompt({
-				sentence: info.sentence,
-				// 不结合语境时不必送上下文,省 token、更快
-				contextBefore: useContext ? info.contextBefore : "",
-				contextAfter: useContext ? info.contextAfter : "",
-			}),
-			{ maxTokens: 1200 }
-		);
-		const parsed = parseAnalysis(raw);
-		const merged = mergeTerms(parsed.keyTerms, localWords);
-		return {
-			sentence: info.sentence,
-			llmAvailable: true,
-			context: parsed.context,
-			structure: parsed.structure,
-			grammar: parsed.grammar,
-			translation: parsed.translation,
-			vocab: await this.buildVocab(merged),
-		};
-	}
-
 	/** 读取插件目录下的 JSON 文件(不存在返回 null)。 */
 	private async readJson<T>(rel: string): Promise<T | null> {
 		const adapter = this.app.vault.adapter;
@@ -1475,41 +1104,7 @@ export default class ReadLensPlugin extends Plugin {
 		}
 	}
 
-	private fallbackSelection(text: string): SelectionInfo {
-		const rect = new DOMRect(
-			window.innerWidth / 2 - 60,
-			window.innerHeight / 2,
-			120,
-			20
-		);
-		return {
-			text,
-			sentence: text,
-			contextBefore: "",
-			contextAfter: "",
-			rect,
-			singleWord: /^[A-Za-z][A-Za-z'-]*$/.test(text),
-		};
-	}
-
 	// ------------------------------------------------------------------ Canvas
-
-	private itemToCard(item: VocabItem): VocabCard {
-		const sel = this.lastSelection;
-		const active = this.app.workspace.getActiveFile();
-		return {
-			word: item.word,
-			phonetic: item.phonetic,
-			pos: item.pos,
-			meaning: item.meaning,
-			sentence: sel?.sentence,
-			source: sel?.sourceFile ?? active?.basename,
-			sourcePath: active?.extension === "md" && (!sel?.sourceFile || sel.sourceFile === active.basename)
-				? active.path
-				: undefined,
-			vault: this.app.vault.getName(),
-		};
-	}
 
 	/** 把词卡片写入 canvas 生词本,返回实际新增数量。 */
 	private async addWordsToCanvas(cards: VocabCard[], stage?: VocabStage): Promise<number> {
@@ -2017,22 +1612,6 @@ export default class ReadLensPlugin extends Plugin {
 		// 已移除的设置项:不再写回 data.json(masteredPath 留到迁移完成后再删,见 migrateMasteredCanvas)
 		const s = this.settings as unknown as Record<string, unknown>;
 		for (const k of REMOVED_SETTING_KEYS) delete s[k];
-
-		// 迁移:旧版本默认 sectionOrder 含 context 且顺序翻译在最后。若用户没开启 useContext,
-		// 且是小节顺序仍是旧默认,则切到新默认(翻译最前、去掉语境)。
-		if (loaded && Array.isArray(loaded.sectionOrder)) {
-			const old = loaded.sectionOrder.join(",");
-			if (old === "context,structure,grammar,vocab,translation" && !loaded.useContext) {
-				this.settings.sectionOrder = DEFAULT_SETTINGS.sectionOrder.slice();
-			}
-		}
-		// 保证 useContext=false 时 sectionOrder 不含 context
-		if (!this.settings.useContext) {
-			this.settings.sectionOrder = this.settings.sectionOrder.filter((x) => x !== "context");
-			if (this.settings.sectionOrder.length === 0) {
-				this.settings.sectionOrder = DEFAULT_SETTINGS.sectionOrder.slice();
-			}
-		}
 	}
 
 	async saveSettings() {

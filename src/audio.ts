@@ -71,7 +71,7 @@ export class Pronouncer {
 		this.systemVoice(clean, accent);
 	}
 
-	/** 停掉正在播放的音频与系统语音(关闭浮卡 / 换词 / 卸载插件时调用)。 */
+	/** 停掉正在播放的音频与系统语音(换词 / 卸载插件时调用)。 */
 	stop(): void {
 		try {
 			this.current?.pause();

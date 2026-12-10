@@ -1,6 +1,11 @@
 # 设计方案：ReadLens —— Obsidian 英文阅读卡片插件
 
-> 状态：设计稿（未开始编码）。参考项目 [wordfolio-obsidian](https://github.com/fire-university/wordfolio-obsidian)，
+> **状态：已废弃（2026-12）。** 本文描述的 MVP「选中一句 → 浮卡 / 侧边栏分析」已整体移除，
+> 相关代码（`selection.ts` / `trigger-icon.ts` / `popover.ts` / `view.ts` / `prompt.ts`）已删除。
+> 现在的 ReadLens 只有三个界面：整篇精读（见 `DESIGN-article.md`）、阅读库（`DESIGN-library.md`）、
+> 生词本（Canvas）。本文只作历史记录保留，**不要再照此实现**。
+>
+> 原文：参考项目 [wordfolio-obsidian](https://github.com/fire-university/wordfolio-obsidian)，
 > 但本项目定位为「**阅读辅助 + 生词本**」，不是「词典 + 复习」。
 
 ## 1. 产品目标

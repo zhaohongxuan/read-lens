@@ -12,13 +12,8 @@ import {
 	type SettingDefinitionRender,
 } from "obsidian";
 import type ReadLensPlugin from "./main";
-import { ALL_LABEL_IDS, LABEL_OPTIONS } from "./popover";
+import { ALL_LABEL_IDS, LABEL_OPTIONS } from "./labels";
 
-/** 选区去抖:拖选停顿多久后才响应(ms)。 */
-export const SELECTION_SETTLE_MS = 350;
-/** 送给 LLM 做语境解读的上文 / 下文句子数(仅「结合上下文分析」开启时使用)。 */
-export const CONTEXT_SENTENCES_BEFORE = 2;
-export const CONTEXT_SENTENCES_AFTER = 1;
 /** 整篇分析每块送多少词给 LLM(实测约 3~6 秒/块)。 */
 export const ARTICLE_CHUNK_WORDS = 900;
 /**
@@ -39,12 +34,14 @@ export const REMOVED_SETTING_KEYS = [
 	"articleChunkWords",
 	"articleWeakMinLevel",
 	"minWordLevel",
+	// MVP 时期的「选中一句 → 浮卡 / 侧边栏」已整体移除
+	"selectionIcon",
+	"useContext",
+	"maxVocab",
+	"sectionOrder",
 ];
 
 export interface ReadLensSettings {
-	/** 选中文字后是否浮出小「分析」按钮。 */
-	selectionIcon: boolean;
-
 	// --- LLM(OpenAI 兼容)。默认端点留空,由用户自行填写。--- //
 	llmBaseUrl: string;
 	llmApiKey: string;
@@ -78,18 +75,13 @@ export interface ReadLensSettings {
 	articleWeakHighlight: boolean;
 	/**
 	 * 词汇水平:「我认识最常用的 N 个词」。
-	 * 弱高亮与浮卡重点词都按它过滤(名次 ≤ N 的词视为已知,不再高亮)。
+	 * 弱高亮与精读重点词都按它过滤(名次 ≤ N 的词视为已知,不再高亮)。
 	 */
 	vocabLevel: number;
 	/** 首次启动时自动下载离线词典 */
 	autoDownloadDict: boolean;
 	/** 高亮主题(难点句与重点词共用):fill=整段/整词高亮;underline=实线下划线;dashed=虚线下划线 */
 	vocabHighlightStyle: "fill" | "underline" | "dashed";
-
-	/** 是否让 LLM 结合上下文分析(慢);默认 false 只做翻译+结构,更快。 */
-	useContext: boolean;
-	/** 重点词汇默认展示数量,超出可展开。 */
-	maxVocab: number;
 
 	// --- 发音 ---
 	/** 单词卡片上的发音:off=不显示喇叭;online=真人录音(点击时联网,抓到后本地缓存);system=只用系统语音。 */
@@ -102,14 +94,9 @@ export interface ReadLensSettings {
 	 * cet4 / cet6 / ielts / toefl / gre 五个考试标签 + level(没有考试标签时的难度兜底)。
 	 */
 	shownLabels: string[];
-
-	// --- 浮卡小节顺序 / 显隐 ---
-	sectionOrder: string[];
 }
 
 export const DEFAULT_SETTINGS: ReadLensSettings = {
-	selectionIcon: true,
-
 	llmBaseUrl: "http://127.0.0.1:3425/v1",
 	llmApiKey: "",
 	llmModel: "auto/deepseek-v4.1-flash",
@@ -130,15 +117,10 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
 
-	useContext: false,
-	maxVocab: 5,
-
 	pronunciation: "online",
 	accent: "us",
 
 	shownLabels: ALL_LABEL_IDS.slice(),
-
-	sectionOrder: ["translation", "structure", "vocab"],
 };
 
 /** 设置页的一行:分组标题,或一个设置项(build 往 Obsidian 建好的 Setting 里加控件)。 */
@@ -175,73 +157,6 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		const heading = (name: string) => rows.push({ heading: name });
 		const row = (name: string, desc: string, build: (s: Setting) => void, cls?: string) =>
 			rows.push({ name, desc, build, cls });
-
-		// ------------------------------------------------ 选句分析(浮卡)
-		heading("选句分析");
-		row("选中后显示分析按钮", "选中英文后,在选区旁浮出一个小按钮,点击才弹出分析卡片。", (s) =>
-			s.addToggle((t) =>
-				t.setValue(st.selectionIcon).onChange(async (v) => {
-					st.selectionIcon = v;
-					await save();
-				})
-			)
-		);
-
-		const SECTIONS = [
-			{ id: "translation", label: "翻译" },
-			{ id: "structure", label: "难点讲解" },
-			{ id: "grammar", label: "语法点" },
-			{ id: "vocab", label: "重点词汇" },
-		];
-		// 「语境解读」小节由「结合上下文分析」控制,不单独列开关
-		const ORDER = ["translation", "context", "structure", "grammar", "vocab"];
-		const setSection = async (id: string, on: boolean) => {
-			const set = new Set(st.sectionOrder);
-			if (on) set.add(id);
-			else set.delete(id);
-			st.sectionOrder = ORDER.filter((x) => set.has(x));
-			await save();
-		};
-		row("显示的小节", "浮卡与侧边栏里显示哪些内容。", () => undefined);
-		for (const sec of SECTIONS) {
-			row(
-				sec.label,
-				"",
-				(s) =>
-					s.addToggle((t) =>
-						t.setValue(st.sectionOrder.includes(sec.id)).onChange((v) => setSection(sec.id, v))
-					),
-				"read-lens-setting--sub"
-			);
-		}
-
-		row(
-			"结合上下文分析",
-			`开启后把前 ${CONTEXT_SENTENCES_BEFORE} 句、后 ${CONTEXT_SENTENCES_AFTER} 句一起送给 LLM,` +
-				"多出一节「语境解读」,更准但更慢。",
-			(s) =>
-				s.addToggle((t) =>
-					t.setValue(st.useContext).onChange(async (v) => {
-						st.useContext = v;
-						await setSection("context", v);
-					})
-				)
-		);
-
-		row("重点词汇显示数量", "默认展示几个词,超出部分点「展开」查看。", (s) =>
-			s.addText((t) =>
-				t
-					.setPlaceholder("5")
-					.setValue(String(st.maxVocab ?? 5))
-					.onChange(async (v) => {
-						const n = parseInt(v, 10);
-						if (!isNaN(n) && n >= 1) {
-							st.maxVocab = n;
-							await save();
-						}
-					})
-			)
-		);
 
 		// ------------------------------------------------ 词汇与高亮
 		heading("词汇与高亮");

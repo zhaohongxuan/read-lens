@@ -5,12 +5,12 @@
 Read English inside Obsidian with a **two-column reading view**, a **card-based reading library (Gallery)**,
 and a **Canvas vocabulary notebook**.
 
-ReadLens is a reading assistant for English learners. Select a sentence and get an LLM explanation of
-what makes it hard and what it means in context; key words are looked up in an offline ECDICT dictionary
-(phonetic, POS, Chinese translation). Chinese explanations never intrude on the original text — they live
-in cards on the right, connected to the text by curves. Whole-article analysis renders a MarginNote-style
-two-column view, and vocabulary is stored as an Obsidian Canvas (one card per word). The offline dictionary
-(about 17 MB, 770k entries) is downloaded automatically on first launch.
+ReadLens is a reading assistant for English learners. Analyse a whole article and get an LLM explanation of
+each hard sentence — what makes it hard and what it means in context — while key words are looked up in an
+offline ECDICT dictionary (phonetic, POS, Chinese translation). Chinese explanations never intrude on the
+original text — they live in cards on the right, connected to the text by curves. The analysis renders a
+MarginNote-style two-column view, and vocabulary is stored as an Obsidian Canvas (one card per word). The
+offline dictionary (about 17 MB, 770k entries) is downloaded automatically on first launch.
 
 在 Obsidian 里读英文的插件：**整篇精读（双栏）+ 阅读库（Gallery）+ 生词本（Canvas）**。
 
@@ -65,7 +65,6 @@ two-column view, and vocabulary is stored as an Obsidian Canvas (one card per wo
 
 ### 其它
 
-- 侧边栏分析面板：选中一句 → 翻译 / 难点讲解 / 重点词
 - 单词卡片上的喇叭：点击朗读（真人录音抓一次后本地缓存；失败自动退回系统语音）
 - 本地离线词典（ECDICT，77 万词条，按首字母分片按需加载）
 - LLM 走 OpenAI 兼容接口（DeepSeek / Ollama / 任意兼容端点）
@@ -135,7 +134,7 @@ npm run deploy            # 部署时会自动带上 dict/
 npm install       # 安装依赖
 npm run dev       # 监听并重新打包
 npm run build     # tsc 类型检查 + esbuild 打包 → main.js
-npm test          # node --test 跑全部单测（340+）
+npm test          # node --test 跑全部单测（520+）
 npm run deploy    # 构建并部署到本地 vault
 ```
 
@@ -146,9 +145,7 @@ npm run deploy    # 构建并部署到本地 vault
 ```
 src/
   main.ts              插件入口：命令、视图注册、各项能力接线
-  selection.ts         选区捕获、句子边界、上下文
-  popover.ts           浮卡（选中一句时）
-  view.ts              侧边栏分析面板
+  labels.ts            单词卡片上的考试标签 / 难度等级（纯函数）
   llm.ts               OpenAI 兼容客户端（requestUrl，免 CORS）
   dict.ts              ECDICT 分片查询 + 词形还原
   pronounce.ts         发音纯逻辑：口音映射、缓存文件名、系统语音挑选
