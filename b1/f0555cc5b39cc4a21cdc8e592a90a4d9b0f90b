@@ -1,0 +1,30 @@
+DESIGN-library.md
+  s_bffe6baae8f5e7::t_6b4c55e622f5d1 3
+README.md
+  s_bffe6baae8f5e7::t_da3b2ede0b0d8a 144,156
+README.zh-CN.md
+  s_bffe6baae8f5e7::t_da3b2ede0b0d8a 8-13,137,148
+DESIGN.md
+  s_bffe6baae8f5e7::t_6b4c55e622f5d1 3-8
+DESIGN-article.md
+  s_bffe6baae8f5e7::t_6b4c55e622f5d1 3-4
+AGENTS.md
+  s_bffe6baae8f5e7::t_79e369476633ef 16,27,63-65,67,139,146,148
+  s_bffe6baae8f5e7::t_720ece227567f3 248,286,308
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "b1f0555cc5b39cc4a21cdc8e592a90a4d9b0f90b",
+  "prompts": {},
+  "sessions": {
+    "s_bffe6baae8f5e7": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-8b3031b8-615a-490f-b66c-6a068ce6b063",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
