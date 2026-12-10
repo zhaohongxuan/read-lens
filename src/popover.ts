@@ -88,10 +88,11 @@ export function examLabels(tag: string | undefined, enabled?: readonly string[])
 /**
  * 设置页里可选的标签:五个考试标签 + 难度等级兜底。
  * id 存进 `settings.shownLabels`(可多选);不传 enabled 时视为全选。
+ * `short` 是收起的下拉按钮上显示的短名(完整说明放在浮层里)。
  */
-export const LABEL_OPTIONS: { id: string; label: string }[] = [
-	...Object.entries(TAG_LABELS).map(([id, label]) => ({ id, label })),
-	{ id: "level", label: "难度等级(没有考试标签时)" },
+export const LABEL_OPTIONS: { id: string; label: string; short: string }[] = [
+	...Object.entries(TAG_LABELS).map(([id, label]) => ({ id, label, short: label })),
+	{ id: "level", label: "难度等级(没有考试标签时)", short: "难度等级" },
 ];
 
 /** 全部可选标签的 id(默认全选)。 */

@@ -68,4 +68,9 @@ test("LABEL_OPTIONS covers the five exam labels plus the level fallback", { skip
 		P.LABEL_OPTIONS.map((o) => o.label),
 		["CET4", "CET6", "IELTS", "TOEFL", "GRE", "难度等级(没有考试标签时)"]
 	);
+	// short 是收起的下拉按钮上显示的短名
+	assert.deepEqual(
+		P.LABEL_OPTIONS.map((o) => o.short),
+		["CET4", "CET6", "IELTS", "TOEFL", "GRE", "难度等级"]
+	);
 });

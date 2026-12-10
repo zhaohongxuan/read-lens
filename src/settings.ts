@@ -2,6 +2,7 @@
 
 import {
 	App,
+	ButtonComponent,
 	Notice,
 	PluginSettingTab,
 	requestUrl,
@@ -148,9 +149,19 @@ type SettingRow =
 export class ReadLensSettingTab extends PluginSettingTab {
 	plugin: ReadLensPlugin;
 
+	/** 「显示的词汇标签」下拉浮层(同一时间只有一个)与它的监听清理函数。 */
+	private labelsPop: HTMLElement | null = null;
+	private labelsPopCleanup: (() => void) | null = null;
+	private labelsBtn: ButtonComponent | null = null;
+
 	constructor(app: App, plugin: ReadLensPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
+	}
+
+	/** 设置页关掉 / 切走时收起下拉浮层,别留在屏幕上。 */
+	hide(): void {
+		this.closeLabelsPop();
 	}
 
 	/**
@@ -267,25 +278,11 @@ export class ReadLensSettingTab extends PluginSettingTab {
 			})
 		);
 
-		row("显示的词汇标签", "单词卡片上显示哪些标签(可多选);全部关闭则不显示标签。", () => undefined);
-		for (const opt of LABEL_OPTIONS) {
-			row(
-				opt.label,
-				"",
-				(s) =>
-					s.addToggle((t) =>
-						t.setValue(st.shownLabels.includes(opt.id)).onChange(async (v) => {
-							const set = new Set(st.shownLabels);
-							if (v) set.add(opt.id);
-							else set.delete(opt.id);
-							// 按固定顺序存,data.json 里 diff 稳定
-							st.shownLabels = ALL_LABEL_IDS.filter((id) => set.has(id));
-							await save();
-						})
-					),
-				"read-lens-setting--sub"
-			);
-		}
+		row(
+			"显示的词汇标签",
+			"单词卡片上显示哪些标签(可多选);全部关闭则不显示标签。",
+			(s) => this.buildLabelsMultiSelect(s)
+		);
 
 		// ------------------------------------------------ 发音
 		heading("发音");
@@ -550,7 +547,99 @@ export class ReadLensSettingTab extends PluginSettingTab {
 
 	/** 数据变了(重命名生词本、调了词汇水平)后重画设置页。 */
 	private rerender(): void {
+		this.closeLabelsPop();
 		this.update();
+	}
+
+	// ------------------------------------------------------------------ 下拉多选(显示的词汇标签)
+
+	/** 收起的按钮上显示的摘要:全部 / 不显示 / 前三个 + 等 N 项。 */
+	private labelsSummary(): string {
+		const shown = this.plugin.settings.shownLabels;
+		if (shown.length === ALL_LABEL_IDS.length) return "全部";
+		if (shown.length === 0) return "不显示";
+		const shorts = LABEL_OPTIONS.filter((o) => shown.includes(o.id)).map((o) => o.short);
+		return shorts.length > 3 ? `${shorts.slice(0, 3).join("、")} 等 ${shorts.length} 项` : shorts.join("、");
+	}
+
+	/**
+	 * 「显示的词汇标签」控件:一个按钮 + 点开后的复选框浮层(多选,点外面 / Esc / 滚动收起)。
+	 * 六个开关各占一行太占地方,收成一行。
+	 */
+	private buildLabelsMultiSelect(setting: Setting): void {
+		setting.addButton((b) => {
+			b.setButtonText(this.labelsSummary()).setClass("read-lens-ms").setTooltip("选择要显示的标签");
+			b.buttonEl.setAttribute("aria-haspopup", "true");
+			b.buttonEl.setAttribute("aria-expanded", "false");
+			b.onClick(() => this.toggleLabelsPop(b));
+		});
+	}
+
+	private toggleLabelsPop(btn: ButtonComponent): void {
+		if (this.labelsPop) {
+			this.closeLabelsPop();
+			return;
+		}
+		const st = this.plugin.settings;
+		const el = btn.buttonEl;
+		const doc = el.doc;
+		const win = el.win;
+		const pop = doc.body.createDiv({ cls: "read-lens-ms__pop" });
+		this.labelsPop = pop;
+		this.labelsBtn = btn;
+
+		for (const opt of LABEL_OPTIONS) {
+			const item = pop.createEl("label", { cls: "read-lens-ms__item" });
+			const box = item.createEl("input", { attr: { type: "checkbox" } });
+			box.checked = st.shownLabels.includes(opt.id);
+			item.createSpan({ text: opt.label });
+			box.addEventListener("change", () => {
+				const set = new Set(st.shownLabels);
+				if (box.checked) set.add(opt.id);
+				else set.delete(opt.id);
+				// 按固定顺序存,data.json 里 diff 稳定
+				st.shownLabels = ALL_LABEL_IDS.filter((id) => set.has(id));
+				btn.setButtonText(this.labelsSummary());
+				void this.plugin.saveSettings();
+			});
+		}
+
+		// 定位:按钮下方、右对齐,不出视口(setCssProps 只给计算值;固定样式都在 class 里)
+		const r = el.getBoundingClientRect();
+		const w = pop.offsetWidth;
+		const h = pop.offsetHeight;
+		const left = Math.max(8, Math.min(r.right - w, win.innerWidth - w - 8));
+		const top = Math.min(r.bottom + 4, Math.max(8, win.innerHeight - h - 8));
+		pop.setCssProps({ left: `${left}px`, top: `${top}px` });
+
+		const onOutside = (ev: MouseEvent): void => {
+			const t = ev.target as Node;
+			// 点按钮自己交给 onClick(再点一次收起);点浮层里面不动
+			if (pop.contains(t) || el.contains(t)) return;
+			this.closeLabelsPop();
+		};
+		const onKey = (ev: KeyboardEvent): void => {
+			if (ev.key === "Escape") this.closeLabelsPop();
+		};
+		const onScroll = (): void => this.closeLabelsPop();
+		doc.addEventListener("mousedown", onOutside, true);
+		doc.addEventListener("keydown", onKey, true);
+		doc.addEventListener("scroll", onScroll, true);
+		this.labelsPopCleanup = () => {
+			doc.removeEventListener("mousedown", onOutside, true);
+			doc.removeEventListener("keydown", onKey, true);
+			doc.removeEventListener("scroll", onScroll, true);
+		};
+		el.setAttribute("aria-expanded", "true");
+	}
+
+	private closeLabelsPop(): void {
+		this.labelsPopCleanup?.();
+		this.labelsPopCleanup = null;
+		this.labelsPop?.remove();
+		this.labelsPop = null;
+		this.labelsBtn?.buttonEl.setAttribute("aria-expanded", "false");
+		this.labelsBtn = null;
 	}
 
 	/** 生词本这一行:重命名输入框 + 按钮 + 在 Canvas 里打开。 */
