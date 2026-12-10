@@ -1,0 +1,33 @@
+docs/social/xhs/01-cover.html
+  s_e8a1b0500fa871::t_ad02d82876fd86 1-44,47-51
+  s_e8a1b0500fa871::t_c79e4fd4ea8acf 45-46
+docs/social/xhs/04-anki.html
+  s_e8a1b0500fa871::t_55598281c24514 1-56
+docs/social/xhs/03-vocab.html
+  s_e8a1b0500fa871::t_d96c55c7ed8c68 1-17,19-48,51-65
+  s_e8a1b0500fa871::t_c79e4fd4ea8acf 18,49-50
+docs/social/xhs/xhs.css
+  s_e8a1b0500fa871::t_aa5fb2283da3f3 1-73,76-160,170-213
+  s_e8a1b0500fa871::t_c79e4fd4ea8acf 74-75,161-169
+docs/social/xhs/02-reading.html
+  s_e8a1b0500fa871::t_c79e4fd4ea8acf 33-34
+  s_e8a1b0500fa871::t_ccdf0a7592b902 1-32,35-49
+docs/social/xhs/05-gallery.html
+  s_e8a1b0500fa871::t_6f947388c38d6f 1-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "11f00e6fca3a1114c36da973b5bc928bdfdd049a",
+  "prompts": {},
+  "sessions": {
+    "s_e8a1b0500fa871": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-c030fe53-0cc0-4902-aaa5-34ced2db7424",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
