@@ -1,0 +1,23 @@
+README.md
+  s_e8a1b0500fa871::t_7edaa6f9083176 52
+  s_e8a1b0500fa871::t_c2d347bdf13ff1 26,29,39-51
+README.zh-CN.md
+  s_e8a1b0500fa871::t_c2d347bdf13ff1 27,29,31,39-49
+  s_e8a1b0500fa871::t_405f1352a4adab 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.51-trip",
+  "base_commit_sha": "b205bee6f821eb8f5054a8cfdf058a95dd87e4e6",
+  "prompts": {},
+  "sessions": {
+    "s_e8a1b0500fa871": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-c030fe53-0cc0-4902-aaa5-34ced2db7424",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
