@@ -1,0 +1,22 @@
+styles.css
+  s_bffe6baae8f5e7::t_d28aeceba3f337 555-557,562
+  s_bffe6baae8f5e7::t_3424dd9e3a41c9 1146,1149
+  s_bffe6baae8f5e7::t_6a47ee03af962b 1139
+  s_bffe6baae8f5e7::t_72180cf9c45082 1314
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "5237a71acf9afb014cf793c13f71f51e0839dae1",
+  "prompts": {},
+  "sessions": {
+    "s_bffe6baae8f5e7": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-8b3031b8-615a-490f-b66c-6a068ce6b063",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
