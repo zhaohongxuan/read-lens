@@ -71,7 +71,6 @@ A card wall: 16:9 cover, title / author / word count / added date, plus analysis
 
 ### Other
 
-- Sidebar panel: select a sentence → translation / hard-sentence explanation / key words
 - Speaker button on every word card: click to hear it (recorded audio is fetched once and cached
   locally; falls back to the system voice when unavailable)
 - Offline dictionary (ECDICT, 770k entries), loaded as letter shards on demand
@@ -142,7 +141,7 @@ After enabling: **Settings → ReadLens**
 npm install       # install dependencies
 npm run dev       # watch and rebuild
 npm run build     # tsc type-check + esbuild bundle → main.js
-npm test          # node --test, all unit tests (350+)
+npm test          # node --test, all unit tests (520+)
 npm run lint      # ESLint (aligned with the community-plugin scanner); must be 0 errors
 npm run deploy    # build and deploy to your local vault
 ```
@@ -154,9 +153,7 @@ npm run deploy    # build and deploy to your local vault
 ```
 src/
   main.ts              plugin entry: commands, views, wiring
-  selection.ts         selection capture, sentence boundaries, context
-  popover.ts           floating card for a selected sentence
-  view.ts              sidebar analysis panel
+  labels.ts            exam tags / difficulty labels shown on word cards (pure)
   llm.ts               OpenAI-compatible client (requestUrl, CORS-free)
   dict.ts              ECDICT shard lookup + lemmatisation
   dict-install.ts      (pure) unzip / validate / install the dictionary

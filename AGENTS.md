@@ -13,7 +13,7 @@ Three surfaces:
 2. **阅读库 Gallery** —— 手动加入想读的文章,卡片墙展示(封面/状态/统计),点卡片进精读。
 3. **词汇管理** —— 生词本存成一个 **Obsidian Canvas**(默认 `Vocabulary.canvas`,设置里可重命名 / 关联);已掌握的词也在里面,用阶段区分。
 
-另有:选中一句的**浮卡/侧边栏**分析面板(翻译、难点讲解、重点词)。
+MVP 时期的「选中一句 → 浮卡 / 侧边栏分析」已整体移除(2026-12),只剩上面三个界面。
 
 设计意图(参考 `wordfolio-obsidian` 但定位不同):ReadLens 是**阅读助手**,不是词典+复习工具。
 核心原则:**中文不侵入原文**,讲解全部放右侧卡片,用连线关联,最大限度不打扰阅读。
@@ -24,7 +24,7 @@ Three surfaces:
 npm install         # 安装依赖
 npm run dev         # esbuild watch → main.js
 npm run build       # tsc 类型检查 + esbuild 打包 → main.js
-npm test            # node --test 跑全部单测(350+)
+npm test            # node --test 跑全部单测(520+)
 npm run lint        # ESLint(对齐 Obsidian 社区插件审核规则),必须 0 error
 npm run lint:fix    # 自动修复可修的部分
 npm run check       # build + test + lint 一次跑完(提交 / 部署前用这个)
@@ -60,10 +60,11 @@ $CLI dev:screenshot vault=xuan path=/tmp/shot.png
 ```
 
 要点:
-- `eval` 里能拿到 `app.plugins.plugins["read-lens"]`,可以调它的私有方法造出浮卡 / 卡片来检查 DOM
-  (例如 `p.popover.open(info, content)`、`p.icon.show(rect)`);**代码里要有 `await`**,
+- `eval` 里能拿到 `app.plugins.plugins["read-lens"]`,也能直接拿视图实例
+  (`app.workspace.getLeavesOfType("read-lens-article")` 里的 `leaf.view`,注意过滤掉未加载的
+  DeferredView:用 `v.scrollEl` 判断)调它的私有方法 / 读 DOM;**代码里要有 `await`**,
   否则顶层 `return` 会报 `Illegal return statement`。
-- 验证完把测试界面收掉:`p.popover.close()`、`p.icon.hide()`。
+- 验证完把界面恢复原样:取消固定(`p.pinnedId = null; p.setActive(id, false)`)、滚动位置还原。
 - 截图是 Retina 2 倍像素,DOM 坐标要 ×2 再用 `sips -c <h> <w> --cropOffset <y> <x>` 裁剪;
   **只看裁剪后的局部**,别把用户整屏笔记贴进对话。
 - `eval` / `dev:*` 只读检查;`reload` / `restart` 会打断用户,除非要让新构建生效,否则先问。
@@ -134,22 +135,18 @@ $CLI dev:screenshot vault=xuan path=/tmp/shot.png
 src/
   main.ts            插件入口:命令、视图注册、各项能力接线、词典下载触发
   settings.ts        设置接口 + 设置页
-  selection.ts       (纯) 选区捕获、正文白名单、句子边界、上下文
-  trigger-icon.ts    选区旁的小图标
-  popover.ts         浮卡(选中一句)
-  view.ts            侧边栏分析面板
   view-types.ts      视图类型常量(避免视图互相 import 造成循环依赖)
+  labels.ts          (纯) 单词卡片的考试标签 / 难度等级显示、设置页的标签选项
   llm.ts             OpenAI 兼容客户端(requestUrl,串行队列,可选 reasoning_effort)
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
   dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘
   dict-download.ts   词典下载(requestUrl)、ensure/redownload、Notice 提示
   pronounce.ts       (纯) 口音映射、缓存文件名、请求地址、系统语音挑选
   audio.ts           发音服务:有道录音抓取(requestUrl)→ 插件目录 audio/ 缓存 → 播放 → 系统语音兜底
-  speak-button.ts    (纯 DOM) 单词卡片上的喇叭按钮,浮卡 / 侧边栏 / 精读 / 生词本共用
+  speak-button.ts    (纯 DOM) 单词卡片上的喇叭按钮,精读 / 生词本共用
   canvas.ts          (纯) Canvas 生词本读写、卡片文本反向解析、删词/改文本、网格排布、去重
-  tokenize.ts        (纯) 分词、停用词、重点词打分
+  tokenize.ts        (纯) 分词、停用词、弱高亮候选词
   lemma.ts           (纯) 词形还原候选
-  prompt.ts          (纯) 单句分析 prompt 与解析
   article/           整篇精读(见下)
   library/           阅读库(见下)
   vocab/             生词本(book.ts 纯逻辑 + view.ts 列表 / 卡片视图,见下)
@@ -248,7 +245,7 @@ docs/                screenshots(README 用)、social(分享图)
 
 ### 通用约定
 
-- **纯逻辑与 Obsidian 依赖分离**:`selection` / `prompt` / `tokenize` / `lemma` / `canvas` /
+- **纯逻辑与 Obsidian 依赖分离**:`labels` / `tokenize` / `lemma` / `canvas` /
   `dict` / `pronounce` / `speak-button` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` / `anki/protocol.ts` /
   `anki/sync.ts` 都不 import `obsidian`,
   便于单测。
@@ -286,7 +283,7 @@ npm run lint:fix
 | `no-static-styles-assignment` | `el.style.x = "固定值"` **和** `setCssProps({x:"固定值"})` 都会被拦 | 固定值改用 CSS class(`read-lens-hidden` 等);`setCssProps` 只用于**计算值**(定位/尺寸) |
 | `no-unsanitized/property` / `no-inner-html` | 图标用 `innerHTML` 赋值(`<template>.innerHTML` 也会报) | 用 `DOMParser` 解析本文件内的常量 SVG,再 `importNode` 进容器。**源码里必须带 `xmlns="http://www.w3.org/2000/svg"`**:XML 解析不会像 HTML 解析那样自动补命名空间,缺了它节点只是无命名空间的 `Element`,浏览器不渲染(按钮在、能点、图标空白——0.5.x 踩过,`test/svg-icons.test.mjs` 兜底) |
 | `prefer-active-doc` | 用了全局 `document` / `document.body`,弹出窗口里不生效 | 元素用 `el.doc` / `el.win`;新建浮层挂到 `activeDocument.body`;全局监听在主窗口和每个 `window-open` 的窗口各注册一份 |
-| `prefer-instanceof` ↔ `no-deprecated` | `instanceof Element` 与 `.instanceOf(Element)` 两条规则互相矛盾 | 按 `nodeType` 判断(`selection.ts` 的 `isElement`),与窗口无关,两条都不报 |
+| `prefer-instanceof` ↔ `no-deprecated` | `instanceof Element` 与 `.instanceOf(Element)` 两条规则互相矛盾 | 按 `nodeType` 判断,与窗口无关,两条都不报(旧 `selection.ts` 的 `isElement` 是这么写的,现已随浮卡移除) |
 | `prefer-setting-definitions` | 设置页只有 `display()`,1.13+ 的设置搜索搜不到 | 设置项写成一份行定义,`getSettingDefinitions()`(1.13+)和 `display()`(旧版)共用 |
 | `regex-lookbehind` / `no-control-regex` | 分句用了 lookbehind 和 `\u0000` | 改成「先插分隔符再 split」,不用 lookbehind |
 | `no-misused-promises` / `no-floating-promises` | 事件监听传 async、调用 async 不 await | 监听器改非 async,内部 `void this.xxx()`;`Plugin.onload()` 声明是 `void`,所以拆成 `onload(){ void this.init(); }` |
@@ -308,7 +305,7 @@ npm run lint:fix
 - `npm test` = `node --test test/*.test.mjs`。
 - 每个测试用 `test/helper.mjs` 把目标 `src/*.ts` 用 esbuild 打成临时 `.mjs` 再 import。
 - 需要 DOM 的用 **jsdom**(`article-dom-integration.test.mjs`、`library-view-cover.test.mjs`)。
-- 视图层无法在 CI 里点,所以**关键行为要有集成测试兜底**(包裹/解包、父子排布、选区换算、封面降级)。
+- 视图层无法在 CI 里点,所以**关键行为要有集成测试兜底**(包裹/解包、父子排布、区间换算、封面降级)。
 - `dict-install.test.mjs` 用 `fflate` 在 node 里造 zip,验证解压/校验/落盘/失败不写半截。
 - `audio-service.test.mjs` 用 esbuild 插件把 `obsidian` 换成桩,配合内存版 adapter 与假的
   `<audio>` / `speechSynthesis`,验证发音的缓存优先、负缓存、兜底与「连按只播后一个」。
