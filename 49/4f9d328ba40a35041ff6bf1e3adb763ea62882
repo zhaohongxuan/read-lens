@@ -1,0 +1,45 @@
+test/article-domtext.test.mjs
+  s_bffe6baae8f5e7::t_f843863e887c23 288
+  s_bffe6baae8f5e7::t_c57eb3a2734d12 266,268
+  s_bffe6baae8f5e7::t_a531d02ae6d99c 269,271-272
+  s_bffe6baae8f5e7::t_a7883b72a1b559 248-251,255-258,264,267,270,275-276,278,283-284,286,291-292,294,299,304,306,312,314,317,319,324,327-335,337,339,341-343,345,347,349-353
+  s_bffe6baae8f5e7::t_191f6e9eb595c8 322
+  s_bffe6baae8f5e7::t_69fd166cab924f 245-247,252-254,259-263,265,273-274,277,279-282,285,287,289-290,293,295-298,300-303,305,307-311,313,315-316,318,320-321,323,325-326,354
+  s_bffe6baae8f5e7::t_a38e32759c3e24 336,338,340,344,346,348
+src/article/view.ts
+  s_bffe6baae8f5e7::t_176af84f0cf6ec 2077
+  s_bffe6baae8f5e7::t_9f9bdfaf1a5677 1197
+  s_bffe6baae8f5e7::t_cf0ab125c65097 2010-2014
+  s_bffe6baae8f5e7::t_d87465776f766c 404
+  s_bffe6baae8f5e7::t_738367c26d904a 2459,2461,2463
+  s_bffe6baae8f5e7::t_b1b63b93ed600a 164-167,169
+  s_bffe6baae8f5e7::t_a044346120cb2d 2428,2444-2453,2455-2456,2458,2470-2471,2473,2477-2480,2489-2510,2518-2529,2531-2543,2548-2551
+  s_bffe6baae8f5e7::t_e2194dd560294d 2399
+  s_bffe6baae8f5e7::t_4c4a91d5a6e1d6 2127
+  s_bffe6baae8f5e7::t_a0b7f760dda6e2 2392,2397
+  s_bffe6baae8f5e7::t_5c7b6cfcb85f55 2429-2443,2454,2457,2460,2462,2464-2469,2472,2474-2475,2481-2487,2511-2517,2530,2544-2547,2552-2558
+  s_bffe6baae8f5e7::t_70efcb6176208e 168,170
+  s_bffe6baae8f5e7::t_b57462865787d9 2476,2488
+  s_bffe6baae8f5e7::t_e1773d5ae1426c 2818
+  s_bffe6baae8f5e7::t_aee4ee8b39f705 67
+src/article/domtext.ts
+  s_bffe6baae8f5e7::t_711521d48d68d8 254
+  s_bffe6baae8f5e7::t_cd28458160cb04 229,234-239,243,248,250-253,255,259,264-267,270-274,276
+  s_bffe6baae8f5e7::t_52c27f984d016f 230-233,240-242,244-247,249,256-258,260-263,268-269,275,277-282
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "494f9d328ba40a35041ff6bf1e3adb763ea62882",
+  "prompts": {},
+  "sessions": {
+    "s_bffe6baae8f5e7": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-8b3031b8-615a-490f-b66c-6a068ce6b063",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
