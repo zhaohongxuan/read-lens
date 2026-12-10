@@ -27,10 +27,12 @@ import {
 } from "./settings";
 import { readSelection, type SelectionInfo } from "./selection";
 import { TriggerIcon } from "./trigger-icon";
-import { Popover, type PopoverContent, type VocabItem } from "./popover";
+import { Popover, ALL_LABEL_IDS, type PopoverContent, type VocabItem } from "./popover";
 import { LLMClient, LLMError } from "./llm";
 import { buildSystemPrompt, buildUserPrompt, parseAnalysis } from "./prompt";
 import { Dictionary, addCoreRows, type DictEntry, type ShardData } from "./dict";
+import { Pronouncer } from "./audio";
+import type { Accent, PronunciationMode } from "./pronounce";
 import { pickKeyWords, mergeTerms } from "./tokenize";
 import { ReadLensView, VIEW_TYPE_READLENS } from "./view";
 import { ArticleView, VIEW_TYPE_ARTICLE } from "./article/view";
@@ -125,6 +127,7 @@ export default class ReadLensPlugin extends Plugin {
 	private popover!: Popover;
 	private llm!: LLMClient;
 	private dict!: Dictionary;
+	private pronouncer!: Pronouncer;
 	private settleTimer: number | null = null;
 	/** 分析结果缓存:同句同上下文同模型不重复请求。 */
 	private cache = new Map<string, PopoverContent>();
@@ -220,9 +223,20 @@ export default class ReadLensPlugin extends Plugin {
 			() => this.loadCoreIndex()
 		);
 
+		// 发音:音频缓存在插件目录的 audio/(点喇叭时才联网抓,见 audio.ts)
+		this.pronouncer = new Pronouncer(
+			{ adapter: this.app.vault.adapter, cacheDir: `${this.pluginDir()}/audio` },
+			{
+				mode: () => this.settings.pronunciation,
+				accent: () => this.settings.accent,
+			}
+		);
+
 		this.popover = new Popover({
 			sectionOrder: () => this.settings.sectionOrder,
 			maxVocab: () => this.settings.maxVocab ?? 5,
+			shownLabels: () => this.settings.shownLabels,
+			onClose: () => this.pronouncer?.stop(),
 			callbacks: () => ({
 				onAddWord: async (item) => {
 					const n = await this.addWordsToCanvas([this.itemToCard(item)]);
@@ -236,6 +250,10 @@ export default class ReadLensPlugin extends Plugin {
 				onReanalyze: () => {
 					if (this.lastSelection) this.openAndAnalyze(this.lastSelection, true);
 				},
+				onSpeak:
+					this.settings.pronunciation === "off"
+						? undefined
+						: (word) => this.speakWord(word),
 			}),
 		});
 		this.icon = new TriggerIcon({
@@ -505,6 +523,7 @@ export default class ReadLensPlugin extends Plugin {
 	onunload() {
 		this.icon?.destroy();
 		this.popover?.close();
+		this.pronouncer?.dispose();
 		if (this.settleTimer) window.clearTimeout(this.settleTimer);
 	}
 
@@ -722,11 +741,14 @@ export default class ReadLensPlugin extends Plugin {
 
 	// ------------------------------------------------------------------ 离线词典
 
+	/** 插件目录(相对 vault 根)。词典与发音缓存都放在这里。 */
+	private pluginDir(): string {
+		return this.manifest.dir ?? `${this.app.vault.configDir}/plugins/read-lens`;
+	}
+
 	/** 词典安装位置(插件目录下的 dict/)。 */
 	private dictHost(): DictHost {
-		const dir =
-			this.manifest.dir ?? `${this.app.vault.configDir}/plugins/read-lens`;
-		return { adapter: this.app.vault.adapter, pluginDir: dir };
+		return { adapter: this.app.vault.adapter, pluginDir: this.pluginDir() };
 	}
 
 	/**
@@ -764,6 +786,18 @@ export default class ReadLensPlugin extends Plugin {
 				8000
 			);
 		}
+	}
+
+	// ------------------------------------------------------------------ 发音
+
+	/** 朗读一个词(单词卡片上的喇叭按钮调用)。 */
+	speakWord(word: string): Promise<void> {
+		return this.pronouncer.speak(word);
+	}
+
+	/** 清空发音音频缓存(设置页按钮)。 */
+	async clearPronunciationCache(): Promise<boolean> {
+		return this.pronouncer.clearCache();
 	}
 
 	// ------------------------------------------------------------------ 阅读库
@@ -1107,7 +1141,7 @@ export default class ReadLensPlugin extends Plugin {
 			// 让出主线程,避免长时间卡住界面
 			await new Promise((r) => window.setTimeout(r, 0));
 		}
-		const base = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/read-lens`;
+		const base = this.pluginDir();
 		try {
 			await this.app.vault.adapter.write(
 				`${base}/${this.corePath}`,
@@ -1428,8 +1462,7 @@ export default class ReadLensPlugin extends Plugin {
 	/** 读取插件目录下的 JSON 文件(不存在返回 null)。 */
 	private async readJson<T>(rel: string): Promise<T | null> {
 		const adapter = this.app.vault.adapter;
-		const base = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/read-lens`;
-		const full = `${base}/${rel}`;
+		const full = `${this.pluginDir()}/${rel}`;
 		try {
 			const exists = await adapter.exists(full);
 			if (!exists) {
@@ -1956,6 +1989,24 @@ export default class ReadLensPlugin extends Plugin {
 	async loadSettings() {
 		const loaded = await this.loadData();
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+
+		// 发音设置:旧版本没有这两个字段,或被写成了非法值时回落到默认。
+		const mode: PronunciationMode = this.settings.pronunciation;
+		if (mode !== "off" && mode !== "online" && mode !== "system") {
+			this.settings.pronunciation = DEFAULT_SETTINGS.pronunciation;
+		}
+		const accent: Accent = this.settings.accent;
+		if (accent !== "us" && accent !== "uk") {
+			this.settings.accent = DEFAULT_SETTINGS.accent;
+		}
+		// 显示的词汇标签:只保留认识的 id(旧版本没有这个字段时用默认全选)
+		const shown: unknown = this.settings.shownLabels;
+		if (!Array.isArray(shown)) {
+			this.settings.shownLabels = DEFAULT_SETTINGS.shownLabels.slice();
+		} else {
+			const set = new Set(shown.filter((x): x is string => typeof x === "string"));
+			this.settings.shownLabels = ALL_LABEL_IDS.filter((id) => set.has(id));
+		}
 		// 默认生词本名改成了 Vocabulary.canvas:没存过路径、但旧默认文件还在的用户,继续用旧文件
 		if (!loaded?.canvasPath) {
 			const old = normalizePath("生词本.canvas");

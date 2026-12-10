@@ -21,6 +21,8 @@ export default defineConfig([
 		"docs",
 		".v",
 		"*.log",
+		// 本机 agent 工作区(里面是独立的 git worktree,自带一套 eslint / tsconfig 配置)
+		".agents",
 	]),
 	...obsidianmd.configs.recommended,
 	{

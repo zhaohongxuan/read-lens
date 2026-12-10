@@ -72,6 +72,8 @@ A card wall: 16:9 cover, title / author / word count / added date, plus analysis
 ### Other
 
 - Sidebar panel: select a sentence → translation / hard-sentence explanation / key words
+- Speaker button on every word card: click to hear it (recorded audio is fetched once and cached
+  locally; falls back to the system voice when unavailable)
 - Offline dictionary (ECDICT, 770k entries), loaded as letter shards on demand
 - LLM via any OpenAI-compatible endpoint (DeepSeek, Ollama, …)
 
@@ -128,6 +130,9 @@ After enabling: **Settings → ReadLens**
 | Weak highlight | Local-dictionary marks for hard words across the article |
 | Hide LLM toolbar | Hide analysis buttons, keep reading & vocabulary actions |
 | Vocabulary notebook | Canvas, default `Vocabulary.canvas`; rename or link another Canvas in settings. Known words live in the same Canvas with the "mastered" status |
+| Word pronunciation | Recorded audio (fetched on click, cached locally) / system voice only (offline) / off |
+| Accent | US / UK |
+| Vocabulary labels | Which labels to show on word cards (multi-select): CET4 / CET6 / IELTS / TOEFL / GRE / difficulty level (fallback when a word has no exam tag); turn all off to hide labels |
 
 ---
 
@@ -156,6 +161,9 @@ src/
   dict.ts              ECDICT shard lookup + lemmatisation
   dict-install.ts      (pure) unzip / validate / install the dictionary
   dict-download.ts     first-launch dictionary download
+  pronounce.ts         (pure) accent mapping, cache file names, system voice picking
+  audio.ts             pronunciation: fetch / cache / play recorded audio, system voice fallback
+  speak-button.ts      speaker button shared by the word-card renderers
   canvas.ts            Canvas notebook IO (pure)
   article/             whole-article reading: chunking, anchoring, layout, view
   library/             reading library: index, cover, meta, status, view
@@ -193,3 +201,6 @@ git push origin main --tags
 
 - [ECDICT](https://github.com/skywind3000/ECDICT) — MIT (dictionary data; not distributed in this
   repo, download and build it yourself)
+- Pronunciation audio is not bundled. It is fetched from Youdao's public `dictvoice` endpoint when
+  you press the speaker button and cached in the plugin folder; when unavailable, the operating
+  system's built-in speech synthesis is used. The audio remains the property of its rights holders.

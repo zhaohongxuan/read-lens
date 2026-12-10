@@ -10,6 +10,7 @@
 //   底部动作条: 加入全部 / 复制译文 / 重新分析
 
 import type { SelectionInfo } from "./selection";
+import { createSpeakButton } from "./speak-button";
 
 export interface VocabItem {
 	word: string;
@@ -37,6 +38,8 @@ export interface PopoverCallbacks {
 	onAddWord?: (item: VocabItem) => Promise<void> | void;
 	onAddAll?: (items: VocabItem[]) => Promise<void> | void;
 	onReanalyze?: () => void;
+	/** 朗读一个词;不传则不显示喇叭按钮(设置里关闭了发音)。 */
+	onSpeak?: (word: string) => Promise<void> | void;
 }
 
 /** 小节元信息:标签 + 内联 SVG 图标。 */
@@ -75,24 +78,45 @@ export const ALL_EXAM_TAGS: ReadonlySet<string> = new Set([
 ]);
 
 /** 把原始 tag 串(如 "zk gk cet4 ky")转成要显示的考试标签,固定顺序、去重。 */
-export function examLabels(tag: string | undefined): string[] {
+export function examLabels(tag: string | undefined, enabled?: readonly string[]): string[] {
 	const have = new Set((tag || "").toLowerCase().split(/\s+/).filter(Boolean));
 	return Object.keys(TAG_LABELS)
-		.filter((k) => have.has(k))
+		.filter((k) => have.has(k) && (!enabled || enabled.includes(k)))
 		.map((k) => TAG_LABELS[k]);
 }
 
-/** 把词的原始 tag 转成显示用的标签数组;没有考试标签时用难度等级兜底。 */
-export function tagDisplay(w: { tag?: string; level?: number }): { text: string; level?: number }[] {
-	const out: { text: string; level?: number }[] = examLabels(w.tag).map((text) => ({ text }));
-	if (out.length === 0 && w.level) {
+/**
+ * 设置页里可选的标签:五个考试标签 + 难度等级兜底。
+ * id 存进 `settings.shownLabels`(可多选);不传 enabled 时视为全选。
+ * `short` 是收起的下拉按钮上显示的短名(完整说明放在浮层里)。
+ */
+export const LABEL_OPTIONS: { id: string; label: string; short: string }[] = [
+	...Object.entries(TAG_LABELS).map(([id, label]) => ({ id, label, short: label })),
+	{ id: "level", label: "难度等级(没有考试标签时)", short: "难度等级" },
+];
+
+/** 全部可选标签的 id(默认全选)。 */
+export const ALL_LABEL_IDS: string[] = LABEL_OPTIONS.map((o) => o.id);
+
+/**
+ * 把词的原始 tag 转成显示用的标签数组;没有考试标签时用难度等级兜底。
+ * `enabled` 是设置里勾选的标签 id;关掉「难度等级」后兜底标签也不显示。
+ */
+export function tagDisplay(
+	w: { tag?: string; level?: number },
+	enabled?: readonly string[]
+): { text: string; level?: number }[] {
+	const out: { text: string; level?: number }[] = examLabels(w.tag, enabled).map((text) => ({ text }));
+	const levelOn = !enabled || enabled.includes("level");
+	if (out.length === 0 && w.level && levelOn) {
 		out.push({ text: LEVEL_LABELS[w.level] ?? `L${w.level}`, level: w.level });
 	}
 	return out;
 }
 
 function svg(inner: string): string {
-	return `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+	// xmlns 不能省:DOMParser 按 XML 解析,缺了它 `<svg>` 不在 SVG 命名空间,图标不会渲染
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 }
 function SVG_LIGHT() {
 	return svg('<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V18h6v-1.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/>');
@@ -129,6 +153,8 @@ export class Popover {
 			callbacks: () => PopoverCallbacks;
 			/** 重点词默认展示数量。 */
 			maxVocab?: () => number;
+			/** 设置里勾选要显示的词汇标签 id(不传 = 全显示)。 */
+			shownLabels?: () => string[];
 			onClose?: () => void;
 		}
 	) {}
@@ -276,17 +302,18 @@ export class Popover {
 	): void {
 		const row = list.createDiv({ cls: "read-lens-word" });
 
-		// 顶行:词 + 音标 + 词性 + 难度 + 加号
+		// 顶行:词 + 音标 + 喇叭 + 词性 + 难度 + 加号
 		const top = row.createDiv({ cls: "read-lens-word__top" });
 		top.createSpan({ cls: "read-lens-word__text", text: w.word });
 		if (w.phonetic) {
 			top.createSpan({ cls: "read-lens-word__ipa", text: `/ ${w.phonetic} /` });
 		}
+		if (cb.onSpeak) createSpeakButton(top, w.word, cb.onSpeak);
 		if (w.pos) {
 			top.createSpan({ cls: "read-lens-tag", text: w.pos });
 		}
 		// 考试标签(高考/四级/雅思…),没有则用难度等级兜底
-		for (const t of tagDisplay(w)) {
+		for (const t of tagDisplay(w, this.opts.shownLabels?.())) {
 			const cls = t.level ? `read-lens-level read-lens-level--${t.level}` : "read-lens-exam";
 			top.createSpan({ cls, text: t.text });
 		}

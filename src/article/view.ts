@@ -25,6 +25,7 @@ import type { Chunk } from "./chunk";
 import type { ArticleVocab } from "./prompt";
 import type { DictEntry } from "../dict";
 import { isMastered } from "../library/mastered";
+import { createSpeakButton } from "../speak-button";
 import {
 	layoutGroups,
 	MAX_CHILDREN_SHOWN,
@@ -2065,7 +2066,10 @@ export class ArticleView extends ItemView {
 		if (v?.phonetic) {
 			head.createSpan({ cls: "read-lens-word__ipa", text: `/ ${v.phonetic} /` });
 		}
-		for (const t of examLabels(v?.tag)) {
+		if (this.plugin.settings.pronunciation !== "off") {
+			createSpeakButton(head, v?.word ?? a.text, (word) => this.plugin.speakWord(word));
+		}
+		for (const t of examLabels(v?.tag, this.plugin.settings.shownLabels)) {
 			head.createSpan({ cls: "read-lens-exam", text: t });
 		}
 		if (v?.meaning) card.createDiv({ cls: "read-lens-al-card__body", text: v.meaning });

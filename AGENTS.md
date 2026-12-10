@@ -42,6 +42,32 @@ npm run deploy      # 构建 + 拷贝到 vault + 登记 community-plugins.json
 - `deploy` 默认目标是主 iCloud vault;用 `--vault "/path"` 或 `READ_LENS_VAULT` 覆盖。
 - `deploy` 会把本地 `dict/` 一起拷进插件目录;**没有 `dict/` 也没关系**——插件首次启动会自动下载(见下)。
 
+### 在真实应用里验证(Obsidian CLI)
+
+Obsidian 自带命令行 `/Applications/Obsidian.app/Contents/MacOS/obsidian-cli`(1.12+ 提供;
+别名 `obsidian`)。应用开着就能查状态、跑 JS、截图,不必让用户手动点 —— 视图层的行为
+(按钮在不在、图标渲染没渲染、点击有没有反应)都应该用它验证,不要只看单测。
+
+```bash
+CLI=/Applications/Obsidian.app/Contents/MacOS/obsidian-cli
+$CLI vaults verbose                              # 确认 vault 名
+$CLI plugins:enabled versions vault=xuan         # 确认插件已启用 + 版本
+$CLI plugin:reload id=read-lens vault=xuan       # 部署后重载插件(等价于手动关开)
+$CLI dev:errors vault=xuan                       # 插件有没有报错
+$CLI eval vault=xuan "code=$(cat /tmp/x.js)"     # 在渲染进程里跑 JS,返回值打印出来
+$CLI dev:dom vault=xuan selector=".read-lens-word__speak svg" attr=class
+$CLI dev:screenshot vault=xuan path=/tmp/shot.png
+```
+
+要点:
+- `eval` 里能拿到 `app.plugins.plugins["read-lens"]`,可以调它的私有方法造出浮卡 / 卡片来检查 DOM
+  (例如 `p.popover.open(info, content)`、`p.icon.show(rect)`);**代码里要有 `await`**,
+  否则顶层 `return` 会报 `Illegal return statement`。
+- 验证完把测试界面收掉:`p.popover.close()`、`p.icon.hide()`。
+- 截图是 Retina 2 倍像素,DOM 坐标要 ×2 再用 `sips -c <h> <w> --cropOffset <y> <x>` 裁剪;
+  **只看裁剪后的局部**,别把用户整屏笔记贴进对话。
+- `eval` / `dev:*` 只读检查;`reload` / `restart` 会打断用户,除非要让新构建生效,否则先问。
+
 ## 发布与版本约定(重要)
 
 - **release tag 必须与 `manifest.json` 的 `version` 完全一致,不带 `v` 前缀**:
@@ -117,6 +143,9 @@ src/
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
   dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘
   dict-download.ts   词典下载(requestUrl)、ensure/redownload、Notice 提示
+  pronounce.ts       (纯) 口音映射、缓存文件名、请求地址、系统语音挑选
+  audio.ts           发音服务:有道录音抓取(requestUrl)→ 插件目录 audio/ 缓存 → 播放 → 系统语音兜底
+  speak-button.ts    (纯 DOM) 单词卡片上的喇叭按钮,浮卡 / 侧边栏 / 精读 / 生词本共用
   canvas.ts          (纯) Canvas 生词本读写、卡片文本反向解析、删词/改文本、网格排布、去重
   tokenize.ts        (纯) 分词、停用词、重点词打分
   lemma.ts           (纯) 词形还原候选
@@ -220,13 +249,24 @@ docs/                screenshots(README 用)、social(分享图)
 ### 通用约定
 
 - **纯逻辑与 Obsidian 依赖分离**:`selection` / `prompt` / `tokenize` / `lemma` / `canvas` /
-  `dict` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` / `anki/protocol.ts` /
+  `dict` / `pronounce` / `speak-button` / `article/*`(除 view) / `library/*`(除 view) / `vocab/book.ts` / `anki/protocol.ts` /
   `anki/sync.ts` 都不 import `obsidian`,
   便于单测。
 - **LLM 一律走 `requestUrl`**(主进程,免 CORS),不要用浏览器 `fetch`。
 - **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:
   否则图标与文字按基线排,SVG 会偏高(踩过)。
 - 三个卡片按钮用**不同图标**区分:`+`→`check`(已加生词本)、`graduation-cap`(已掌握)、`x`(删除)。
+- **发音只在点击时联网**:渲染卡片绝不预取音频(hover/渲染是高频动作,不能拿别人的免费接口做
+  重复轰炸);抓到一次就缓存进 `<pluginDir>/audio/`,之后离线;**确认没有录音才记负缓存**
+  (非 200),断网不记(下次还能重试);失败一律静默退回系统语音,UI 不出错误态。
+- **喇叭按钮必须 `stopPropagation`**:精读卡片整体有点击行为(固定/取消固定),冒泡会被当成点了卡片。
+  `speak` 要在点击的同步执行期间调用(音频播放要求用户手势),不能用 `Promise.resolve().then(...)` 推迟。
+- **喇叭图标与文字对齐**:单词行是 `align-items: baseline`,按钮底边被压在文字基线上,图标中心会比
+  字母的视觉中心高几个像素 —— 用 `transform: translateY(0.3em)` 整体下移(`transform` 不占布局,
+  行高不变)。Obsidian 的 `button:not(.clickable-icon)` 特异性高于 `.read-lens-iconbtn`,它的
+  1px 内阴影描边要用 `button.read-lens-word__speak.read-lens-iconbtn` 才压得住。
+- **显示哪些词汇标签**由 `settings.shownLabels` 控制(存 `LABEL_OPTIONS` 的 id,默认全选);
+  `examLabels(tag, enabled)` / `tagDisplay(w, enabled)` 第二个参数不传 = 全选,视图层都要传设置进去。
 
 ## Lint(提交社区插件前必须 0 error)
 
@@ -244,7 +284,7 @@ npm run lint:fix
 | 规则 | 坑 | 修法 |
 | --- | --- | --- |
 | `no-static-styles-assignment` | `el.style.x = "固定值"` **和** `setCssProps({x:"固定值"})` 都会被拦 | 固定值改用 CSS class(`read-lens-hidden` 等);`setCssProps` 只用于**计算值**(定位/尺寸) |
-| `no-unsanitized/property` / `no-inner-html` | 图标用 `innerHTML` 赋值(`<template>.innerHTML` 也会报) | 用 `DOMParser` 解析本文件内的常量 SVG,再 `importNode` 进容器 |
+| `no-unsanitized/property` / `no-inner-html` | 图标用 `innerHTML` 赋值(`<template>.innerHTML` 也会报) | 用 `DOMParser` 解析本文件内的常量 SVG,再 `importNode` 进容器。**源码里必须带 `xmlns="http://www.w3.org/2000/svg"`**:XML 解析不会像 HTML 解析那样自动补命名空间,缺了它节点只是无命名空间的 `Element`,浏览器不渲染(按钮在、能点、图标空白——0.5.x 踩过,`test/svg-icons.test.mjs` 兜底) |
 | `prefer-active-doc` | 用了全局 `document` / `document.body`,弹出窗口里不生效 | 元素用 `el.doc` / `el.win`;新建浮层挂到 `activeDocument.body`;全局监听在主窗口和每个 `window-open` 的窗口各注册一份 |
 | `prefer-instanceof` ↔ `no-deprecated` | `instanceof Element` 与 `.instanceOf(Element)` 两条规则互相矛盾 | 按 `nodeType` 判断(`selection.ts` 的 `isElement`),与窗口无关,两条都不报 |
 | `prefer-setting-definitions` | 设置页只有 `display()`,1.13+ 的设置搜索搜不到 | 设置项写成一份行定义,`getSettingDefinitions()`(1.13+)和 `display()`(旧版)共用 |
@@ -270,6 +310,8 @@ npm run lint:fix
 - 需要 DOM 的用 **jsdom**(`article-dom-integration.test.mjs`、`library-view-cover.test.mjs`)。
 - 视图层无法在 CI 里点,所以**关键行为要有集成测试兜底**(包裹/解包、父子排布、选区换算、封面降级)。
 - `dict-install.test.mjs` 用 `fflate` 在 node 里造 zip,验证解压/校验/落盘/失败不写半截。
+- `audio-service.test.mjs` 用 esbuild 插件把 `obsidian` 换成桩,配合内存版 adapter 与假的
+  `<audio>` / `speechSynthesis`,验证发音的缓存优先、负缓存、兜底与「连按只播后一个」。
 - CI:`.github/workflows/ci.yml`,push/PR 到 main 跑测试 + 构建(Node 20/22)。
 
 ## Reference

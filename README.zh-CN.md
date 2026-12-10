@@ -66,6 +66,7 @@ two-column view, and vocabulary is stored as an Obsidian Canvas (one card per wo
 ### 其它
 
 - 侧边栏分析面板：选中一句 → 翻译 / 难点讲解 / 重点词
+- 单词卡片上的喇叭：点击朗读（真人录音抓一次后本地缓存；失败自动退回系统语音）
 - 本地离线词典（ECDICT，77 万词条，按首字母分片按需加载）
 - LLM 走 OpenAI 兼容接口（DeepSeek / Ollama / 任意兼容端点）
 
@@ -122,6 +123,9 @@ npm run deploy            # 部署时会自动带上 dict/
 | 弱高亮 | 本地词典标注全文够难的词（不调 LLM） |
 | 隐藏 LLM 工具条 | 隐藏分析相关按钮，只留阅读与词汇操作 |
 | 生词本 | Canvas，默认 `Vocabulary.canvas`，可在设置里重命名或关联其他 Canvas；已掌握的词也在里面，用状态区分 |
+| 单词卡片发音 | 真人发音（点击时联网、自动缓存）/ 仅系统语音（离线）/ 关闭 |
+| 口音 | 美式 / 英式 |
+| 显示的词汇标签 | 单词卡片上显示哪些标签（可多选）：CET4 / CET6 / IELTS / TOEFL / GRE / 难度等级（没有考试标签时兜底）；全部关闭则不显示 |
 
 ---
 
@@ -147,6 +151,9 @@ src/
   view.ts              侧边栏分析面板
   llm.ts               OpenAI 兼容客户端（requestUrl，免 CORS）
   dict.ts              ECDICT 分片查询 + 词形还原
+  pronounce.ts         发音纯逻辑：口音映射、缓存文件名、系统语音挑选
+  audio.ts             发音服务：有道录音抓取 / 本地缓存 / 播放 / 系统语音兜底
+  speak-button.ts      单词卡片上的喇叭按钮（各卡片共用）
   canvas.ts            Canvas 生词本读写（纯函数）
   article/             整篇精读：分块、锚点定位、排布、视图
   library/             阅读库：清单、封面、元信息、状态、视图
@@ -186,3 +193,5 @@ Release workflow 会校验 tag 与 `manifest.json` 一致，不一致直接失�
 ### 第三方数据
 
 - [ECDICT](https://github.com/skywind3000/ECDICT) —— MIT 许可（词典数据，本仓库不分发，需自行下载构建）
+- 发音音频：不随插件分发。点击喇叭时从有道公开的 `dictvoice` 接口获取并缓存在本机插件目录；
+  获取不到时使用操作系统自带的语音合成。音频版权归其权利人所有。
