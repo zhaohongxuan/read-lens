@@ -226,6 +226,60 @@ export function dropOverlapping<T extends { start: number; end: number }>(
 	return candidates.filter((c) => !priority.some((p) => rangesOverlap(c, p)));
 }
 
+/** 「点一侧 -> 把另一侧滚进视野」的输入(全部是视口坐标,纯数值,可单测)。 */
+export interface RevealInput {
+	/** 滚动容器可视区的上 / 下缘 */
+	viewTop: number;
+	viewBottom: number;
+	/** 必须露出来的目标:点正文高亮时是卡片,点卡片时是正文高亮 */
+	targetTop: number;
+	targetBottom: number;
+	/** 尽量一起留在视野里的另一头;没有就传 null */
+	otherTop: number | null;
+	otherBottom: number | null;
+	/** 容器当前 scrollTop 与可滚动的最大值 */
+	scrollTop: number;
+	maxScrollTop: number;
+	/** 上下留白(目标贴边时往里收一点) */
+	margin?: number;
+}
+
+/**
+ * 点选一侧后,容器该滚到哪个 scrollTop;返回 null 表示不用滚。
+ *
+ * - 目标已经完整可见 -> 不动(最常见的情况:两者本来就挨着)。
+ * - 目标和另一头**能同时放进视野** -> 滚到两者的并集居中,连线两头都看得到。
+ * - 两者离得太远(并集比视口高)或没有另一头 -> 只保证目标可见,且**滚得尽量少**
+ *   (另一头尽量留在原地);目标本身比视口还高时露出开头。
+ *
+ * 留白只决定「滚到哪」,不决定「要不要滚」:目标完整可见就一律不动。
+ */
+export function revealScrollTop(o: RevealInput): number | null {
+	const margin = o.margin ?? 24;
+	if (o.targetTop >= o.viewTop && o.targetBottom <= o.viewBottom) return null;
+	const top = o.viewTop + margin;
+	const bottom = o.viewBottom - margin;
+
+	let delta: number;
+	const hasOther = o.otherTop !== null && o.otherBottom !== null;
+	const unionTop = hasOther ? Math.min(o.otherTop as number, o.targetTop) : o.targetTop;
+	const unionBottom = hasOther ? Math.max(o.otherBottom as number, o.targetBottom) : o.targetBottom;
+	if (hasOther && unionBottom - unionTop <= bottom - top) {
+		const viewCenter = (o.viewTop + o.viewBottom) / 2;
+		delta = (unionTop + unionBottom) / 2 - viewCenter;
+	} else if (o.targetBottom - o.targetTop > bottom - top) {
+		// 目标比视口还高(超长卡片 / 跨很多行的高亮):一律露出开头
+		delta = o.targetTop - top;
+	} else if (o.targetTop < top) {
+		delta = o.targetTop - top;
+	} else {
+		delta = o.targetBottom - bottom;
+	}
+
+	const next = Math.max(0, Math.min(o.maxScrollTop, o.scrollTop + delta));
+	return Math.abs(next - o.scrollTop) < 1 ? null : next;
+}
+
 /**
  * 纵向连线(父卡片底部 -> 子卡片顶部)。
  * 适合「子卡片在父卡片正下方、略缩进」的布局;控制点走纵向,避免横向贝塞尔显得别扭。

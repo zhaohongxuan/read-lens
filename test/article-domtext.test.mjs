@@ -242,3 +242,113 @@ test("connectorPathVertical handles zero distance", () => {
 	assert.ok(d.startsWith("M 50 50"));
 	assert.ok(d.endsWith("50 50"));
 });
+
+// ---------------------------------------------------------------- revealScrollTop
+
+/**
+ * 视口 0..600、scrollTop=0 的默认输入,按需覆盖字段。
+ * 默认是「点正文高亮」的方向:目标 = 卡片,另一头 = 高亮。
+ */
+const reveal = (over = {}) => ({
+	viewTop: 0,
+	viewBottom: 600,
+	targetTop: 100,
+	targetBottom: 200,
+	otherTop: 100,
+	otherBottom: 130,
+	scrollTop: 0,
+	maxScrollTop: 5000,
+	...over,
+});
+
+test("revealScrollTop leaves things alone when the target is fully visible", () => {
+	assert.equal(D.revealScrollTop(reveal()), null);
+	// 完整可见就一律不动,哪怕贴着视口边缘(留白只决定「滚到哪」)
+	assert.equal(D.revealScrollTop(reveal({ targetTop: 10, targetBottom: 110 })), null);
+	// 被视口切掉一点 -> 要滚
+	assert.notEqual(
+		D.revealScrollTop(reveal({ targetTop: 100, targetBottom: 700, scrollTop: 100 })),
+		null
+	);
+});
+
+test("revealScrollTop centers the union when target and other both fit", () => {
+	// 高亮在 520..560,卡片在 700..800:并集 520..800 中心 660,视口中心 300 -> 滚 360
+	const top = D.revealScrollTop(
+		reveal({ otherTop: 520, otherBottom: 560, targetTop: 700, targetBottom: 800 })
+	);
+	assert.equal(top, 360);
+});
+
+test("revealScrollTop scrolls minimally when there is no other side", () => {
+	// 目标 900..1000:底边收进留白内,滚 1000 - 576 = 424
+	const top = D.revealScrollTop(
+		reveal({ otherTop: null, otherBottom: null, targetTop: 900, targetBottom: 1000 })
+	);
+	assert.equal(top, 424);
+});
+
+test("revealScrollTop scrolls minimally when target and other are too far apart", () => {
+	// 高亮在 20..60,卡片在 1500..1600:并集比视口高,只把卡片底边收进留白内
+	const top = D.revealScrollTop(
+		reveal({ otherTop: 20, otherBottom: 60, targetTop: 1500, targetBottom: 1600 })
+	);
+	assert.equal(top, 1600 - (600 - 24));
+	// 卡片在上方同理:顶边收进留白内
+	const up = D.revealScrollTop(
+		reveal({ otherTop: 900, otherBottom: 930, targetTop: -300, targetBottom: -200, scrollTop: 1200 })
+	);
+	assert.equal(up, 1200 + -300 - 24);
+});
+
+test("revealScrollTop shows the beginning of a target taller than the viewport", () => {
+	const top = D.revealScrollTop(
+		reveal({ otherTop: 10, otherBottom: 40, targetTop: 900, targetBottom: 1700 })
+	);
+	assert.equal(top, 900 - 24);
+});
+
+test("revealScrollTop clamps to the scrollable range", () => {
+	// 已经到底了,目标在下面也滚不动
+	assert.equal(
+		D.revealScrollTop(reveal({ otherTop: null, otherBottom: null, targetTop: 900, targetBottom: 1000, scrollTop: 400, maxScrollTop: 400 })),
+		null
+	);
+	// 目标在上方但已在顶部:不滚到负数
+	assert.equal(
+		D.revealScrollTop(reveal({ otherTop: null, otherBottom: null, targetTop: -200, targetBottom: -100, scrollTop: 0, maxScrollTop: 400 })),
+		null
+	);
+	// 需要滚 1024 但最多只能滚 500
+	assert.equal(
+		D.revealScrollTop(reveal({ otherTop: null, otherBottom: null, targetTop: 1500, targetBottom: 1600, maxScrollTop: 500 })),
+		500
+	);
+});
+
+// ---- 反向:点卡片,目标是正文高亮,另一头是卡片 ----
+
+test("revealScrollTop reverse: leaves things alone when the mark is fully visible", () => {
+	assert.equal(D.revealScrollTop(reveal({ targetTop: 300, targetBottom: 340 })), null);
+});
+
+test("revealScrollTop reverse: centers the union when mark and card both fit", () => {
+	// 卡片在 250..350,高亮在 700..740:并集 250..740 中心 495,视口中心 300 -> 滚 195
+	const top = D.revealScrollTop(
+		reveal({ otherTop: 250, otherBottom: 350, targetTop: 700, targetBottom: 740 })
+	);
+	assert.equal(top, 195);
+});
+
+test("revealScrollTop reverse: scrolls minimally to the mark when they are far apart", () => {
+	// 卡片在 1500..1600,高亮在 -200..-160(视口上方):高亮顶边收进留白内
+	const up = D.revealScrollTop(
+		reveal({ otherTop: 1500, otherBottom: 1600, targetTop: -200, targetBottom: -160, scrollTop: 2000 })
+	);
+	assert.equal(up, 2000 + -200 - 24);
+	// 高亮在卡片下方:高亮底边收进留白内
+	const down = D.revealScrollTop(
+		reveal({ otherTop: 20, otherBottom: 60, targetTop: 1500, targetBottom: 1560 })
+	);
+	assert.equal(down, 1560 - (600 - 24));
+});

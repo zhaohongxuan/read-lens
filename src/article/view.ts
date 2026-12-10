@@ -64,6 +64,7 @@ import {
 	unionBoxes,
 	connectorPath,
 	connectorPathVertical,
+	revealScrollTop,
 	type TextIndex,
 	type Box,
 } from "./domtext";
@@ -120,6 +121,11 @@ const CARD_ANCHOR_LIFT = 40;
 const SUMMARY_GAP = 16;
 /** 阅读速度估算(词/分钟),用于摘要卡片的「约 N 分钟」。 */
 const READING_WPM = 200;
+/**
+ * 点击高亮后延迟这么久才滚动:双击选词时第二次点击会先到,滚动必须让路,
+ * 否则正文会在鼠标底下跳走、选不中词(实测会打断「双击查词」)。
+ */
+const REVEAL_DELAY_MS = 220;
 
 /** CSS Custom Highlight API 的最小类型(lib.dom 版本不一定带)。 */
 interface LocateHighlightRegistry {
@@ -155,6 +161,13 @@ export class ArticleView extends ItemView {
 	private weakMarks: HTMLElement[] = [];
 	/** 被点击固定的卡片 id(鼠标移开也保持高亮) */
 	private pinnedId: string | null = null;
+	/** 已绑定过联动事件的高亮元素(重建高亮后避免重复绑定) */
+	private boundMarks = new WeakSet<HTMLElement>();
+	/** 借用来定位的高亮元素(属于别的锚点,不能抢它的事件) */
+	private borrowedMarks = new WeakSet<HTMLElement>();
+	/** 等待执行的「滚到卡片」定时器,以及它对应的锚点 id */
+	private revealTimer: number | null = null;
+	private revealId: string | null = null;
 
 	// ---- 搜索 ----
 	private searchBarEl!: HTMLElement;
@@ -388,6 +401,7 @@ export class ArticleView extends ItemView {
 
 	async onClose(): Promise<void> {
 		this.cancel();
+		this.cancelReveal();
 		this.resizeObs?.disconnect();
 		this.resizeObs = null;
 	}
@@ -1180,6 +1194,7 @@ export class ArticleView extends ItemView {
 	}
 
 	private clearResults(): void {
+		this.cancelReveal();
 		for (const a of this.anchors) {
 			// 注意:不能直接 remove <mark>,那会把它包着的文本节点一起删掉。
 			// 必须「解包」:把 mark 换成它自己的子节点,保留原文。
@@ -1992,7 +2007,11 @@ export class ArticleView extends ItemView {
 			// 否则卡片会变成「测不到位置」被丢到末尾、也没有连线
 			if (marks.length === 0) {
 				const host = this.findContainingMark(index, range.start);
-				if (host) marks = [host];
+				if (host) {
+					marks = [host];
+					// 借来的高亮属于别的锚点:只用来定位与连线,联动事件仍归原主人
+					this.borrowedMarks.add(host);
+				}
 			}
 		}
 
@@ -2055,6 +2074,7 @@ export class ArticleView extends ItemView {
 
 	/** 构建一张词汇卡片(第一列的独立词 / 第二列的句中词共用)。 */
 	private buildVocabCard(a: Anchor, host: HTMLElement, extraCls = ""): void {
+		this.bindMarks(a);
 		if (a.card) return;
 		const v = a.vocab;
 		const card = host.createDiv({ cls: `read-lens-al-card ${extraCls}`.trim() });
@@ -2104,7 +2124,7 @@ export class ArticleView extends ItemView {
 		card.addEventListener("mouseleave", () => this.setActive(a.id, false));
 		card.addEventListener("click", (ev) => {
 			ev.stopPropagation();
-			this.togglePin(a.id);
+			this.onCardClick(a, ev);
 		});
 		a.card = card;
 	}
@@ -2369,17 +2389,14 @@ export class ArticleView extends ItemView {
 				continue;
 			}
 
-			// hover 联动 + 点击固定选中
+			// hover 联动 + 点击固定选中(并滚到对应的正文高亮)
 			card.addEventListener("mouseenter", () => this.setActive(a.id, true));
 			card.addEventListener("mouseleave", () => this.setActive(a.id, false));
 			card.addEventListener("click", (ev) => {
 				ev.stopPropagation();
-				this.togglePin(a.id);
+				this.onCardClick(a, ev);
 			});
-			for (const m of a.marks) {
-				m.addEventListener("mouseenter", () => this.setActive(a.id, true));
-				m.addEventListener("mouseleave", () => this.setActive(a.id, false));
-			}
+			this.bindMarks(a);
 			a.card = card;
 		}
 	}
@@ -2406,6 +2423,137 @@ export class ArticleView extends ItemView {
 			r.path?.toggleClass("is-active", on);
 			for (const m of r.marks) m.toggleClass("is-active", on);
 		}
+	}
+
+	// ------------------------------------------------------------------ 正文高亮 <-> 卡片
+
+	/**
+	 * 给锚点的正文高亮绑定联动:悬停点亮两侧,点击选中卡片并滚到卡片。
+	 * 难点句和独立重点词共用(句中词没有自己的高亮,这里是空操作)。
+	 */
+	private bindMarks(a: Anchor): void {
+		for (const m of a.marks) {
+			if (this.boundMarks.has(m) || this.borrowedMarks.has(m)) continue;
+			this.boundMarks.add(m);
+			m.addEventListener("mouseenter", () => this.setActive(a.id, true));
+			m.addEventListener("mouseleave", () => this.setActive(a.id, false));
+			m.addEventListener("click", (ev) => this.onMarkClick(a, ev));
+		}
+	}
+
+	/** 点击正文里的高亮(单词 / 难点句):选中卡片,卡片不在视野里就滚过去。 */
+	private onMarkClick(a: Anchor, ev: MouseEvent): void {
+		this.pick(a, ev, (x) => this.revealCard(x));
+	}
+
+	/** 点击卡片:选中卡片,对应的正文高亮不在视野里就滚过去。 */
+	private onCardClick(a: Anchor, ev: MouseEvent): void {
+		this.pick(a, ev, (x) => this.revealMark(x));
+	}
+
+	/**
+	 * 点选一侧(正文高亮 / 卡片):固定选中,再把另一侧滚进视野;再点一次取消选中。
+	 * 双击、拖选文本都不算点选 —— 那种情况下内容不该在鼠标底下动。
+	 */
+	private pick(a: Anchor, ev: MouseEvent, reveal: (a: Anchor) => void): void {
+		// 双击的第二次点击:是在选词 —— 取消还没执行的滚动,并撤销第一次点击的选中
+		if (ev.detail > 1) {
+			const pending = this.revealId === a.id;
+			this.cancelReveal();
+			if (pending && this.pinnedId === a.id) this.togglePin(a.id);
+			return;
+		}
+		const sel = this.leftEl.win.getSelection();
+		if (sel && !sel.isCollapsed) return; // 拖选文本
+		const wasPinned = this.pinnedId === a.id;
+		this.togglePin(a.id);
+		if (wasPinned) return;
+		// 稍等一下再滚(给双击留出取消的时间);期间选区变成非空也会放弃
+		this.cancelReveal();
+		this.revealId = a.id;
+		this.revealTimer = window.setTimeout(() => {
+			this.revealTimer = null;
+			this.revealId = null;
+			const s = this.leftEl?.win.getSelection();
+			if (s && !s.isCollapsed) return;
+			const cur = this.anchors.find((x) => x.id === a.id);
+			if (cur) reveal(cur);
+		}, REVEAL_DELAY_MS);
+	}
+
+	private cancelReveal(): void {
+		if (this.revealTimer === null) return;
+		window.clearTimeout(this.revealTimer);
+		this.revealTimer = null;
+		this.revealId = null;
+	}
+
+	/** 锚点正文高亮在视口里的上下缘(跨多个 <mark> 取并集);没有可测的高亮返回 null。 */
+	private markExtent(a: Anchor): { top: number; bottom: number } | null {
+		let top: number | null = null;
+		let bottom: number | null = null;
+		for (const m of a.marks) {
+			if (!m.isConnected) continue;
+			const r = m.getBoundingClientRect();
+			if (r.width === 0 && r.height === 0) continue;
+			top = top === null ? r.top : Math.min(top, r.top);
+			bottom = bottom === null ? r.bottom : Math.max(bottom, r.bottom);
+		}
+		return top === null || bottom === null ? null : { top, bottom };
+	}
+
+	/** 卡片在视口里的上下缘(卡片不存在 / 被隐藏返回 null)。 */
+	private cardExtent(a: Anchor): { top: number; bottom: number } | null {
+		const card = a.card;
+		if (!card || a.hidden || !card.isConnected) return null;
+		const c = card.getBoundingClientRect();
+		return { top: c.top, bottom: c.bottom };
+	}
+
+	/**
+	 * 把锚点的卡片滚进视野(已经完整可见就不动)。
+	 * 原文高亮和卡片离得近时两者一起居中,离得远时优先保证卡片可见、且滚得尽量少。
+	 */
+	private revealCard(a: Anchor): void {
+		const scroller = this.scrollEl;
+		const card = this.cardExtent(a);
+		if (!scroller || !card) return;
+		const mark = this.markExtent(a);
+		this.scrollToReveal(scroller, card, mark);
+	}
+
+	/**
+	 * 把锚点的正文高亮滚进视野(点击卡片后的反向联动;已经完整可见就不动)。
+	 * 句中词没有自己的高亮,滚到它所属的难点句。
+	 */
+	private revealMark(a: Anchor): void {
+		const scroller = this.scrollEl;
+		if (!scroller) return;
+		const owner = a.parentId ? this.anchors.find((x) => x.id === a.parentId) : a;
+		const mark = owner ? this.markExtent(owner) : null;
+		if (!mark) return; // 定位不到原文(只有卡片的锚点):不滚
+		this.scrollToReveal(scroller, mark, this.cardExtent(a));
+	}
+
+	/** 目标(target)必须露出来,另一头(other)尽量一起留着;不用滚就什么都不做。 */
+	private scrollToReveal(
+		scroller: HTMLElement,
+		target: { top: number; bottom: number },
+		other: { top: number; bottom: number } | null
+	): void {
+		const view = scroller.getBoundingClientRect();
+		const top = revealScrollTop({
+			viewTop: view.top,
+			viewBottom: view.bottom,
+			targetTop: target.top,
+			targetBottom: target.bottom,
+			otherTop: other?.top ?? null,
+			otherBottom: other?.bottom ?? null,
+			scrollTop: scroller.scrollTop,
+			maxScrollTop: scroller.scrollHeight - scroller.clientHeight,
+		});
+		if (top === null) return;
+		scroller.scrollTo({ top, behavior: "smooth" });
 	}
 
 	// ------------------------------------------------------------------ 排布与连线
@@ -2667,10 +2815,7 @@ export class ArticleView extends ItemView {
 		);
 		if (marks.length === 0) return false;
 		a.marks = marks;
-		for (const m of marks) {
-			m.addEventListener("mouseenter", () => this.setActive(a.id, true));
-			m.addEventListener("mouseleave", () => this.setActive(a.id, false));
-		}
+		this.bindMarks(a);
 		return true;
 	}
 }
