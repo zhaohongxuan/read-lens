@@ -1,0 +1,56 @@
+src/vocab/context.ts
+  s_bffe6baae8f5e7::t_61f6328f347146 9-36
+src/article/view.ts
+  s_bffe6baae8f5e7::t_5c58d856b8bfd3 855
+  s_bffe6baae8f5e7::t_f7837f332550d9 58
+src/settings.ts
+  s_bffe6baae8f5e7::t_bb654a910ce327 78
+  s_bffe6baae8f5e7::t_80a4d009960d91 15,37-41
+test/svg-icons.test.mjs
+  s_bffe6baae8f5e7::t_8507b06c82fa0c 15
+src/labels.ts
+  s_bffe6baae8f5e7::t_bb654a910ce327 2
+  s_bffe6baae8f5e7::t_341f3b46218300 1
+src/tokenize.ts
+  s_bffe6baae8f5e7::t_543af3829f574e 1
+src/vocab/view.ts
+  s_bffe6baae8f5e7::t_bb654a910ce327 312
+  s_bffe6baae8f5e7::t_ee8dc380c99f8a 20
+styles.css
+  s_bffe6baae8f5e7::t_fcfe9126a11c7f 2,160
+  s_bffe6baae8f5e7::t_aa612ac9db0c2e 1505-1506
+  s_bffe6baae8f5e7::t_8bf90a87c7dd86 4
+  s_bffe6baae8f5e7::t_d2353bfd14ca67 15
+test/vocab-context.test.mjs
+  s_bffe6baae8f5e7::t_01915a5e145210 129-146
+test/labels.test.mjs
+  s_bffe6baae8f5e7::t_87bea3f3802c1c 5-6,8,17,23,27,31,35,39,49,59
+src/speak-button.ts
+  s_bffe6baae8f5e7::t_bb654a910ce327 1
+src/main.ts
+  s_bffe6baae8f5e7::t_275eaf8883eb6a 408,417-418,420-423,426
+  s_bffe6baae8f5e7::t_41db033ec2e7da 114-119
+  s_bffe6baae8f5e7::t_f4a74a34c26d45 375
+  s_bffe6baae8f5e7::t_c78b25cd7f337d 2,24
+src/audio.ts
+  s_bffe6baae8f5e7::t_bb654a910ce327 74
+test/tokenize.test.mjs
+  s_bffe6baae8f5e7::t_4917792ce5be10 29,31-32
+  s_bffe6baae8f5e7::t_1b089618af1a5e 7-11,14-15,17,21-22,25,28,30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "adf87045e4289bd5815203b5302d2a716f271a75",
+  "prompts": {},
+  "sessions": {
+    "s_bffe6baae8f5e7": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-8b3031b8-615a-490f-b66c-6a068ce6b063",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
