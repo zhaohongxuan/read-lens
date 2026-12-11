@@ -46,14 +46,17 @@ A card wall: 16:9 cover, title / author / word count / added date, plus analysis
   curves; hover and click stay in sync
 - **Hard sentences** are explained by an LLM — in context, focusing on what makes them hard and how
   to read them
+- **Key phrases** (collocations, phrasal verbs, idioms) are explained by the LLM too: highlighted in
+  the text, with their card in the right column
 - **Key words** are looked up in a local ECDICT dictionary (phonetic, part of speech, Chinese
   definition, exam tags) — instant and offline
-- Words that appear inside a hard sentence become **child cards** under that sentence (indented and
-  linked), at most 3 shown per sentence with an expand toggle
+- Words **stay out of the right column**: they are only highlighted, and **clicking one pops up its
+  definition card** right next to it (weakly highlighted words look up the dictionary on click too).
+  Turn on "Show word cards in the right column" in settings to put them back
 - Three highlight styles: **fill**, **underline**, **dashed**; selecting a card deepens the matching
   highlight in the text
-- **Search** within the word-card list; click a card to pin it
-- Select a word → right-click → **add to key vocabulary / add to notebook**
+- **Search** words / phrases and jump between hits; click a card to pin it
+- Select a word → right-click → **mark as key word / add to notebook**
 - Results are cached per chunk under `.readlens/` inside the vault; only changed chunks are re-analysed
 
 ### 🗂 Reading library (Gallery)
@@ -126,7 +129,8 @@ After enabling: **Settings → ReadLens**
 | Chunk size / concurrency | Default 900 / 2 |
 | Highlight style | fill / underline / dashed |
 | Card layout | stack from top (default) / align to text |
-| Weak highlight | Local-dictionary marks for hard words across the article |
+| Weak highlight | Local-dictionary marks for hard words across the article; clicking one pops up its dictionary entry |
+| Show word cards in the right column | Off (default): words are only highlighted and pop up on click; on: every key word gets a card and a connector in the right column |
 | Hide LLM toolbar | Hide analysis buttons, keep reading & vocabulary actions |
 | Vocabulary notebook | Canvas, default `Vocabulary.canvas`; rename or link another Canvas in settings. Known words live in the same Canvas with the "mastered" status |
 | Word pronunciation | Recorded audio (fetched on click, cached locally) / system voice only (offline) / off |
