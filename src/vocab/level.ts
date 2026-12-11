@@ -143,11 +143,6 @@ export function classifyWord(
 	return "rare";
 }
 
-/** 该词是否需要高亮(未知 = 稍难 + 生僻)。 */
-export function isUnknown(rank: number | undefined, level: number, unknownIsKnown = true): boolean {
-	return classifyWord(rank, level, unknownIsKnown) !== "known";
-}
-
 /**
  * 某档的样例词:在该档的 rank 区间里等距取样(按名次升序的 list)。
  * 只取纯字母、长度 ≥ 3 的词,避免把缩写和符号放进样例。
@@ -234,16 +229,6 @@ export function statusShares(
 		learning: counts.learning / tokens.length,
 		rare: counts.rare / tokens.length,
 	};
-}
-
-/** 覆盖率:文本里「已知」的词次占比(0~1)。 */
-export function coverageOf(
-	text: string,
-	rankOf: (word: string) => number | undefined,
-	level: number,
-	unknownIsKnown = true
-): number {
-	return statusShares(text, rankOf, level, unknownIsKnown).known;
 }
 
 /** 由名次表建「词 -> 名次」映射(名次表需按名次升序,同词取最小名次)。 */

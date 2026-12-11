@@ -96,17 +96,6 @@ export function planWrap(index: TextIndex, start: number, end: number): WrapPlan
 	return out;
 }
 
-/** 由包裹计划还原出 plain 里的区间(用于校验)。 */
-export function planToRange(index: TextIndex, plan: WrapPlan[]): { start: number; end: number } | null {
-	if (plan.length === 0) return null;
-	const first = plan[0];
-	const last = plan[plan.length - 1];
-	const fp = index.pieces.find((p) => p.node === first.node);
-	const lp = index.pieces.find((p) => p.node === last.node);
-	if (!fp || !lp) return null;
-	return { start: fp.start + first.from, end: lp.start + last.to };
-}
-
 /** 矩形(用于连线与卡片定位),与 DOMRect 结构兼容。 */
 export interface Box {
 	left: number;
@@ -131,27 +120,6 @@ export function unionBoxes(boxes: Box[]): Box | null {
 		bottom = Math.max(bottom, b.bottom);
 	}
 	return { left, top, right, bottom, width: right - left, height: bottom - top };
-}
-
-/**
- * 卡片纵向排布:每张卡片对齐到自己的锚点,但不与上一张重叠。
- * @param anchors 锚点 y(已按文档顺序排好)
- * @param heights 各卡片高度
- * @param gap 卡片间距
- */
-export function layoutCards(
-	anchors: number[],
-	heights: number[],
-	gap = 12
-): number[] {
-	const tops: number[] = [];
-	let prevBottom = -Infinity;
-	for (let i = 0; i < anchors.length; i++) {
-		const top = Math.max(anchors[i], prevBottom + gap);
-		tops.push(top);
-		prevBottom = top + (heights[i] ?? 0);
-	}
-	return tops;
 }
 
 /** 三次贝塞尔连线路径:从锚点右缘到卡片左缘。 */
@@ -191,21 +159,6 @@ export function layoutCardsMixed(
 		const top = want === null || want === undefined ? base : Math.max(want, base);
 		tops.push(top);
 		prevBottom = top + h;
-	}
-	return tops;
-}
-
-/**
- * 卡片从顶部顺次堆叠(不跟随锚点位置)。
- * 用于「右侧卡片从顶部开始展示」—— 避免文章开头有大图时右栏顶部空一大块。
- */
-export function stackCards(heights: number[], gap = 12): number[] {
-	const tops: number[] = [];
-	let prevBottom = -Infinity;
-	for (const h of heights) {
-		const top = prevBottom === -Infinity ? 0 : prevBottom + gap;
-		tops.push(top);
-		prevBottom = top + (h ?? 0);
 	}
 	return tops;
 }

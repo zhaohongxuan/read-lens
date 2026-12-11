@@ -1,15 +1,6 @@
 // 单词卡片上的词汇标签:ECDICT 的考试标签 / 难度等级 -> 显示用文字。
 // 纯函数,不依赖 DOM / obsidian(精读 / 生词本 / 设置页共用)。
 
-/** 难度等级 -> 中文标签(无考试标签时兜底用)。 */
-export const LEVEL_LABELS: Record<number, string> = {
-	1: "入门",
-	2: "高考",
-	3: "四六级",
-	4: "进阶",
-	5: "高阶",
-};
-
 /**
  * ECDICT 考试标签 -> 显示用的大写英文。只标这五个,其余(中考 / 高考 / 考研…)一律不标。
  * 对象里的顺序就是显示顺序:四级、六级、雅思、托福、GRE。
@@ -47,19 +38,3 @@ export const LABEL_OPTIONS: { id: string; label: string; short: string }[] = [
 
 /** 全部可选标签的 id(默认全选)。 */
 export const ALL_LABEL_IDS: string[] = LABEL_OPTIONS.map((o) => o.id);
-
-/**
- * 把词的原始 tag 转成显示用的标签数组;没有考试标签时用难度等级兜底。
- * `enabled` 是设置里勾选的标签 id;关掉「难度等级」后兜底标签也不显示。
- */
-export function tagDisplay(
-	w: { tag?: string; level?: number },
-	enabled?: readonly string[]
-): { text: string; level?: number }[] {
-	const out: { text: string; level?: number }[] = examLabels(w.tag, enabled).map((text) => ({ text }));
-	const levelOn = !enabled || enabled.includes("level");
-	if (out.length === 0 && w.level && levelOn) {
-		out.push({ text: LEVEL_LABELS[w.level] ?? `L${w.level}`, level: w.level });
-	}
-	return out;
-}

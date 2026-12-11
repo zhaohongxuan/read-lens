@@ -18,11 +18,6 @@ export interface LLMConfig {
 	reasoningEffort?: string;
 }
 
-export interface LLMResult {
-	/** 模型原始输出文本(已按小节切分前的全文) */
-	text: string;
-}
-
 /** 一个最小的 HTTP POST 响应结构,兼容 Obsidian requestUrl 的子集。 */
 export interface HttpResult {
 	status: number;

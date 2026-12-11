@@ -79,19 +79,6 @@ test("isDictInstalled becomes true after install", async () => {
 	assert.equal(await D.isDictInstalled(host), true);
 });
 
-test("installedDictMeta reads meta", async () => {
-	const { host } = makeHost();
-	await D.installDictFromZip(host, goodZip());
-	const m = await D.installedDictMeta(host);
-	assert.equal(m.count, 770237);
-	assert.deepEqual(m.shards, ["a", "b", "_other"]);
-});
-
-test("installedDictMeta is null when not installed", async () => {
-	const { host } = makeHost();
-	assert.equal(await D.installedDictMeta(host), null);
-});
-
 test("install fails when required file missing, and writes nothing", async () => {
 	const { host, files } = makeHost();
 	const bad = zipSync({ "a.json": strToU8(shardA) });

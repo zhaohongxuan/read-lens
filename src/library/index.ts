@@ -66,10 +66,6 @@ export function hasItem(lib: LibraryIndex, path: string): boolean {
 	return lib.items.some((it) => it.path === path);
 }
 
-export function findItem(lib: LibraryIndex, path: string): LibraryItem | undefined {
-	return lib.items.find((it) => it.path === path);
-}
-
 /**
  * 加入一篇。已存在则不重复加(返回 added=false),原条目保持不变。
  * @param addedAt 缺省用当前时间
@@ -175,32 +171,6 @@ export function staleItems(
 	exists: (path: string) => boolean
 ): LibraryItem[] {
 	return lib.items.filter((it) => !exists(it.path));
-}
-
-/** 清理失效项。 */
-export function pruneStale(
-	lib: LibraryIndex,
-	exists: (path: string) => boolean
-): LibraryIndex {
-	return { ...lib, items: lib.items.filter((it) => exists(it.path)) };
-}
-
-/**
- * 上下篇导航:在「已排序」的条目里找到当前路径的前后项。
- * @param items 已按当前排序规则排好的条目
- * @returns prev/next(不存在则为 undefined)
- */
-export function neighbors(
-	items: LibraryItem[],
-	path: string
-): { prev?: LibraryItem; next?: LibraryItem; index: number } {
-	const index = items.findIndex((it) => it.path === path);
-	if (index < 0) return { index: -1 };
-	return {
-		prev: index > 0 ? items[index - 1] : undefined,
-		next: index < items.length - 1 ? items[index + 1] : undefined,
-		index,
-	};
 }
 
 /**

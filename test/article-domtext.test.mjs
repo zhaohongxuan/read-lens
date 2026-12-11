@@ -98,18 +98,6 @@ test("planWrap returns empty for invalid range", () => {
 	assert.deepEqual(D.planWrap(idx, 3, 1), []);
 });
 
-test("planToRange round-trips", () => {
-	const n1 = fakeNode("Hello ");
-	const n2 = fakeNode("world");
-	const idx = D.buildTextIndex([
-		{ node: n1, text: "Hello " },
-		{ node: n2, text: "world" },
-	]);
-	const plan = D.planWrap(idx, 3, 9);
-	const r = D.planToRange(idx, plan);
-	assert.deepEqual(r, { start: 3, end: 9 });
-});
-
 test("trimRange strips surrounding whitespace", () => {
 	const plain = "  hello world  ";
 	assert.deepEqual(D.trimRange(plain, 0, plain.length), { start: 2, end: 13 });
@@ -134,19 +122,6 @@ test("unionBoxes merges boxes", () => {
 
 test("unionBoxes returns null for empty", () => {
 	assert.equal(D.unionBoxes([]), null);
-});
-
-test("layoutCards aligns to anchors without overlap", () => {
-	const tops = D.layoutCards([100, 110, 500], [50, 60, 40], 10);
-	assert.equal(tops[0], 100);
-	// 第二张:锚点 110 < 上一张底部 150 + 10 -> 推到 160
-	assert.equal(tops[1], 160);
-	// 第三张:锚点 500 足够远 -> 对齐锚点
-	assert.equal(tops[2], 500);
-});
-
-test("layoutCards handles empty input", () => {
-	assert.deepEqual(D.layoutCards([], []), []);
 });
 
 test("connectorPath produces a cubic bezier between points", () => {
@@ -192,20 +167,6 @@ test("layoutCardsMixed never produces huge values", () => {
 
 test("layoutCardsMixed handles empty input", () => {
 	assert.deepEqual(D.layoutCardsMixed([], []), []);
-});
-
-test("stackCards starts at 0 and stacks with gap", () => {
-	assert.deepEqual(D.stackCards([50, 60, 40], 10), [0, 60, 130]);
-});
-
-test("stackCards handles empty", () => {
-	assert.deepEqual(D.stackCards([]), []);
-});
-
-test("stackCards never produces huge values", () => {
-	const tops = D.stackCards([50, 50, 50, 50], 12);
-	assert.deepEqual(tops, [0, 62, 124, 186]);
-	for (const t of tops) assert.ok(t < 10000);
 });
 
 test("rangesOverlap detects real overlap", () => {

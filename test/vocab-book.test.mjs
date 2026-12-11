@@ -137,11 +137,10 @@ test("cardTextWithMeta writes no meta line for empty meta", () => {
 	assert.equal(B.cardTextWithMeta(card(), {}), C.cardMarkdown(card()));
 });
 
-test("withStage / withTags / withoutTag do not mutate", () => {
+test("withStage / withTags do not mutate", () => {
 	const meta = { at: "x", tags: ["a"] };
 	assert.deepEqual(B.withStage(meta, "mastered"), { at: "x", tags: ["a"], stage: "mastered" });
 	assert.deepEqual(B.withTags(meta, ["b", "#a", " "]), { at: "x", tags: ["a", "b"] });
-	assert.deepEqual(B.withoutTag(meta, "A"), { at: "x", tags: [] });
 	assert.deepEqual(meta, { at: "x", tags: ["a"] });
 });
 

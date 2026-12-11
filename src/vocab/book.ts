@@ -145,13 +145,6 @@ export function withAnki(meta: VocabMeta, anki: VocabAnki): VocabMeta {
 	return { ...meta, anki };
 }
 
-/** 去掉一个标签。 */
-export function withoutTag(meta: VocabMeta, tag: string): VocabMeta {
-	const key = normalizeTag(tag);
-	const tags = (meta.tags ?? []).map(normalizeTag).filter((t) => t && t !== key);
-	return { ...meta, tags };
-}
-
 // ------------------------------------------------------------------ 查询
 
 export type VocabSort = "added" | "rank" | "word";

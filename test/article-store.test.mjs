@@ -82,13 +82,6 @@ test("pendingHashes returns all when model changed", () => {
 	assert.deepEqual(S.pendingHashes(s, ["a", "b"], "new-model"), ["a", "b"]);
 });
 
-test("isComplete reflects pending", () => {
-	const s = S.emptyStore("A.md", "h");
-	s.chunks.push(chunk("a"));
-	assert.equal(S.isComplete(s, ["a"]), true);
-	assert.equal(S.isComplete(s, ["a", "b"]), false);
-});
-
 test("mergeChunks appends new results", () => {
 	const s = S.emptyStore("A.md", "h");
 	const merged = S.mergeChunks(s, [chunk("a"), chunk("b")], ["a", "b"]);
@@ -208,7 +201,7 @@ test("removeWord hides words coming from chunk results", () => {
 	const s = storeWith({ chunks: [chunk("c1")] }); // chunk 默认含 alpha
 	const out = S.removeWord(s, "alpha");
 	assert.equal(S.isRemoved(out, "alpha"), true);
-	assert.equal(S.visibleVocab(out).length, 0);
+	assert.deepEqual(out.removedWords, ["alpha"]);
 });
 
 test("removeWord is idempotent and case-insensitive", () => {
@@ -219,28 +212,6 @@ test("removeWord is idempotent and case-insensitive", () => {
 
 test("isRemoved handles null store", () => {
 	assert.equal(S.isRemoved(null, "x"), false);
-});
-
-test("visibleVocab puts manual words first and dedupes", () => {
-	const s = storeWith({
-		manualVocab: [{ word: "rigorous" }],
-		chunks: [chunk("c1")], // alpha
-	});
-	const out = S.visibleVocab(s);
-	assert.deepEqual(out.map((v) => v.word), ["rigorous", "alpha"]);
-});
-
-test("visibleVocab excludes removed words", () => {
-	const s = storeWith({
-		manualVocab: [{ word: "rigorous" }],
-		removedWords: ["rigorous"],
-		chunks: [chunk("c1")],
-	});
-	assert.deepEqual(S.visibleVocab(s).map((v) => v.word), ["alpha"]);
-});
-
-test("visibleVocab on null store is empty", () => {
-	assert.deepEqual(S.visibleVocab(null), []);
 });
 
 test("parseStore sanitizes manualVocab and removedWords", () => {
@@ -356,13 +327,7 @@ test("addManualQuote un-removes a previously removed quote", () => {
 	assert.equal(S.isQuoteRemoved(s, "same quote"), true);
 	s = S.addManualQuote(s, "Same Quote", "e").store;
 	assert.equal(S.isQuoteRemoved(s, "same quote"), false);
-	assert.equal(S.isManualQuote(s, "same quote"), true);
-});
-
-test("findManualQuote / isManualQuote handle null store and empty quote", () => {
-	assert.equal(S.findManualQuote(null, "q"), undefined);
-	assert.equal(S.isManualQuote(null, "q"), false);
-	assert.equal(S.isManualQuote(storeWith(), "  "), false);
+	assert.equal(s.manualQuotes.length, 1);
 });
 
 test("updateManualQuote overwrites existing entry", () => {

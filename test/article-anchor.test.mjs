@@ -85,18 +85,6 @@ test("empty inputs return null", () => {
 	assert.equal(A.locateQuote(PLAIN, "   "), null);
 });
 
-test("locateQuotes preserves order and nulls", () => {
-	const res = A.locateQuotes(PLAIN, [
-		"the economic impact seems to be dramatically behind",
-		"not present at all here",
-		"How to reconcile the fact that they are doing so well on evals?",
-	]);
-	assert.equal(res.length, 3);
-	assert.ok(res[0]);
-	assert.equal(res[1], null);
-	assert.ok(res[2]);
-});
-
 test("buildNormIndex maps back to original indices", () => {
 	const { norm, map } = A.buildNormIndex("Ab  Cd");
 	assert.equal(norm, "ab cd");

@@ -45,12 +45,6 @@ test("classifyWord handles unknown ranks", () => {
 	assert.equal(L.classifyWord(undefined, 3000, false), "rare");
 });
 
-test("isUnknown mirrors classifyWord", () => {
-	assert.equal(L.isUnknown(500, 1000), false);
-	assert.equal(L.isUnknown(1500, 1000), true);
-	assert.equal(L.isUnknown(undefined, 1000), false);
-});
-
 test("bandSamples picks evenly spaced words inside the band", () => {
 	const l = list([
 		["able", 101], ["acid", 102], ["acre", 103], ["aged", 104], ["aide", 105], ["aims", 106],
@@ -99,24 +93,6 @@ test("statusShares adds up to 1 and counts by occurrence", () => {
 	assert.equal(s.learning, 0.25);
 	assert.equal(s.rare, 0.25);
 	assert.deepEqual(L.statusShares("", rankOf, 1000), { known: 0, learning: 0, rare: 0 });
-});
-
-test("coverageOf equals the known share", () => {
-	const rankOf = (w) => ({ a: 10, b: 9000 })[w];
-	assert.equal(L.coverageOf("a b a a", rankOf, 1000), 0.75);
-});
-
-test("coverageOf rises with the level", () => {
-	const rankOf = (w) => ({ a: 100, b: 900, c: 3000, d: 9000 })[w];
-	const text = "a b c d";
-	const c1 = L.coverageOf(text, rankOf, 500);
-	const c2 = L.coverageOf(text, rankOf, 2000);
-	const c3 = L.coverageOf(text, rankOf, 5000);
-	assert.ok(c1 < c2 && c2 < c3);
-	// 5000 档:d(9000) 落在「学习中」(≤ 2N),所以覆盖率是 3/4
-	assert.equal(c1, 0.25);
-	assert.equal(c2, 0.5);
-	assert.equal(c3, 0.75);
 });
 
 test("buildRankMap lowercases and keeps the smallest rank", () => {

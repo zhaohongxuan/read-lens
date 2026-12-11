@@ -57,19 +57,6 @@ export async function isDictInstalled(host: DictHost): Promise<boolean> {
 	}
 }
 
-/** 已安装词典的元信息(没有则 null)。 */
-export async function installedDictMeta(
-	host: DictHost
-): Promise<{ count?: number; shards?: string[] } | null> {
-	try {
-		const path = `${dictDir(host)}/_meta.json`;
-		if (!(await host.adapter.exists(path))) return null;
-		return JSON.parse(await host.adapter.read(path));
-	} catch {
-		return null;
-	}
-}
-
 /**
  * 把 zip 字节解压安装到插件目录。
  * 只取顶层的 .json 文件;缺少必需文件或索引无效则失败(不写任何文件)。
