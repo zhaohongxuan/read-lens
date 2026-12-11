@@ -485,6 +485,7 @@ body.theme-dark .read-lens-article--hl-dashed .read-lens-al-hl--strong {
 
 /* 卡片 */
 .read-lens-lib-card {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	border: 1px solid var(--background-modifier-border);
@@ -2358,4 +2359,51 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 	background: transparent;
 	box-shadow: none;
 	cursor: default;
+}
+
+/* ================= 阅读库:已读 / 未读 ================= */
+
+/* 网格里的分组标题(未读 / 已读):占满整行 */
+.read-lens-library__group {
+	grid-column: 1 / -1;
+	padding: 0.1em 0;
+	font-size: 0.86em;
+	font-weight: 600;
+	color: var(--text-muted);
+}
+/* 卡片左上角常驻的阅读状态标记 */
+.read-lens-lib-card__read {
+	position: absolute;
+	top: 0.45em;
+	left: 0.45em;
+	z-index: 1;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25em;
+	padding: 0.12em 0.55em;
+	border-radius: 999px;
+	font-size: 0.72em;
+	font-weight: 600;
+	line-height: 1.4;
+	color: #fff;
+	background: rgba(0, 0, 0, 0.55);
+}
+.read-lens-lib-card__read .read-lens-btn__icon {
+	width: 1em;
+	height: 1em;
+}
+.read-lens-lib-card__read.is-unread {
+	background: var(--interactive-accent);
+}
+
+/* 已读卡片:封面变淡(标记与右上角按钮在封面之外,不受影响) */
+.read-lens-lib-card.is-read .read-lens-lib-card__cover {
+	filter: saturate(0.3);
+}
+.read-lens-lib-card.is-read .read-lens-lib-card__img,
+.read-lens-lib-card.is-read .read-lens-lib-card__initial {
+	opacity: 0.6;
+}
+.read-lens-lib-card__action--read:hover {
+	background: var(--color-green, #2f9e44);
 }

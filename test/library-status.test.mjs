@@ -55,37 +55,37 @@ test("statusLabel maps to Chinese", () => {
 	assert.equal(S.statusLabel("unanalyzed"), "未分析");
 });
 
-const items = [{ path: "a.md" }, { path: "b.md" }, { path: "c.md" }];
-const statuses = new Map([
-	["a.md", "analyzed"],
-	["b.md", "partial"],
-	["c.md", "unanalyzed"],
-]);
+// ---------------------------------------------------------------- 已读 / 未读
 
-test("filterByStatus all returns everything", () => {
-	assert.equal(S.filterByStatus(items, statuses, "all").length, 3);
+const readItems = [
+	{ path: "a.md", readAt: "2026-12-11T00:00:00.000Z" },
+	{ path: "b.md" },
+	{ path: "c.md", readAt: "2026-12-10T00:00:00.000Z" },
+	{ path: "d.md" },
+];
+
+test("filterByRead keeps everything for all", () => {
+	assert.deepEqual(S.filterByRead(readItems, "all").map((i) => i.path), ["a.md", "b.md", "c.md", "d.md"]);
 });
 
-test("filterByStatus filters each status", () => {
-	assert.deepEqual(S.filterByStatus(items, statuses, "analyzed").map((i) => i.path), ["a.md"]);
-	assert.deepEqual(S.filterByStatus(items, statuses, "partial").map((i) => i.path), ["b.md"]);
-	assert.deepEqual(S.filterByStatus(items, statuses, "unanalyzed").map((i) => i.path), ["c.md"]);
+test("filterByRead splits unread and read", () => {
+	assert.deepEqual(S.filterByRead(readItems, "unread").map((i) => i.path), ["b.md", "d.md"]);
+	assert.deepEqual(S.filterByRead(readItems, "read").map((i) => i.path), ["a.md", "c.md"]);
 });
 
-test("filterByStatus defaults missing entries to unanalyzed", () => {
-	const out = S.filterByStatus([{ path: "zzz.md" }], new Map(), "unanalyzed");
-	assert.equal(out.length, 1);
+test("countByRead counts each state", () => {
+	assert.deepEqual(S.countByRead(readItems), { all: 4, unread: 2, read: 2 });
+	assert.deepEqual(S.countByRead([]), { all: 0, unread: 0, read: 0 });
 });
 
-test("countByStatus counts all buckets", () => {
-	const c = S.countByStatus(items, statuses);
-	assert.equal(c.all, 3);
-	assert.equal(c.analyzed, 1);
-	assert.equal(c.partial, 1);
-	assert.equal(c.unanalyzed, 1);
+test("groupByRead keeps input order inside each group", () => {
+	const g = S.groupByRead(readItems);
+	assert.deepEqual(g.unread.map((i) => i.path), ["b.md", "d.md"]);
+	assert.deepEqual(g.read.map((i) => i.path), ["a.md", "c.md"]);
 });
 
-test("countByStatus on empty library", () => {
-	const c = S.countByStatus([], new Map());
-	assert.deepEqual(c, { all: 0, unanalyzed: 0, partial: 0, analyzed: 0 });
+test("groupByRead handles an all-unread library", () => {
+	const g = S.groupByRead([{ path: "a.md" }]);
+	assert.deepEqual(g.unread.map((i) => i.path), ["a.md"]);
+	assert.deepEqual(g.read, []);
 });

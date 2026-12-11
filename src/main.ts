@@ -40,6 +40,7 @@ import {
 	parseLibrary,
 	removeItem,
 	serializeLibrary,
+	setRead,
 	sortByCreated,
 	updateItem,
 	LIBRARY_PATH,
@@ -706,6 +707,13 @@ export default class ReadLensPlugin extends Plugin {
 	async removeNoteFromLibrary(path: string): Promise<void> {
 		const lib = await this.loadLibrary();
 		await this.saveLibrary(removeItem(lib, path));
+	}
+
+	/** 标记某篇为已读 / 未读(写清单;不在库里则忽略)。 */
+	async setArticleRead(path: string, read: boolean): Promise<void> {
+		const lib = await this.loadLibrary();
+		const next = setRead(lib, path, read);
+		if (next !== lib) await this.saveLibrary(next);
 	}
 
 	/** 更新某个条目的字段(如手动封面)。 */

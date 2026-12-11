@@ -29,7 +29,7 @@ import type { ArticlePhrase, ArticleVocab } from "./prompt";
 import type { DictEntry } from "../dict";
 import { isMastered } from "../library/mastered";
 import { createSpeakButton } from "../speak-button";
-import { formatAddedAt } from "../library/index";
+import { formatAddedAt, isRead } from "../library/index";
 import { bodyHasHeading, extractMeta } from "../library/meta";
 import {
 	emptyStore,
@@ -143,6 +143,11 @@ export class ArticleView extends ItemView {
 	private analyzeMenuBtn!: HTMLButtonElement;
 	private statusEl!: HTMLElement;
 	private addedEl!: HTMLElement;
+	/** 「标为已读 / 已读」按钮(只有已加入阅读库的文章才显示) */
+	private readBtn!: HTMLButtonElement;
+	/** 当前文章是否在阅读库里 / 是否已读 */
+	private inLibrary = false;
+	private isRead = false;
 	private scrollEl!: HTMLElement;
 	private innerEl!: HTMLElement;
 	private leftEl!: HTMLElement;
@@ -257,6 +262,13 @@ export class ArticleView extends ItemView {
 		// 搜索单词
 		const searchBtn = this.iconBtn(actions, "search", "搜索", "", "搜索单词");
 		searchBtn.addEventListener("click", () => this.toggleSearch());
+
+		// 已读标记:读完顺手点一下。还没打开文章 / 文章不在阅读库里时隐藏。
+		this.readBtn = this.iconBtn(actions, "check", "标为已读");
+		this.readBtn.addClass("read-lens-hidden");
+		this.readBtn.addEventListener("click", () => {
+			void this.toggleRead();
+		});
 
 		// 主操作:一个按钮,随文章状态变 —— 还有缺块「分析本文」/ 已全部分析「重新分析」/ 进行中「取消」
 		this.analyzeBtn = this.iconBtn(actions, "sparkles", "分析本文", "read-lens-btn--accent");
@@ -738,7 +750,7 @@ export class ArticleView extends ItemView {
 		void this.app.workspace.requestSaveLayout();
 		this.updateBreadcrumb(file.basename);
 		this.applyHighlightTheme();
-		void this.updateAddedAt();
+		void this.updateLibraryInfo();
 		// 「已添加」状态以生词本为准,重开文章后不会丢
 		this.canvasWords = await this.plugin.getCanvasWords();
 		this.mastered = await this.plugin.loadMastered();
@@ -810,13 +822,39 @@ export class ArticleView extends ItemView {
 		return this.anchors.filter((a) => this.hasRightCard(a)).length;
 	}
 
-	/** 显示该文章加入阅读库的时间(不在库里则隐藏)。 */
-	private async updateAddedAt(): Promise<void> {
+	/** 显示该文章加入阅读库的时间与已读状态(不在库里则都隐藏)。 */
+	private async updateLibraryInfo(): Promise<void> {
 		if (!this.addedEl) return;
 		const lib = await this.plugin.loadLibrary();
 		const item = lib.items.find((it) => it.path === this.sourcePath);
 		const added = formatAddedAt(item?.addedAt);
 		this.addedEl.setText(added ? `加入于 ${added}` : "");
+		this.inLibrary = !!item;
+		this.isRead = !!item && isRead(item);
+		this.renderReadBtn();
+	}
+
+	/** 刷新「标为已读 / 已读」按钮(不在阅读库里就隐藏)。 */
+	private renderReadBtn(): void {
+		if (!this.readBtn) return;
+		this.readBtn.toggleClass("read-lens-hidden", !this.inLibrary);
+		this.readBtn.toggleClass("is-on", this.isRead);
+		const text = this.isRead ? "已读" : "标为已读";
+		const tip = this.isRead ? "已读(点击标为未读)" : "标为已读";
+		this.setBtnText(this.readBtn, text);
+		this.readBtn.setAttribute("title", tip);
+		this.readBtn.setAttribute("aria-label", tip);
+		const iconSpan = this.readBtn.querySelector(".read-lens-btn__icon");
+		if (iconSpan) setIcon(iconSpan as HTMLElement, this.isRead ? "check-check" : "check");
+	}
+
+	/** 切换当前文章的已读 / 未读(写阅读库清单)。 */
+	private async toggleRead(): Promise<void> {
+		if (!this.sourcePath || !this.inLibrary) return;
+		const next = !this.isRead;
+		await this.plugin.setArticleRead(this.sourcePath, next);
+		this.isRead = next;
+		this.renderReadBtn();
 	}
 
 	/** 更新面包屑标题。 */
@@ -909,6 +947,9 @@ export class ArticleView extends ItemView {
 	}
 
 	private renderEmpty(): void {
+		this.inLibrary = false;
+		this.isRead = false;
+		this.renderReadBtn();
 		this.leftEl.empty();
 		this.leftEl.createDiv({ cls: "read-lens-article__empty" }).setText(
 			"用命令「ReadLens:分析整篇文章」打开一篇笔记开始精读。" +
