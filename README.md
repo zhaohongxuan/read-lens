@@ -150,7 +150,7 @@ After enabling: **Settings → ReadLens**
 | Vocabulary notebook | Canvas, default `Vocabulary.canvas`; rename or link another Canvas in settings. Known words live in the same Canvas with the "mastered" status |
 | Word pronunciation | Recorded audio (fetched on click, cached locally) / system voice only (offline) / off |
 | Accent | US / UK |
-| Vocabulary labels | Which labels to show on word cards (multi-select): CET4 / CET6 / IELTS / TOEFL / GRE / difficulty level (fallback when a word has no exam tag); turn all off to hide labels |
+| Vocabulary labels | Which labels to show on word cards (multi-select): CET4 / CET6 / IELTS / TOEFL / GRE; turn all off to hide labels |
 
 ---
 
@@ -172,7 +172,7 @@ npm run deploy    # build and deploy to your local vault
 ```
 src/
   main.ts              plugin entry: commands, views, wiring
-  labels.ts            exam tags / difficulty labels shown on word cards (pure)
+  labels.ts            exam tags shown on word cards (pure)
   llm.ts               OpenAI-compatible client (requestUrl, CORS-free)
   dict.ts              ECDICT shard lookup + lemmatisation
   dict-install.ts      (pure) unzip / validate / install the dictionary

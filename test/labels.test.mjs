@@ -25,15 +25,17 @@ test("examLabels only shows the labels enabled in settings", () => {
 	assert.deepEqual(P.examLabels("gre cet4 ielts", ["gre", "cet4", "ielts"]), ["CET4", "IELTS", "GRE"]);
 });
 
-test("LABEL_OPTIONS covers the five exam labels plus the level fallback", () => {
-	assert.deepEqual(P.ALL_LABEL_IDS, ["cet4", "cet6", "ielts", "toefl", "gre", "level"]);
+test("LABEL_OPTIONS covers exactly the five exam labels", () => {
+	assert.deepEqual(P.ALL_LABEL_IDS, ["cet4", "cet6", "ielts", "toefl", "gre"]);
 	assert.deepEqual(
 		P.LABEL_OPTIONS.map((o) => o.label),
-		["CET4", "CET6", "IELTS", "TOEFL", "GRE", "难度等级(没有考试标签时)"]
+		["CET4", "CET6", "IELTS", "TOEFL", "GRE"]
 	);
 	// short 是收起的下拉按钮上显示的短名
 	assert.deepEqual(
 		P.LABEL_OPTIONS.map((o) => o.short),
-		["CET4", "CET6", "IELTS", "TOEFL", "GRE", "难度等级"]
+		["CET4", "CET6", "IELTS", "TOEFL", "GRE"]
 	);
+	// 「难度等级」选项已移除(从来没有生效过)
+	assert.ok(!P.ALL_LABEL_IDS.includes("level"));
 });

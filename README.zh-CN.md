@@ -138,7 +138,7 @@ npm run deploy            # 部署时会自动带上 dict/
 | 生词本 | Canvas，默认 `Vocabulary.canvas`，可在设置里重命名或关联其他 Canvas；已掌握的词也在里面，用状态区分 |
 | 单词卡片发音 | 真人发音（点击时联网、自动缓存）/ 仅系统语音（离线）/ 关闭 |
 | 口音 | 美式 / 英式 |
-| 显示的词汇标签 | 单词卡片上显示哪些标签（可多选）：CET4 / CET6 / IELTS / TOEFL / GRE / 难度等级（没有考试标签时兜底）；全部关闭则不显示 |
+| 显示的词汇标签 | 单词卡片上显示哪些标签（可多选）：CET4 / CET6 / IELTS / TOEFL / GRE；全部关闭则不显示 |
 
 ---
 
@@ -159,7 +159,7 @@ npm run deploy    # 构建并部署到本地 vault
 ```
 src/
   main.ts              插件入口：命令、视图注册、各项能力接线
-  labels.ts            单词卡片上的考试标签 / 难度等级（纯函数）
+  labels.ts            单词卡片上的考试标签（纯函数）
   llm.ts               OpenAI 兼容客户端（requestUrl，免 CORS）
   dict.ts              ECDICT 分片查询 + 词形还原
   pronounce.ts         发音纯逻辑：口音映射、缓存文件名、系统语音挑选

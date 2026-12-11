@@ -1,4 +1,4 @@
-// 单词卡片上的词汇标签:ECDICT 的考试标签 / 难度等级 -> 显示用文字。
+// 单词卡片上的词汇标签:ECDICT 的考试标签 -> 显示用文字。
 // 纯函数,不依赖 DOM / obsidian(精读 / 生词本 / 设置页共用)。
 
 /**
@@ -27,13 +27,15 @@ export function examLabels(tag: string | undefined, enabled?: readonly string[])
 }
 
 /**
- * 设置页里可选的标签:五个考试标签 + 难度等级兜底。
+ * 设置页里可选的标签:五个考试标签。
  * id 存进 `settings.shownLabels`(可多选);不传 enabled 时视为全选。
  * `short` 是收起的下拉按钮上显示的短名(完整说明放在浮层里)。
+ *
+ * 以前还有一个「难度等级(没有考试标签时)」选项,但实现它的函数从没被任何视图调用,
+ * 勾了也不生效,已移除;旧数据里的 `level` 会在加载设置时被过滤掉。
  */
 export const LABEL_OPTIONS: { id: string; label: string; short: string }[] = [
 	...Object.entries(TAG_LABELS).map(([id, label]) => ({ id, label, short: label })),
-	{ id: "level", label: "难度等级(没有考试标签时)", short: "难度等级" },
 ];
 
 /** 全部可选标签的 id(默认全选)。 */
