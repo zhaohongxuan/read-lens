@@ -11,3 +11,4 @@ dict/
 # 日志与缓存
 *.log
 .DS_Store
+dict.zip
