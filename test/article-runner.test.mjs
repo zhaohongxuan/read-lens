@@ -19,6 +19,7 @@ const chunk = (i, text = `chunk ${i} text here`) => ({
 const goodJson = JSON.stringify({
 	vocab: [{ word: "alpha", reason: "r" }],
 	difficult: [{ quote: "chunk text here", explain: "e" }],
+	phrases: [{ phrase: "chunk text", usage: "u" }],
 });
 
 test("analyzeChunk parses a good response", async () => {
@@ -29,8 +30,20 @@ test("analyzeChunk parses a good response", async () => {
 	assert.equal(r.error, undefined);
 	assert.equal(r.vocab.length, 1);
 	assert.equal(r.difficult.length, 1);
+	assert.deepEqual(r.phrases, [{ phrase: "chunk text", usage: "u" }]);
 	assert.equal(r.model, "m");
 	assert.ok(r.at);
+});
+
+test("analyzeChunk in vocab-only mode returns no difficult sentences or phrases", async () => {
+	const r = await R.analyzeChunk(chunk(0), {
+		chat: async () => goodJson,
+		model: "m",
+		vocabOnly: true,
+	});
+	assert.equal(r.vocab.length, 1);
+	assert.deepEqual(r.difficult, []);
+	assert.deepEqual(r.phrases, []);
 });
 
 test("analyzeChunk captures errors instead of throwing", async () => {
@@ -43,6 +56,7 @@ test("analyzeChunk captures errors instead of throwing", async () => {
 	assert.equal(r.error, "network down");
 	assert.deepEqual(r.vocab, []);
 	assert.deepEqual(r.difficult, []);
+	assert.deepEqual(r.phrases, []);
 });
 
 test("analyzeChunk tolerates garbage output", async () => {
@@ -53,6 +67,7 @@ test("analyzeChunk tolerates garbage output", async () => {
 	assert.equal(r.error, undefined, "parse failure is not an error");
 	assert.deepEqual(r.vocab, []);
 	assert.deepEqual(r.difficult, []);
+	assert.deepEqual(r.phrases, []);
 });
 
 test("analyzeChunks returns results in chunk order", async () => {
@@ -183,6 +198,7 @@ test("analyzeChunks passes prompt with chunk text", async () => {
 	);
 	assert.equal(seenUser, "unique marker text");
 	assert.ok(seenSystem.includes('"vocab"'));
+	assert.ok(seenSystem.includes('"phrases"'));
 });
 
 test("analyzeChunk injects vocabulary level and candidate words", async () => {

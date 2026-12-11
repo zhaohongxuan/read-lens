@@ -38,3 +38,42 @@ test("lemmaCandidates is de-duped and ordered", () => {
 	assert.equal(set.size, c.length, "no duplicates");
 	assert.equal(c[0], "unnerved");
 });
+
+// ---------------------------------------------------------------- inflectedForms(反向:原形 -> 文中形式)
+
+test("inflectedForms lists regular plural and verb forms", () => {
+	const f = L.inflectedForms("walk");
+	assert.ok(f.includes("walk"));
+	assert.ok(f.includes("walks"));
+	assert.ok(f.includes("walked"));
+	assert.ok(f.includes("walking"));
+});
+
+test("inflectedForms handles e-dropping (dodge -> dodging)", () => {
+	const f = L.inflectedForms("dodge");
+	assert.ok(f.includes("dodging"), f.join(","));
+	assert.ok(f.includes("dodged"), f.join(","));
+	assert.ok(f.includes("dodges"), f.join(","));
+});
+
+test("inflectedForms handles consonant + y (diversify -> diversified)", () => {
+	const f = L.inflectedForms("diversify");
+	assert.ok(f.includes("diversified"), f.join(","));
+	assert.ok(f.includes("diversifies"), f.join(","));
+});
+
+test("inflectedForms handles doubled final consonant (plod -> plodding)", () => {
+	const f = L.inflectedForms("plod");
+	assert.ok(f.includes("plodding"), f.join(","));
+	assert.ok(f.includes("plodded"), f.join(","));
+	// 以 w / x / y 结尾的不双写
+	assert.ok(!L.inflectedForms("show").includes("showwing"));
+	assert.ok(!L.inflectedForms("fix").includes("fixxed"));
+});
+
+test("inflectedForms is de-duplicated, lower-cased and starts with the word itself", () => {
+	const f = L.inflectedForms("Dodge");
+	assert.equal(f[0], "dodge");
+	assert.equal(new Set(f).size, f.length);
+	assert.deepEqual(L.inflectedForms("  "), []);
+});

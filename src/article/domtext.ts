@@ -170,19 +170,23 @@ export function connectorPath(
  * - 有锚点:对齐锚点,但不与上一张重叠
  * - 无锚点(null):顺延到上一张卡片之后,避免堆在顶部
  *
+ * @param start 第一张卡片最早从哪里开始(右栏顶部有摘要卡片时,卡片要排在它下面)
+ *
  * 注意:绝不能用 Number.MAX_SAFE_INTEGER 之类的哨兵值 —— 它会污染
  * 后续的 minHeight / SVG 高度计算,导致整层连线被缩放到看不见(踩过)。
  */
 export function layoutCardsMixed(
 	anchors: (number | null)[],
 	heights: number[],
-	gap = 12
+	gap = 12,
+	start = 0
 ): number[] {
 	const tops: number[] = [];
 	let prevBottom = -Infinity;
+	const first = Math.max(0, start);
 	for (let i = 0; i < anchors.length; i++) {
 		const h = heights[i] ?? 0;
-		const base = prevBottom === -Infinity ? 0 : prevBottom + gap;
+		const base = prevBottom === -Infinity ? first : prevBottom + gap;
 		const want = anchors[i];
 		const top = want === null || want === undefined ? base : Math.max(want, base);
 		tops.push(top);
@@ -280,16 +284,38 @@ export function revealScrollTop(o: RevealInput): number | null {
 	return Math.abs(next - o.scrollTop) < 1 ? null : next;
 }
 
+/** 单词浮层定位的输入(全部是视口坐标,纯数值,可单测)。 */
+export interface PopoverInput {
+	/** 触发元素(正文里高亮的那个词)的外框;只需要左 / 上 / 下三边 */
+	anchor: { left: number; top: number; bottom: number };
+	/** 浮层自身的宽高 */
+	width: number;
+	height: number;
+	/** 允许摆放的区域(视图的可视范围) */
+	host: { left: number; top: number; right: number; bottom: number };
+	/** 浮层与触发元素的间距 */
+	gap?: number;
+	/** 浮层与区域边缘的最小留白 */
+	margin?: number;
+}
+
 /**
- * 纵向连线(父卡片底部 -> 子卡片顶部)。
- * 适合「子卡片在父卡片正下方、略缩进」的布局;控制点走纵向,避免横向贝塞尔显得别扭。
+ * 单词浮层该摆在哪:默认贴着词的下方、左对齐;下方放不下就翻到上方;
+ * 横向超出区域时往里收。上下都放不下时宁可盖住一点正文,也不出区域。
  */
-export function connectorPathVertical(
-	x1: number,
-	y1: number,
-	x2: number,
-	y2: number
-): string {
-	const dy = Math.max(8, Math.abs(y2 - y1) / 2);
-	return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+export function placePopover(o: PopoverInput): { left: number; top: number } {
+	const gap = o.gap ?? 6;
+	const margin = o.margin ?? 8;
+	const minLeft = o.host.left + margin;
+	const maxLeft = o.host.right - margin - o.width;
+	const left = Math.round(Math.max(minLeft, Math.min(o.anchor.left, maxLeft)));
+
+	const below = o.anchor.bottom + gap;
+	const above = o.anchor.top - gap - o.height;
+	const minTop = o.host.top + margin;
+	const maxTop = o.host.bottom - margin - o.height;
+	let top = below;
+	if (below > maxTop && above >= minTop) top = above;
+	top = Math.round(Math.max(minTop, Math.min(top, maxTop)));
+	return { left, top };
 }

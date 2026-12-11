@@ -160,6 +160,22 @@ export function pendingHashes(
 	return currentHashes.filter((h) => !findChunk(store, h));
 }
 
+/**
+ * 找出「有缓存、但还是旧版结果(没有 phrases 字段)」的块。
+ * 词组是后来加的分析项:旧缓存里没有,得重新分析这一块才能补上。
+ * 解析侧车时**不会**把缺失的 phrases 补成空数组,正是为了在这里认出旧结果。
+ */
+export function missingPhrases(
+	store: ArticleStore | null,
+	currentHashes: string[]
+): string[] {
+	if (!store) return [];
+	return currentHashes.filter((h) => {
+		const c = findChunk(store, h);
+		return !!c && !Array.isArray(c.phrases);
+	});
+}
+
 /** 是否所有块都有缓存。 */
 export function isComplete(
 	store: ArticleStore | null,
@@ -212,7 +228,12 @@ export function mergeVocab(
 			const existing = byHash.get(h);
 			const r = incoming.get(h);
 			if (!existing && !r) return undefined;
-			const base: ChunkResult = existing ?? { hash: h, vocab: [], difficult: [] };
+			const base: ChunkResult = existing ?? {
+				hash: h,
+				vocab: [],
+				difficult: [],
+				phrases: [],
+			};
 			if (!r) return base;
 			return {
 				...base,
@@ -238,12 +259,15 @@ export function summarize(chunks: ChunkResult[]): {
 	chunks: number;
 	vocab: number;
 	difficult: number;
+	phrases: number;
 	failed: number;
 } {
 	return {
 		chunks: chunks.length,
 		vocab: chunks.reduce((n, c) => n + c.vocab.length, 0),
 		difficult: chunks.reduce((n, c) => n + c.difficult.length, 0),
+		// 旧版侧车没有 phrases 字段,按 0 计
+		phrases: chunks.reduce((n, c) => n + (c.phrases?.length ?? 0), 0),
 		failed: chunks.filter((c) => !!c.error).length,
 	};
 }

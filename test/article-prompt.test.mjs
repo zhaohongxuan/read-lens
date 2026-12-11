@@ -5,11 +5,14 @@ import { loadModule } from "./helper.mjs";
 const P = await loadModule("article/prompt.ts");
 
 test("buildArticleSystemPrompt includes limits and JSON schema", () => {
-	const s = P.buildArticleSystemPrompt({ maxVocab: 8, maxDifficult: 4 });
+	const s = P.buildArticleSystemPrompt({ maxVocab: 8, maxDifficult: 4, maxPhrases: 3 });
 	assert.ok(s.includes("最多 8 个"));
 	assert.ok(s.includes("最多 4 处"));
+	assert.ok(s.includes("最多 3 个"));
 	assert.ok(s.includes('"vocab"'));
 	assert.ok(s.includes('"difficult"'));
+	assert.ok(s.includes('"phrases"'));
+	assert.ok(s.includes('"usage"'));
 	assert.ok(s.includes("逐字"));
 });
 
@@ -17,6 +20,7 @@ test("buildArticleSystemPrompt uses defaults", () => {
 	const s = P.buildArticleSystemPrompt();
 	assert.ok(s.includes("最多 12 个"));
 	assert.ok(s.includes("最多 6 处"));
+	assert.ok(s.includes("最多 4 个"));
 });
 
 test("buildArticleSystemPrompt adds the vocabulary-level constraint when given", () => {
@@ -164,13 +168,79 @@ test("parseArticleAnalysis de-dups quotes", () => {
 });
 
 test("parseArticleAnalysis returns empty for garbage", () => {
-	assert.deepEqual(P.parseArticleAnalysis("完全没有 JSON"), { vocab: [], difficult: [] });
-	assert.deepEqual(P.parseArticleAnalysis(""), { vocab: [], difficult: [] });
+	assert.deepEqual(P.parseArticleAnalysis("完全没有 JSON"), {
+		vocab: [],
+		difficult: [],
+		phrases: [],
+	});
+	assert.deepEqual(P.parseArticleAnalysis(""), { vocab: [], difficult: [], phrases: [] });
 });
 
 test("parseArticleAnalysis survives wrong types", () => {
-	const raw = JSON.stringify({ vocab: "not array", difficult: 42 });
-	assert.deepEqual(P.parseArticleAnalysis(raw), { vocab: [], difficult: [] });
+	const raw = JSON.stringify({ vocab: "not array", difficult: 42, phrases: 7 });
+	assert.deepEqual(P.parseArticleAnalysis(raw), { vocab: [], difficult: [], phrases: [] });
+});
+
+// ------------------------------------------------ 关键词组
+
+test("parseArticleAnalysis parses phrases", () => {
+	const raw = JSON.stringify({
+		vocab: [],
+		difficult: [],
+		phrases: [
+			{ phrase: "  spill the beans  ", usage: "  说漏嘴  " },
+			{ phrase: "in the long run", usage: "从长远看" },
+		],
+	});
+	assert.deepEqual(P.parseArticleAnalysis(raw).phrases, [
+		{ phrase: "spill the beans", usage: "说漏嘴" },
+		{ phrase: "in the long run", usage: "从长远看" },
+	]);
+});
+
+test("parseArticleAnalysis drops single-word phrases (those belong to vocab)", () => {
+	const raw = JSON.stringify({
+		vocab: [],
+		difficult: [],
+		phrases: [
+			{ phrase: "jaggedness", usage: "单个词不是词组" },
+			{ phrase: "take off", usage: "起飞" },
+		],
+	});
+	assert.deepEqual(P.parseArticleAnalysis(raw).phrases, [{ phrase: "take off", usage: "起飞" }]);
+});
+
+test("parseArticleAnalysis drops phrases without phrase or usage", () => {
+	const raw = JSON.stringify({
+		vocab: [],
+		difficult: [],
+		phrases: [
+			{ phrase: "ok phrase here", usage: "讲解" },
+			{ phrase: "", usage: "缺 phrase" },
+			{ phrase: "missing usage", usage: "  " },
+			{ phrase: 42, usage: "类型不对" },
+		],
+	});
+	assert.deepEqual(P.parseArticleAnalysis(raw).phrases, [
+		{ phrase: "ok phrase here", usage: "讲解" },
+	]);
+});
+
+test("parseArticleAnalysis drops overly long phrases and de-dups", () => {
+	const raw = JSON.stringify({
+		vocab: [],
+		difficult: [],
+		phrases: [
+			{ phrase: "x".repeat(200), usage: "太长" },
+			{ phrase: "same phrase here", usage: "a" },
+			{ phrase: "Same Phrase Here", usage: "b" },
+		],
+	});
+	assert.deepEqual(P.parseArticleAnalysis(raw).phrases, [{ phrase: "same phrase here", usage: "a" }]);
+});
+
+test("parseArticleAnalysis has no phrases when the model omits the field", () => {
+	assert.deepEqual(P.parseArticleAnalysis('{"vocab":[],"difficult":[]}').phrases, []);
 });
 
 // ------------------------------------------------ 单句分析(手动添加)

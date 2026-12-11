@@ -20,14 +20,27 @@ export interface ArticleDifficulty {
 	explain: string;
 }
 
+/**
+ * 关键词组:固定搭配 / 动词短语 / 习语 / 学术表达。
+ * 词组在正文里高亮,讲解卡片放右栏(单个单词不出右栏卡片,点击才弹卡)。
+ */
+export interface ArticlePhrase {
+	/** 原文逐字存在的词组片段(用于锚定高亮) */
+	phrase: string;
+	/** 中文讲解:这个词组在这里是什么意思、怎么用 */
+	usage: string;
+}
+
 export interface ArticleAnalysis {
 	vocab: ArticleVocab[];
 	difficult: ArticleDifficulty[];
+	phrases: ArticlePhrase[];
 }
 
 export interface PromptOptions {
 	maxVocab?: number;
 	maxDifficult?: number;
+	maxPhrases?: number;
 	/**
 	 * 用户词汇水平:「已掌握最常用的 N 个词」。
 	 * 给了就在 system prompt 里加约束,让模型别挑这些常见词。
@@ -48,20 +61,25 @@ function levelConstraint(vocabLevel?: number): string {
 export function buildArticleSystemPrompt(opts: PromptOptions = {}): string {
 	const maxVocab = opts.maxVocab ?? 12;
 	const maxDifficult = opts.maxDifficult ?? 6;
+	const maxPhrases = opts.maxPhrases ?? 4;
 	return `你是英文精读老师,帮助中文母语者精读英文原文。
-分析用户给出的英文段落,完成两件事:
+分析用户给出的英文段落,完成三件事:
 1. 挑出值得记忆的重点词(用原形),最多 ${maxVocab} 个,每个附一句中文说明它为何值得记
 2. 挑出最难懂的句子或表达,最多 ${maxDifficult} 处;每处给出:
    - quote:原文里**逐字存在**的一小段(不超过 120 字符),不得改写、不得省略、不得翻译
    - explain:中文讲解,说清难在哪、怎么理解
+3. 挑出值得讲的关键词组(固定搭配、动词短语、习语、学术表达),最多 ${maxPhrases} 个;每个给出:
+   - phrase:原文里**逐字存在**的词组片段(2~6 个词,不超过 80 字符),不得改写、不得省略、不得翻译
+   - usage:中文讲解,说清这个词组在这里是什么意思、怎么用(搭配什么、什么语境用、为什么这样用)
 ${levelConstraint(opts.vocabLevel)}
 必须只输出一个 JSON 对象,不要输出任何其它文字,不要用代码块标记。格式严格如下:
-{"vocab":[{"word":"...","reason":"..."}],"difficult":[{"quote":"...","explain":"..."}]}
+{"vocab":[{"word":"...","reason":"..."}],"difficult":[{"quote":"...","explain":"..."}],"phrases":[{"phrase":"...","usage":"..."}]}
 
 注意:
-- quote 必须是原文的逐字片段,我会用它回到原文做高亮定位,改写会导致定位失败
-- 优先挑真正难的地方(生僻表达、指代不明、长难结构、一词多义),不要凑数
-- 段落里没有难点时,difficult 可以是空数组`;
+ - quote 和 phrase 都必须是原文的逐字片段,我会用它们回到原文做高亮定位,改写会导致定位失败
+ - phrase 必须是**多个词**组成的词组,不要把单个词当词组;也不要和 quote 重复
+ - 优先挑真正难的地方(生僻表达、指代不明、长难结构、一词多义),不要凑数
+ - 段落里没有难点时 difficult 可以是空数组,没有值得讲的词组时 phrases 可以是空数组`;
 }
 
 /**
@@ -294,17 +312,41 @@ function cleanDifficult(raw: unknown): ArticleDifficulty[] {
 	return difficult;
 }
 
+/** 清洗 phrases 数组(去缺字段、去单个词、去过长、去重)。 */
+function cleanPhrases(raw: unknown): ArticlePhrase[] {
+	const phrases: ArticlePhrase[] = [];
+	const seen = new Set<string>();
+	for (const p of Array.isArray(raw) ? raw : []) {
+		const phrase = typeof p?.phrase === "string" ? p.phrase.trim().replace(/\s+/g, " ") : "";
+		const usage = typeof p?.usage === "string" ? p.usage.trim() : "";
+		if (!phrase || !usage) continue;
+		if (phrase.length > 120) continue; // 过长的片段不适合做锚点
+		// 词组必须是多个词:单个词走 vocab,不出右栏卡片
+		if (!/\s/.test(phrase)) continue;
+		const key = phrase.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		phrases.push({ phrase, usage });
+	}
+	return phrases;
+}
+
 /** 解析并清洗模型输出;结构不对时返回空结果(不抛错,由调用方决定是否重试)。 */
 export function parseArticleAnalysis(raw: string): ArticleAnalysis {
-	const empty: ArticleAnalysis = { vocab: [], difficult: [] };
-	/** 只取我们关心的两个字段,其余一律当不存在 */
+	const empty: ArticleAnalysis = { vocab: [], difficult: [], phrases: [] };
+	/** 只取我们关心的三个字段,其余一律当不存在 */
 	interface RawAnalysis {
 		vocab?: unknown;
 		difficult?: unknown;
+		phrases?: unknown;
 	}
 	const obj = extractJsonObject(raw) as RawAnalysis | null;
 	if (!obj || typeof obj !== "object") return empty;
-	return { vocab: cleanVocab(obj.vocab), difficult: cleanDifficult(obj.difficult) };
+	return {
+		vocab: cleanVocab(obj.vocab),
+		difficult: cleanDifficult(obj.difficult),
+		phrases: cleanPhrases(obj.phrases),
+	};
 }
 
 /** 只解析 vocab(「按词汇水平重选重点词」用)。 */

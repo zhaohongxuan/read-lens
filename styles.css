@@ -947,49 +947,6 @@ body.theme-dark .read-lens-al-card--difficult .read-lens-al-card__badge {
 	color: var(--text-on-accent);
 }
 
-/* ================= 方案 B:右栏两列 + 句中词 ================= */
-
-/* 句中词卡片:同一列内缩进 + 左侧竖线表示从属于上方难点句 */
-.read-lens-al-card--child {
-	left: 1.4em;
-	background: color-mix(in srgb, #ffd43b 7%, var(--background-secondary));
-	border-left: 2px solid color-mix(in srgb, #f08c00 55%, transparent);
-	font-size: 0.94em;
-}
-
-/* 展开/收起其余词 */
-.read-lens-al-card__toggle {
-	padding: 0.2em 0.5em;
-	font-size: 0.82em;
-	color: var(--text-accent);
-	cursor: pointer;
-	border-radius: var(--radius-s);
-	user-select: none;
-}
-.read-lens-al-card__toggle:hover {
-	background: var(--background-modifier-hover);
-}
-
-/* 「展开其余 / 收起」按钮:与卡片一样绝对定位 */
-.read-lens-al-card__toggle {
-	position: absolute;
-	left: 1.4em;
-	right: 0;
-}
-
-/* 父卡片 -> 子卡片 连线 */
-.read-lens-article__line--child {
-	stroke: #f08c00;
-	stroke-dasharray: 2 3;
-	opacity: 0.3;
-}
-.read-lens-article__line--child.is-active {
-	stroke: #ffd43b;
-	stroke-dasharray: none;
-	stroke-width: 2;
-	opacity: 1;
-}
-
 /* ================= 卡片选中:整张铺底高亮 ================= */
 .read-lens-al-card {
 	cursor: pointer;
@@ -1004,10 +961,6 @@ body.theme-dark .read-lens-al-card--difficult .read-lens-al-card__badge {
 	background: color-mix(in srgb, #ffd43b 46%, var(--background-secondary));
 	border-color: #f08c00;
 	box-shadow: 0 0 0 2px color-mix(in srgb, #ffd43b 55%, transparent);
-}
-/* 句中词卡片选中 */
-.read-lens-al-card--child.is-active {
-	background: color-mix(in srgb, var(--interactive-accent) 32%, var(--background-secondary));
 }
 
 /* ================= 文章内搜索单词 ================= */
@@ -1147,8 +1100,7 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
    这里把它们落到真实样式上(遵循 obsidianmd/no-static-styles-assignment)。 */
 
 /* 阅读视图:卡片纵向定位、右栏最小高度 */
-.read-lens-article__right .read-lens-al-card,
-.read-lens-article__right .read-lens-al-card__toggle {
+.read-lens-article__right .read-lens-al-card {
 	top: var(--read-lens-top, 0);
 }
 .read-lens-article__right {
@@ -2319,4 +2271,91 @@ body.theme-dark .read-lens-vl {
 	justify-content: flex-end;
 	gap: 0.5em;
 	margin-top: 1.2em;
+}
+
+/* ================= 关键词组:正文高亮(绿)+ 右栏卡片 =================
+   放在文件末尾、且带主题类名,保证优先级高于前面的主题默认/选中规则。 */
+.read-lens-al-hl--phrase {
+	background: transparent;
+	border-bottom: 1px solid transparent;
+}
+.read-lens-article--hl-fill .read-lens-al-hl--phrase {
+	background: color-mix(in srgb, var(--color-green, #2f9e44) 20%, transparent);
+	border-bottom-color: transparent;
+}
+body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
+	background: color-mix(in srgb, var(--color-green, #2f9e44) 28%, transparent);
+}
+.read-lens-article--hl-underline .read-lens-al-hl--phrase {
+	background: transparent;
+	border-bottom: 1.5px solid color-mix(in srgb, var(--color-green, #2f9e44) 85%, transparent);
+}
+.read-lens-article--hl-dashed .read-lens-al-hl--phrase {
+	background: transparent;
+	border-bottom: 1.5px dashed color-mix(in srgb, var(--color-green, #2f9e44) 85%, transparent);
+}
+.read-lens-article--hl-fill .read-lens-al-hl--phrase:hover,
+.read-lens-article--hl-fill .read-lens-al-hl--phrase.is-active,
+.read-lens-article--hl-underline .read-lens-al-hl--phrase:hover,
+.read-lens-article--hl-underline .read-lens-al-hl--phrase.is-active,
+.read-lens-article--hl-dashed .read-lens-al-hl--phrase:hover,
+.read-lens-article--hl-dashed .read-lens-al-hl--phrase.is-active {
+	background: color-mix(in srgb, var(--color-green, #2f9e44) 52%, transparent);
+	border-bottom-color: transparent;
+	box-shadow: none;
+}
+
+.read-lens-article__line--phrase {
+	stroke: var(--color-green, #2f9e44);
+	opacity: 0.28;
+}
+.read-lens-article__line--phrase.is-active {
+	stroke: var(--color-green, #2f9e44);
+	stroke-width: 2;
+	opacity: 1;
+}
+
+.read-lens-al-card--phrase {
+	background: color-mix(in srgb, var(--color-green, #2f9e44) 8%, var(--background-secondary));
+}
+.read-lens-al-card--phrase .read-lens-al-card__badge {
+	color: var(--color-green, #2f9e44);
+}
+.read-lens-al-card__phrase {
+	font-weight: 700;
+	color: var(--text-normal);
+	margin-bottom: 0.2em;
+	word-break: break-word;
+}
+.read-lens-al-card--phrase.is-active {
+	border-color: var(--color-green, #2f9e44);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-green, #2f9e44) 30%, transparent);
+}
+
+/* ================= 单词浮层(点击正文里高亮的词才弹出) =================
+   挂在 body 上、固定定位;坐标由 JS 算好写进 CSS 变量。 */
+.read-lens-word-pop {
+	position: fixed;
+	left: var(--read-lens-pop-left, 0);
+	top: var(--read-lens-pop-top, 0);
+	z-index: var(--layer-popover, 1000);
+	width: max-content;
+	min-width: 13em;
+	max-width: min(24em, 80vw);
+	box-sizing: border-box;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: var(--background-secondary);
+	box-shadow: var(--shadow-s);
+	font-size: 0.86em;
+	line-height: 1.5;
+	color: var(--text-normal);
+}
+/* 浮层里的卡片不需要右栏那套绝对定位 */
+.read-lens-word-pop .read-lens-al-card {
+	position: static;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	cursor: default;
 }

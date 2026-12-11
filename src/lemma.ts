@@ -66,3 +66,42 @@ export function lemmaCandidates(word: string): string[] {
 	// 去重保序
 	return Array.from(new Set(out)).filter((x) => x.length >= 2);
 }
+
+/**
+ * 反向:给一个原形,列出它在正文里可能出现的屈折形式 —— 用于「在全文里定位这个词」。
+ * 与 lemmaCandidates 互为逆向,只覆盖规则变化;不规则形式(went / children)不在此列。
+ * 宁可多列(多出来的形式在正文里匹配不到,无害),也不要漏掉常见变形 ——
+ * 漏了的话重点词在正文里就没有高亮、也就点不出释义了(实测:plodding / dodging / diversified)。
+ */
+export function inflectedForms(word: string): string[] {
+	const w = word.trim().toLowerCase();
+	if (!w) return [];
+	const out = new Set<string>([w]);
+	const push = (s: string): void => {
+		if (s.length >= 2) out.add(s);
+	};
+	const endsE = /e$/.test(w);
+	const stemE = endsE ? w.slice(0, -1) : w;
+	const yStem = /[^aeiou]y$/.test(w) ? w.slice(0, -1) : null;
+
+	// 复数 / 三单
+	if (yStem) push(`${yStem}ies`);
+	push(`${w}s`);
+	push(`${w}es`);
+	// 过去式 / 过去分词 / 现在分词
+	if (yStem) push(`${yStem}ied`);
+	push(`${w}d`);
+	push(`${w}ed`);
+	push(`${w}ing`);
+	if (endsE) {
+		push(`${stemE}ing`); // dodging
+		push(`${stemE}ed`); // dodged
+	}
+	// 重读闭音节双写末字母:plod -> plodded / plodding(w / x / y 结尾的不双写)
+	if (/[^aeiou][aeiou][bcdfghjklmnprstvz]$/.test(w)) {
+		const last = w.slice(-1);
+		push(`${w}${last}ed`);
+		push(`${w}${last}ing`);
+	}
+	return Array.from(out);
+}

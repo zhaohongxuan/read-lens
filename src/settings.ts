@@ -74,6 +74,12 @@ export interface ReadLensSettings {
 	/** 是否开启本地词典弱高亮(淡色) */
 	articleWeakHighlight: boolean;
 	/**
+	 * 右栏是否展示单词卡片。
+	 * 关闭(默认):单词只在正文里高亮,点击才弹出释义卡 —— 右栏只放难点句和词组,更清爽。
+	 * 开启:每个重点词在右栏出一张卡片并连线(单词多时右栏会比较挤)。
+	 */
+	articleWordCards: boolean;
+	/**
 	 * 词汇水平:「我认识最常用的 N 个词」。
 	 * 弱高亮与精读重点词都按它过滤(名次 ≤ N 的词视为已知,不再高亮)。
 	 */
@@ -113,6 +119,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	articleMaxWords: 20000,
 	articleConcurrency: 2,
 	articleWeakHighlight: true,
+	articleWordCards: false,
 	vocabLevel: 4000,
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
@@ -179,6 +186,19 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					await save();
 				})
 			)
+		);
+
+		row(
+			"右侧展示单词卡片",
+			"关闭(默认):重点词只在正文里高亮,点击才弹出释义卡,右栏只放难点句和词组。开启:每个重点词在右栏出一张卡片并连线(单词多时右栏会比较挤)。",
+			(s) =>
+				s.addToggle((t) =>
+					t.setValue(!!st.articleWordCards).onChange(async (v) => {
+						st.articleWordCards = v;
+						await save();
+						await this.plugin.refreshArticleWordCards();
+					})
+				)
 		);
 
 		row("高亮样式", "难点句与重点词在正文里的高亮方式。", (s) =>
