@@ -1,7 +1,7 @@
 {
 	"id": "read-lens",
 	"name": "ReadLens",
-	"version": "0.7.0",
+	"version": "0.8.0",
 	"minAppVersion": "1.13.0",
 	"description": "Read English with a two-column reading view: key vocabulary from an offline dictionary, context-aware sentence analysis via LLM, a card-based reading library, and a Canvas vocabulary notebook.",
 	"author": "zhaohongxuan",
