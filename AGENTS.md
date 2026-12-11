@@ -137,7 +137,7 @@ src/
   main.ts            插件入口:命令、视图注册、各项能力接线、词典下载触发
   settings.ts        设置接口 + 设置页
   view-types.ts      视图类型常量(避免视图互相 import 造成循环依赖)
-  labels.ts          (纯) 单词卡片的考试标签 / 难度等级显示、设置页的标签选项
+  labels.ts          (纯) 单词卡片的考试标签显示、设置页的标签选项
   llm.ts             OpenAI 兼容客户端(requestUrl,串行队列,可选 reasoning_effort)
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
   dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘

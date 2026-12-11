@@ -97,7 +97,7 @@ export interface ReadLensSettings {
 
 	/**
 	 * 单词卡片上显示哪些词汇标签(可多选,存 LABEL_OPTIONS 里的 id):
-	 * cet4 / cet6 / ielts / toefl / gre 五个考试标签 + level(没有考试标签时的难度兜底)。
+	 * cet4 / cet6 / ielts / toefl / gre 五个考试标签。
 	 */
 	shownLabels: string[];
 }
