@@ -133,9 +133,7 @@ interface LocateHighlightRegistry {
 export class ArticleView extends ItemView {
 	private plugin: ReadLensPlugin;
 
-	private crumbEl!: HTMLElement;
 	private crumbTitleEl!: HTMLElement;
-	private toolbarEl!: HTMLElement;
 	private cancelBtn!: HTMLButtonElement;
 	/** 主操作按钮:随文章状态在「分析本文 / 重新分析」之间切换,分析进行中隐藏 */
 	private analyzeBtn!: HTMLButtonElement;
@@ -201,8 +199,6 @@ export class ArticleView extends ItemView {
 	 */
 	private runSeq = 0;
 	private resizeObs: ResizeObserver | null = null;
-	/** 弱高亮开关(A4) */
-	private weakOn = true;
 	/** 渲染缓存结果时是否跳过重点词(「只重选重点词」用:先不画旧词卡) */
 	private skipVocab = false;
 	/** onOpen 之前就收到的恢复路径(setState 可能早于 onOpen 完成) */
@@ -377,7 +373,7 @@ export class ArticleView extends ItemView {
 		});
 		this.registerDomEvent(this.scrollEl, "scroll", () => this.followPopover());
 
-		// 选中单词 -> 右键 -> 加入重点词汇 / 加入生词本
+		// 选中单词 -> 右键 -> 标为重点词 / 加入生词本
 		this.registerDomEvent(this.leftEl, "contextmenu", (ev) => {
 			void this.onArticleContextMenu(ev);
 		});

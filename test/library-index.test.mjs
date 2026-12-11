@@ -89,12 +89,10 @@ test("updateItem on missing path returns unchanged", () => {
 	assert.equal(L.updateItem(lib, "zzz.md", { title: "X" }).items[0].title, undefined);
 });
 
-test("hasItem / findItem", () => {
+test("hasItem", () => {
 	const lib = L.addItem(L.emptyLibrary(), { path: "a.md", title: "A" }).lib;
 	assert.equal(L.hasItem(lib, "a.md"), true);
 	assert.equal(L.hasItem(lib, "b.md"), false);
-	assert.equal(L.findItem(lib, "a.md").title, "A");
-	assert.equal(L.findItem(lib, "b.md"), undefined);
 });
 
 test("sortItems by added desc (default)", () => {
@@ -134,49 +132,6 @@ test("staleItems finds missing notes", () => {
 	const stale = L.staleItems(lib, (p) => p === "a.md");
 	assert.equal(stale.length, 1);
 	assert.equal(stale[0].path, "gone.md");
-});
-
-test("pruneStale removes missing notes", () => {
-	const lib = { version: 1, items: [item("a.md"), item("gone.md")] };
-	const out = L.pruneStale(lib, (p) => p === "a.md");
-	assert.equal(out.items.length, 1);
-	assert.equal(out.items[0].path, "a.md");
-});
-
-test("neighbors returns prev/next by order", () => {
-	const items = [item("a.md"), item("b.md"), item("c.md")];
-	const r = L.neighbors(items, "b.md");
-	assert.equal(r.index, 1);
-	assert.equal(r.prev.path, "a.md");
-	assert.equal(r.next.path, "c.md");
-});
-
-test("neighbors at boundaries", () => {
-	const items = [item("a.md"), item("b.md")];
-	const first = L.neighbors(items, "a.md");
-	assert.equal(first.prev, undefined);
-	assert.equal(first.next.path, "b.md");
-	const last = L.neighbors(items, "b.md");
-	assert.equal(last.prev.path, "a.md");
-	assert.equal(last.next, undefined);
-});
-
-test("neighbors on missing path", () => {
-	const r = L.neighbors([item("a.md")], "zzz.md");
-	assert.equal(r.index, -1);
-	assert.equal(r.prev, undefined);
-	assert.equal(r.next, undefined);
-});
-
-test("neighbors respects sort order passed in", () => {
-	const items = L.sortItems(
-		[item("a.md", { addedAt: "2026-01-01" }), item("b.md", { addedAt: "2026-12-01" })],
-		"added"
-	);
-	// 加入时间倒序 -> b 在前
-	const r = L.neighbors(items, "b.md");
-	assert.equal(r.index, 0);
-	assert.equal(r.next.path, "a.md");
 });
 
 test("formatAddedAt formats ISO to local YYYY-MM-DD", () => {

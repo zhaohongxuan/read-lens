@@ -241,12 +241,3 @@ export function locateQuote(
 		opts.minFuzzyTokens ?? 3
 	);
 }
-
-/** 批量定位:返回每条 quote 的结果(未命中为 null),保持顺序。 */
-export function locateQuotes(
-	plain: string,
-	quotes: string[],
-	opts: LocateOptions = {}
-): (AnchorRange | null)[] {
-	return quotes.map((q) => locateQuote(plain, q, opts));
-}

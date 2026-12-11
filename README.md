@@ -143,12 +143,10 @@ After enabling: **Settings → ReadLens**
 | LLM Base URL / API Key / Model | OpenAI-compatible endpoint; leave empty for offline dictionary only |
 | Reasoning effort | `none` disables chain-of-thought (fastest); empty leaves it unset |
 | Max words per article | Default 20000 |
-| Chunk size / concurrency | Default 900 / 2 |
+| Concurrency | Default 2 |
 | Highlight style | fill / underline / dashed |
-| Card layout | stack from top (default) / align to text |
 | Weak highlight | Local-dictionary marks for hard words across the article; clicking one pops up its dictionary entry |
 | Show word cards in the right column | Off (default): words are only highlighted and pop up on click; on: every key word gets a card and a connector in the right column |
-| Hide LLM toolbar | Hide analysis buttons, keep reading & vocabulary actions |
 | Vocabulary notebook | Canvas, default `Vocabulary.canvas`; rename or link another Canvas in settings. Known words live in the same Canvas with the "mastered" status |
 | Word pronunciation | Recorded audio (fetched on click, cached locally) / system voice only (offline) / off |
 | Accent | US / UK |

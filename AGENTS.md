@@ -202,7 +202,7 @@ docs/                screenshots(README 用)、social(分享图)
 | `frontmatter.ts` | 极简 frontmatter 解析;`getField` **容忍非字符串值** | `library-frontmatter.test.mjs` |
 | `cover.ts` | 封面优先级(手动 → frontmatter → 正文首张非噪音图)+ 降级渐变 | `library-cover.test.mjs` |
 | `meta.ts` | 标题/作者/来源/词数;标题优先 H1 并跳过 References 等结构词 | `library-meta.test.mjs` |
-| `index.ts` | 清单 `.readlens/library.json` 增删改、排序、失效检测、上下篇 | `library-index.test.mjs` |
+| `index.ts` | 清单 `.readlens/library.json` 增删改、排序、失效检测 | `library-index.test.mjs` |
 | `status.ts` | 由侧车判定 未分析/部分/已分析 + 统计;阅读状态筛选与分组 | `library-status.test.mjs` |
 | `mastered.ts` | 已掌握判断(数据来自生词本里阶段为 mastered 的词) | `library-mastered.test.mjs` |
 | `view.ts` | Gallery `ItemView`:卡片墙、封面、徽标、筛选排序 | `library-view-cover.test.mjs` |
@@ -279,7 +279,7 @@ docs/                screenshots(README 用)、social(分享图)
   行高不变)。Obsidian 的 `button:not(.clickable-icon)` 特异性高于 `.read-lens-iconbtn`,它的
   1px 内阴影描边要用 `button.read-lens-word__speak.read-lens-iconbtn` 才压得住。
 - **显示哪些词汇标签**由 `settings.shownLabels` 控制(存 `LABEL_OPTIONS` 的 id,默认全选);
-  `examLabels(tag, enabled)` / `tagDisplay(w, enabled)` 第二个参数不传 = 全选,视图层都要传设置进去。
+  `examLabels(tag, enabled)` 第二个参数不传 = 全选,视图层都要传设置进去。
 
 ## Lint(提交社区插件前必须 0 error)
 

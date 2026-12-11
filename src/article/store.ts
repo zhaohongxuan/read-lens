@@ -176,15 +176,6 @@ export function missingPhrases(
 	});
 }
 
-/** 是否所有块都有缓存。 */
-export function isComplete(
-	store: ArticleStore | null,
-	currentHashes: string[],
-	model?: string
-): boolean {
-	return pendingHashes(store, currentHashes, model).length === 0;
-}
-
 /**
  * 合并新结果:按哈希替换/追加,然后**只保留当前仍存在的块**(剪掉过期块)。
  */
@@ -320,30 +311,6 @@ export function isRemoved(store: ArticleStore | null, word: string): boolean {
 	return (store.removedWords ?? []).some((x) => normWord(x) === w);
 }
 
-/** 汇总时把手动词也算进重点词,并排除已删除的词。 */
-export function visibleVocab(store: ArticleStore | null): { word: string; reason?: string }[] {
-	if (!store) return [];
-	const removed = new Set((store.removedWords ?? []).map(normWord));
-	const out: { word: string; reason?: string }[] = [];
-	const seen = new Set<string>();
-	// 手动词优先
-	for (const v of store.manualVocab ?? []) {
-		const w = normWord(v.word);
-		if (removed.has(w) || seen.has(w)) continue;
-		seen.add(w);
-		out.push({ word: w, reason: v.reason });
-	}
-	for (const c of store.chunks) {
-		for (const v of c.vocab) {
-			const w = normWord(v.word);
-			if (removed.has(w) || seen.has(w)) continue;
-			seen.add(w);
-			out.push({ word: w, reason: v.reason });
-		}
-	}
-	return out;
-}
-
 // ---------------------------------------------------------------- 删除难点句
 
 /** 归一化 quote(忽略首尾空白与大小写差异)。 */
@@ -374,22 +341,6 @@ export function isQuoteRemoved(store: ArticleStore | null, quote: string): boole
 }
 
 // ---------------------------------------------------------------- 手动句子分析
-
-/** 找出侧车里手动添加的某句(按归一化 quote 匹配)。 */
-export function findManualQuote(
-	store: ArticleStore | null,
-	quote: string
-): ManualQuote | undefined {
-	if (!store) return undefined;
-	const key = normQuote(quote);
-	if (!key) return undefined;
-	return (store.manualQuotes ?? []).find((q) => normQuote(q.quote) === key);
-}
-
-/** 该句是否是用户手动添加的。 */
-export function isManualQuote(store: ArticleStore | null, quote: string): boolean {
-	return !!findManualQuote(store, quote);
-}
 
 /**
  * 手动添加一句的分析(已存在则不重复加)。
