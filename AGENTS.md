@@ -203,7 +203,7 @@ docs/                screenshots(README 用)、social(分享图)
 | `cover.ts` | 封面优先级(手动 → frontmatter → 正文首张非噪音图)+ 降级渐变 | `library-cover.test.mjs` |
 | `meta.ts` | 标题/作者/来源/词数;标题优先 H1 并跳过 References 等结构词 | `library-meta.test.mjs` |
 | `index.ts` | 清单 `.readlens/library.json` 增删改、排序、失效检测、上下篇 | `library-index.test.mjs` |
-| `status.ts` | 由侧车判定 未分析/部分/已分析 + 统计 + 筛选 | `library-status.test.mjs` |
+| `status.ts` | 由侧车判定 未分析/部分/已分析 + 统计;阅读状态筛选与分组 | `library-status.test.mjs` |
 | `mastered.ts` | 已掌握判断(数据来自生词本里阶段为 mastered 的词) | `library-mastered.test.mjs` |
 | `view.ts` | Gallery `ItemView`:卡片墙、封面、徽标、筛选排序 | `library-view-cover.test.mjs` |
 
@@ -213,6 +213,11 @@ docs/                screenshots(README 用)、social(分享图)
   (否则窄侧栏里标题/徽标会被 `overflow: hidden` 裁掉——踩过)。
 - 封面 16:9 用 `aspect-ratio` + `min-height` 兜底;远程图 `onerror` 时移除 img 露出渐变。
 - 「已添加 / 已掌握」状态以 **Canvas 生词本**(卡片阶段)为准,不能只存内存(重开会丢——踩过)。
+- **已读 / 未读**是用户手动标记,存在清单里(`LibraryItem.readAt`,没有字段 = 未读,老数据不用迁移),
+  **不读侧车**。Gallery 按「未读 / 已读」分组(`status.ts` 的 `groupByRead`),精读视图工具条也能切换。
+  工具条**只按阅读状态筛选**(全部 / 未读 / 已读);分析状态只作为卡片徽标,不做筛选 ——
+  两个维度叠加会出现四种组合,工具条也挤。
+  标记与操作按钮挂在卡片上而不是封面上 —— 已读卡片的封面要变淡,按钮不该跟着变淡。
 
 ### 生词本(`src/vocab/`)
 

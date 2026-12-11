@@ -63,7 +63,10 @@ A card wall: 16:9 cover, title / author / word count / added date, plus analysis
 
 - Card wall: 16:9 cover (auto-extracted, with a gradient fallback), title, author, word count, added
   date, analysis status
-- Filter (all / unanalysed / analysed), sort (added date / word count / title), clean up stale entries
+- Filter by reading status (all / unread / read), sort (added date / word count / title), clean up stale
+  entries; analysis status (unanalyzed / partially analyzed / analyzed) is shown on each card
+- **Read / unread**: toggle on a card; the gallery groups articles into "unread" and "read" sections
+  and can show only the unread ones. You can also mark an article from the reading view
 - Click a card to open it in the **same tab**; a breadcrumb takes you back
 
 ### 📝 Vocabulary
