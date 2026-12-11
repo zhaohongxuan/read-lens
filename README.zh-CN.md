@@ -24,17 +24,29 @@ offline dictionary (about 17 MB, 770k entries) is downloaded automatically on fi
 
 ## 截图
 
-### 整篇精读（双栏）+ 右侧阅读库
+### 整篇精读（双栏）
 
-左侧原文与高亮、右侧难点讲解与单词卡片，曲线连接；最右是阅读库侧栏。
+左侧原文与高亮、右侧难点讲解与单词卡片，曲线连接；最上方是全文摘要。
 
-![整篇精读与阅读库](docs/screenshots/overview.webp)
+![整篇精读](docs/screenshots/overview.webp)
 
 ### 阅读库（Gallery）
 
 卡片墙：16:9 封面 + 标题 / 作者 / 词数 / 加入时间 + 分析状态与统计。
 
 ![阅读库](docs/screenshots/gallery.webp)
+
+### 生词本
+
+卡片视图：单词、音标、词频排名、考试标签、释义、原句，右上角的来源图标可跳回原文。
+
+![生词本](docs/screenshots/vocab.webp)
+
+### 同步到 Anki
+
+生词本推送成 Anki 笔记后的卡片库（图中为 Anki Studio）：正面单词和音标，反面释义、原句、来源链接。
+
+![同步到 Anki](docs/screenshots/anki.png)
 
 ---
 

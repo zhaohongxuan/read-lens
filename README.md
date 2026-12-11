@@ -23,10 +23,10 @@ column is there only when you want it. Built after a session with MarginNote.
 
 ## Screenshots
 
-### Two-column reading view + reading library sidebar
+### Two-column reading view
 
 Original text and highlights on the left, explanations and vocabulary cards on the right, connected
-by curves; the reading library sits in the far-right sidebar.
+by curves; a summary card sits at the top.
 
 ![Two-column reading view](docs/screenshots/overview.webp)
 
@@ -35,6 +35,20 @@ by curves; the reading library sits in the far-right sidebar.
 A card wall: 16:9 cover, title / author / word count / added date, plus analysis status and stats.
 
 ![Reading library](docs/screenshots/gallery.webp)
+
+### Vocabulary notebook
+
+Card view of the notebook: word, phonetic, frequency rank, exam tags, definition, the original
+sentence, and a source icon that jumps back to the article.
+
+![Vocabulary notebook](docs/screenshots/vocab.webp)
+
+### Synced to Anki
+
+The notebook pushed to Anki as notes (front: word and phonetic; back: definition, sentence, source
+link), shown here in an Anki client's card library.
+
+![Synced to Anki](docs/screenshots/anki.png)
 
 ---
 
