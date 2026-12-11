@@ -177,6 +177,13 @@ test("layoutCardsMixed starts anchorless first card at 0", () => {
 	assert.deepEqual(tops, [0, 40]);
 });
 
+test("layoutCardsMixed start pushes the first card below a header", () => {
+	assert.deepEqual(D.layoutCardsMixed([10, 500], [40, 40], 10, 100), [100, 500]);
+	assert.deepEqual(D.layoutCardsMixed([null, null], [40, 40], 10, 100), [100, 150]);
+	// start 为负时按 0 处理
+	assert.deepEqual(D.layoutCardsMixed([null], [40], 10, -50), [0]);
+});
+
 test("layoutCardsMixed never produces huge values", () => {
 	const tops = D.layoutCardsMixed([100, null, null], [50, 50, 50], 10);
 	for (const t of tops) assert.ok(t < 100000, `top too large: ${t}`);
@@ -221,26 +228,6 @@ test("dropOverlapping removes candidates inside priority ranges", () => {
 test("dropOverlapping with empty priority keeps all", () => {
 	const cands = [{ start: 0, end: 1 }, { start: 2, end: 3 }];
 	assert.equal(D.dropOverlapping(cands, []).length, 2);
-});
-
-test("connectorPathVertical starts at parent and ends at child", () => {
-	const d = D.connectorPathVertical(100, 200, 120, 260);
-	assert.ok(d.startsWith("M 100 200"));
-	assert.ok(d.includes("C "));
-	assert.ok(d.endsWith("120 260"));
-});
-
-test("connectorPathVertical control points move vertically", () => {
-	const d = D.connectorPathVertical(100, 200, 120, 260);
-	// 控制点应保持 x 不变、y 向下偏移
-	assert.ok(d.includes("100 2"), `unexpected path: ${d}`);
-	assert.ok(d.includes("120 2"), `unexpected path: ${d}`);
-});
-
-test("connectorPathVertical handles zero distance", () => {
-	const d = D.connectorPathVertical(50, 50, 50, 50);
-	assert.ok(d.startsWith("M 50 50"));
-	assert.ok(d.endsWith("50 50"));
 });
 
 // ---------------------------------------------------------------- revealScrollTop
@@ -351,4 +338,68 @@ test("revealScrollTop reverse: scrolls minimally to the mark when they are far a
 		reveal({ otherTop: 20, otherBottom: 60, targetTop: 1500, targetBottom: 1560 })
 	);
 	assert.equal(down, 1560 - (600 - 24));
+});
+
+// ---------------------------------------------------------------- placePopover(单词浮层定位)
+
+const host = { left: 0, top: 0, right: 800, bottom: 600 };
+
+test("placePopover sits below the word, left-aligned", () => {
+	const pos = D.placePopover({
+		anchor: { left: 100, top: 200, bottom: 220 },
+		width: 200,
+		height: 80,
+		host,
+	});
+	assert.deepEqual(pos, { left: 100, top: 226 });
+});
+
+test("placePopover flips above when there is no room below", () => {
+	const pos = D.placePopover({
+		anchor: { left: 100, top: 560, bottom: 580 },
+		width: 200,
+		height: 80,
+		host,
+	});
+	// 上方:560 - 6 - 80 = 474
+	assert.deepEqual(pos, { left: 100, top: 474 });
+});
+
+test("placePopover clamps horizontally inside the host", () => {
+	const right = D.placePopover({
+		anchor: { left: 750, top: 100, bottom: 120 },
+		width: 200,
+		height: 80,
+		host,
+	});
+	assert.equal(right.left, 800 - 8 - 200);
+	const left = D.placePopover({
+		anchor: { left: -50, top: 100, bottom: 120 },
+		width: 200,
+		height: 80,
+		host,
+	});
+	assert.equal(left.left, 8);
+});
+
+test("placePopover stays inside the host when it fits neither above nor below", () => {
+	const pos = D.placePopover({
+		anchor: { left: 100, top: 300, bottom: 320 },
+		width: 200,
+		height: 700, // 比可视区还高
+		host,
+	});
+	assert.equal(pos.top, 8);
+});
+
+test("placePopover honours custom gap and margin", () => {
+	const pos = D.placePopover({
+		anchor: { left: 100, top: 200, bottom: 220 },
+		width: 200,
+		height: 80,
+		host,
+		gap: 20,
+		margin: 0,
+	});
+	assert.deepEqual(pos, { left: 100, top: 240 });
 });

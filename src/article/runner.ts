@@ -26,6 +26,7 @@ export interface RunnerDeps {
 	model: string;
 	maxVocab?: number;
 	maxDifficult?: number;
+	maxPhrases?: number;
 	/**
 	 * 用户词汇水平:「已掌握最常用的 N 个词」。
 	 * 给了就写进 system prompt,让模型别挑这些常见词。
@@ -62,19 +63,22 @@ export async function analyzeChunk(
 			: buildArticleSystemPrompt({
 					maxVocab: deps.maxVocab,
 					maxDifficult: deps.maxDifficult,
+					maxPhrases: deps.maxPhrases,
 					vocabLevel: deps.vocabLevel,
 				});
 		const raw = await deps.chat(system, buildArticleUserPrompt(chunk.text, candidates), {
 			maxTokens: deps.maxTokens ?? 2500,
 		});
+		// 只重选重点词时不动难点句与词组(mergeVocab 也不会覆盖它们)
 		const parsed = deps.vocabOnly
-			? { vocab: parseVocabOnly(raw), difficult: [] }
+			? { vocab: parseVocabOnly(raw), difficult: [], phrases: [] }
 			: parseArticleAnalysis(raw);
 		return {
 			hash: chunk.hash,
 			words: chunk.words,
 			vocab: parsed.vocab,
 			difficult: parsed.difficult,
+			phrases: parsed.phrases,
 			model: deps.model,
 			at: new Date().toISOString(),
 		};
@@ -84,6 +88,7 @@ export async function analyzeChunk(
 			words: chunk.words,
 			vocab: [],
 			difficult: [],
+			phrases: [],
 			model: deps.model,
 			at: new Date().toISOString(),
 			error: (e as Error)?.message || String(e),
@@ -116,6 +121,7 @@ export async function analyzeChunks(
 					words: chunks[i].words,
 					vocab: [],
 					difficult: [],
+					phrases: [],
 					model: deps.model,
 					error: "已取消",
 				};
@@ -139,6 +145,7 @@ export async function analyzeChunks(
 				words: chunks[i].words,
 				vocab: [],
 				difficult: [],
+				phrases: [],
 				model: deps.model,
 				error: "未执行",
 			}

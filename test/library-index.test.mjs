@@ -206,3 +206,50 @@ test("sortByCreated orders notes newest first, ties by path", () => {
 	// 不改原数组
 	assert.equal(files[0].path, "b.md");
 });
+
+// ---------------------------------------------------------------- 已读 / 未读
+
+test("isRead: no readAt or invalid readAt -> unread", () => {
+	assert.equal(L.isRead({}), false);
+	assert.equal(L.isRead({ readAt: "" }), false);
+	assert.equal(L.isRead({ readAt: "not a date" }), false);
+	assert.equal(L.isRead({ readAt: "2026-12-11T00:00:00.000Z" }), true);
+});
+
+test("setRead marks read with a timestamp and keeps other fields", () => {
+	const lib = L.addItem(L.emptyLibrary(), { path: "a.md", title: "A" }).lib;
+	const out = L.setRead(lib, "a.md", true, "2026-12-11T10:00:00.000Z");
+	assert.equal(out.items[0].readAt, "2026-12-11T10:00:00.000Z");
+	assert.equal(out.items[0].title, "A");
+	assert.equal(out.items[0].path, "a.md");
+	assert.equal(lib.items[0].readAt, undefined, "input library must not be mutated");
+});
+
+test("setRead true keeps the original read time", () => {
+	let lib = L.addItem(L.emptyLibrary(), { path: "a.md" }).lib;
+	lib = L.setRead(lib, "a.md", true, "2026-12-11T10:00:00.000Z");
+	const again = L.setRead(lib, "a.md", true, "2026-12-12T10:00:00.000Z");
+	assert.equal(again.items[0].readAt, "2026-12-11T10:00:00.000Z");
+});
+
+test("setRead false clears readAt and survives serialization", () => {
+	let lib = L.addItem(L.emptyLibrary(), { path: "a.md" }).lib;
+	lib = L.setRead(lib, "a.md", true, "2026-12-11T10:00:00.000Z");
+	lib = L.setRead(lib, "a.md", false);
+	assert.equal(L.isRead(lib.items[0]), false);
+	assert.ok(!L.serializeLibrary(lib).includes("readAt"));
+});
+
+test("setRead on a missing path returns the same library", () => {
+	const lib = L.addItem(L.emptyLibrary(), { path: "a.md" }).lib;
+	assert.equal(L.setRead(lib, "zzz.md", true), lib);
+});
+
+test("readAt survives parseLibrary round-trip; old items stay unread", () => {
+	let lib = L.addItem(L.emptyLibrary(), { path: "a.md" }).lib;
+	lib = L.addItem(lib, { path: "b.md" }).lib;
+	lib = L.setRead(lib, "a.md", true, "2026-12-11T10:00:00.000Z");
+	const back = L.parseLibrary(L.serializeLibrary(lib));
+	assert.equal(back.items[0].readAt, "2026-12-11T10:00:00.000Z");
+	assert.equal(back.items[1].readAt, undefined);
+});

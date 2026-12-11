@@ -12,6 +12,7 @@ import {
 	sortItems,
 	staleItems,
 	formatAddedAt,
+	isRead,
 	type LibraryItem,
 	type SortBy,
 } from "./index";
@@ -19,10 +20,11 @@ import { fallbackCover } from "./cover";
 import {
 	statusFromStore,
 	statusLabel,
-	filterByStatus,
-	countByStatus,
+	filterByRead,
+	countByRead,
+	groupByRead,
 	type LibStatus,
-	type StatusFilter,
+	type ReadFilter,
 } from "./status";
 
 import { VIEW_TYPE_LIBRARY, VIEW_TYPE_ARTICLE } from "../view-types";
@@ -34,17 +36,22 @@ interface ArticleHandle {
 	runAnalysis?: (force?: boolean) => Promise<void>;
 }
 
-const FILTERS: { id: StatusFilter; label: string }[] = [
+/** 分析状态筛选(不含「全部」:「全部」只有一个,放在最前面,点了清掉所有筛选)。 */
+/**
+ * 工具条唯一的筛选:阅读状态。
+ * 分析状态(未分析 / 部分分析 / 已分析)只作为卡片上的徽标展示,不再做筛选 ——
+ * 两个维度叠加会出现四种组合,界面也挤。
+ */
+const READ_FILTERS: { id: ReadFilter; label: string }[] = [
 	{ id: "all", label: "全部" },
-	{ id: "unanalyzed", label: "未分析" },
-	{ id: "analyzed", label: "已分析" },
+	{ id: "unread", label: "未读" },
+	{ id: "read", label: "已读" },
 ];
 
-const FILTER_ICONS: Record<string, string> = {
+const READ_FILTER_ICONS: Record<ReadFilter, string> = {
 	all: "layers",
-	unanalyzed: "circle",
-	partial: "circle-half",
-	analyzed: "check-circle-2",
+	unread: "circle-dot",
+	read: "check",
 };
 
 const SORTS: { id: SortBy; label: string }[] = [
@@ -64,7 +71,8 @@ export class LibraryView extends ItemView {
 	private items: LibraryItem[] = [];
 	private statuses = new Map<string, LibStatus>();
 	private stats = new Map<string, { vocab: number; difficult: number }>();
-	private filter: StatusFilter = "all";
+	/** 阅读状态筛选:全部(分组显示未读 / 已读)/ 未读 / 已读 */
+	private readFilter: ReadFilter = "all";
 	private sortBy: SortBy = "added";
 	private stalePaths = new Set<string>();
 
@@ -183,8 +191,7 @@ export class LibraryView extends ItemView {
 	private render(): void {
 		this.renderFilters();
 
-		const filtered = filterByStatus(this.items, this.statuses, this.filter);
-		const sorted = sortItems(filtered, this.sortBy);
+		const sorted = sortItems(filterByRead(this.items, this.readFilter), this.sortBy);
 
 		this.gridEl.empty();
 
@@ -200,20 +207,43 @@ export class LibraryView extends ItemView {
 			return;
 		}
 
-		for (const it of sorted) this.renderCard(it);
+		// 「全部」视图里按阅读状态分两段(未读在上);选定具体一项时只有一段,不出段头
+		const grouped = this.readFilter === "all";
+		const groups = groupByRead(sorted);
+		if (groups.unread.length > 0) {
+			if (grouped) this.renderGroupHeader("未读", groups.unread.length);
+			for (const it of groups.unread) this.renderCard(it);
+		}
+		if (groups.read.length > 0) {
+			if (grouped) this.renderGroupHeader("已读", groups.read.length);
+			for (const it of groups.read) this.renderCard(it);
+		}
 		this.renderFooter();
 	}
 
+	/** 网格里的分组标题(占满整行)。 */
+	private renderGroupHeader(label: string, count: number): void {
+		this.gridEl.createDiv({
+			cls: "read-lens-library__group",
+			text: `${label} · ${count}`,
+		});
+	}
+
+	/** 工具条筛选:只有阅读状态一组(全部 / 未读 / 已读)。 */
 	private renderFilters(): void {
 		this.filterEl.empty();
-		const counts = countByStatus(this.items, this.statuses);
-		for (const f of FILTERS) {
+		const counts = countByRead(this.items);
+		for (const f of READ_FILTERS) {
 			const btn = this.filterEl.createEl("button", { cls: "read-lens-library__filter" });
-			setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), FILTER_ICONS[f.id]);
+			setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), READ_FILTER_ICONS[f.id]);
 			btn.createSpan({ cls: "read-lens-btn__text", text: `${f.label} ${counts[f.id]}` });
-			if (f.id === this.filter) btn.addClass("is-active");
+			btn.setAttribute(
+				"title",
+				f.id === "all" ? "显示全部文章(未读 / 已读分组)" : `只显示${f.label}`
+			);
+			if (f.id === this.readFilter) btn.addClass("is-active");
 			btn.addEventListener("click", () => {
-				this.filter = f.id;
+				this.readFilter = f.id;
 				this.render();
 			});
 		}
@@ -258,9 +288,21 @@ export class LibraryView extends ItemView {
 		const isStale = this.stalePaths.has(it.path);
 		const title = it.title ?? it.path.split("/").pop() ?? it.path;
 
+		const read = isRead(it);
+
 		const card = this.gridEl.createDiv({ cls: "read-lens-lib-card" });
 		card.dataset.path = it.path;
 		if (isStale) card.addClass("is-stale");
+		if (read) card.addClass("is-read");
+
+		// 左上角常驻的阅读状态标记(未读 / 已读),不随 hover 出现
+		const readTip = read ? `已读于 ${formatAddedAt(it.readAt) || "—"}` : "未读";
+		const readChip = card.createDiv({
+			cls: `read-lens-lib-card__read ${read ? "is-read" : "is-unread"}`,
+			attr: { title: readTip, "aria-label": readTip },
+		});
+		if (read) setIcon(readChip.createSpan({ cls: "read-lens-btn__icon" }), "check");
+		readChip.createSpan({ text: read ? "已读" : "未读" });
 
 		// 封面(16:9)
 		const cover = card.createDiv({ cls: "read-lens-lib-card__cover" });
@@ -281,9 +323,21 @@ export class LibraryView extends ItemView {
 			img.addEventListener("error", () => img.remove());
 		}
 
-		// 右上角操作(hover 可见):分析 + 移出
-		const actions = cover.createDiv({ cls: "read-lens-lib-card__actions" });
+		// 右上角操作(hover 可见):已读切换 + 分析 + 移出
+		// 操作区挂在卡片上(而不是封面上):已读卡片的封面要变淡,按钮不该跟着变淡
+		const actions = card.createDiv({ cls: "read-lens-lib-card__actions" });
 		if (!isStale) {
+			const readTipBtn = read ? "标为未读" : "标为已读";
+			const readBtn = actions.createEl("button", {
+				cls: "read-lens-lib-card__action read-lens-lib-card__action--read",
+				attr: { "aria-label": readTipBtn, title: readTipBtn },
+			});
+			setIcon(readBtn.createSpan({ cls: "read-lens-btn__icon" }), read ? "undo-2" : "check");
+			readBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.toggleRead(it);
+			});
+
 			const done = status === "analyzed";
 			const tip = done ? "重新分析本文(全部重算)" : "分析本文(只算还没分析的段落)";
 			const analyze = actions.createEl("button", {
@@ -338,6 +392,14 @@ export class LibraryView extends ItemView {
 		card.addEventListener("click", () => {
 			void this.openArticle(it);
 		});
+	}
+
+	/** 切换已读 / 未读(只改清单;不重读侧车,状态与统计沿用已加载的)。 */
+	private async toggleRead(it: LibraryItem): Promise<void> {
+		const next = !isRead(it);
+		await this.plugin.setArticleRead(it.path, next);
+		this.items = (await this.plugin.loadLibrary()).items;
+		this.render();
 	}
 
 	/** 从阅读库移出一篇(只改清单,不删笔记与侧车)。 */

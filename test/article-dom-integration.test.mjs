@@ -50,13 +50,13 @@ function buildIndexFromDom(leftEl) {
 	return D.buildTextIndex(raw, blockStarts);
 }
 
-/** 与视图层 applyWrap 相同的实现。 */
-function applyWrap(plan, cls, id) {
+/** 与视图层 applyWrap 相同的实现(nested=true 时允许包在已有的 <mark> 里面)。 */
+function applyWrap(plan, cls, id, opts = {}) {
 	const marks = [];
 	for (const p of plan) {
 		let node = p.node;
 		const parent = node.parentElement;
-		if (!parent || parent.tagName === "MARK") continue;
+		if (!parent || (parent.tagName === "MARK" && !opts.nested)) continue;
 		const len = node.nodeValue?.length ?? 0;
 		if (p.to < len) node.splitText(p.to);
 		if (p.from > 0) node = node.splitText(p.from);
@@ -416,5 +416,42 @@ test("manual sentence fully inside an existing mark yields no marks (range fallb
 
 	unwrap(outer);
 	assert.equal(host.textContent, "reinforcement learning makes the models single-minded");
+	host.remove();
+});
+
+// ------------------------------------------------ 嵌套高亮(词组 / 重点词落在难点句里)
+
+test("word inside a sentence highlight is wrapped nested and stays clickable", () => {
+	const host = document.createElement("div");
+	host.innerHTML = "<p>the economic impact seems to be dramatically behind</p>";
+	document.body.appendChild(host);
+
+	// 先包难点句
+	const idx0 = buildIndexFromDom(host);
+	const s0 = A.locateQuote(idx0.plain, "impact seems to be dramatically behind");
+	const sr = D.trimRange(idx0.plain, s0.start, s0.end);
+	const outer = applyWrap(D.planWrap(idx0, sr.start, sr.end), "hl-strong", "s1");
+	assert.equal(outer.length, 1);
+
+	// 句中的重点词:默认跳过(已被包过),nested 时包在句子高亮里面
+	const idx = buildIndexFromDom(host);
+	const w = A.locateQuote(idx.plain, "dramatically");
+	const wr = D.trimRange(idx.plain, w.start, w.end);
+	assert.equal(applyWrap(D.planWrap(idx, wr.start, wr.end), "hl-vocab", "w1").length, 0);
+	const inner = applyWrap(D.planWrap(idx, wr.start, wr.end), "hl-vocab", "w1", { nested: true });
+	assert.equal(inner.length, 1);
+	assert.equal(inner[0].parentElement, outer[0], "word mark should be nested in the sentence mark");
+	assert.equal(inner[0].textContent, "dramatically");
+
+	// 点击落在内层高亮上时,最近的 <mark> 是词而不是句子(视图层据此只让最内层响应)
+	const target = inner[0];
+	assert.equal(target.closest("mark"), inner[0]);
+	assert.notEqual(outer[0].closest("mark"), inner[0]);
+
+	// 原文完整;先解包外层、再解包内层,都不丢字
+	assert.equal(host.textContent, "the economic impact seems to be dramatically behind");
+	unwrap(outer);
+	unwrap(inner);
+	assert.equal(host.textContent, "the economic impact seems to be dramatically behind");
 	host.remove();
 });

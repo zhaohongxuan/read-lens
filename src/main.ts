@@ -40,6 +40,7 @@ import {
 	parseLibrary,
 	removeItem,
 	serializeLibrary,
+	setRead,
 	sortByCreated,
 	updateItem,
 	LIBRARY_PATH,
@@ -708,6 +709,13 @@ export default class ReadLensPlugin extends Plugin {
 		await this.saveLibrary(removeItem(lib, path));
 	}
 
+	/** 标记某篇为已读 / 未读(写清单;不在库里则忽略)。 */
+	async setArticleRead(path: string, read: boolean): Promise<void> {
+		const lib = await this.loadLibrary();
+		const next = setRead(lib, path, read);
+		if (next !== lib) await this.saveLibrary(next);
+	}
+
 	/** 更新某个条目的字段(如手动封面)。 */
 	async updateLibraryItem(
 		path: string,
@@ -805,7 +813,7 @@ export default class ReadLensPlugin extends Plugin {
 				chat: (system, user, opts) => this.llm.chat(system, user, opts),
 				model: this.settings.llmModel,
 				concurrency: this.settings.articleConcurrency ?? 2,
-				maxTokens: vocabOnly ? 1200 : 2500,
+				maxTokens: vocabOnly ? 1200 : 3000,
 				vocabLevel: level,
 				vocabOnly,
 				candidatesFor: async (c) => {
@@ -1573,6 +1581,19 @@ export default class ReadLensPlugin extends Plugin {
 			if (!view || typeof view.applyWeakHighlight !== "function") continue;
 			try {
 				await view.applyWeakHighlight();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
+	}
+
+	/** 重新应用所有已打开的精读视图的单词呈现方式(「右侧展示单词卡片」变更后调用)。 */
+	async refreshArticleWordCards(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.refreshWordCards !== "function") continue;
+			try {
+				await view.refreshWordCards();
 			} catch {
 				/* 单个视图失败不影响其它视图 */
 			}

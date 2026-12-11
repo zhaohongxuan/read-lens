@@ -19,6 +19,8 @@ export interface LibraryItem {
 	words?: number;
 	/** 手动指定的封面(URL 或 vault 内图片路径) */
 	cover?: string;
+	/** 标为已读的时间(ISO);没有这个字段 = 未读。老数据不用迁移。 */
+	readAt?: string;
 }
 
 export interface LibraryIndex {
@@ -134,6 +136,37 @@ export function sortItems(items: LibraryItem[], by: SortBy = "added"): LibraryIt
 
 function titleOf(it: LibraryItem): string {
 	return it.title ?? (it.path.split("/").pop() ?? it.path).replace(/\.md$/i, "");
+}
+
+// ---------------------------------------------------------------- 已读 / 未读
+
+/** 是否已读(有合法的 readAt 即已读)。 */
+export function isRead(it: Pick<LibraryItem, "readAt">): boolean {
+	if (!it.readAt) return false;
+	return !Number.isNaN(new Date(it.readAt).getTime());
+}
+
+/**
+ * 标记已读 / 未读。
+ * - read=true:没有 readAt 就盖上 now,已有则**保持原时间不变**(重复标记不刷新)
+ * - read=false:清掉 readAt(序列化时字段直接消失)
+ * - 条目不在清单里:原样返回同一个对象(调用方可据此判断要不要写盘)
+ */
+export function setRead(
+	lib: LibraryIndex,
+	path: string,
+	read: boolean,
+	now: string = new Date().toISOString()
+): LibraryIndex {
+	const i = lib.items.findIndex((it) => it.path === path);
+	if (i < 0) return lib;
+	const cur = lib.items[i];
+	const next: LibraryItem = read
+		? { ...cur, readAt: cur.readAt ?? now }
+		: { ...cur, readAt: undefined };
+	const items = lib.items.slice();
+	items[i] = next;
+	return { ...lib, items };
 }
 
 /** 找出失效项(笔记已不存在)。exists 由调用方提供(通常是 vault 查文件)。 */

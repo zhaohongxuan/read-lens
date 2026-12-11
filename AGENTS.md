@@ -8,8 +8,9 @@ This file provides guidance to AI coding agents working with code in this reposi
 
 Three surfaces:
 
-1. **整篇文章精读(双栏)** —— 左栏原文 + 高亮,右栏讲解卡片,曲线连接。
-   难点句讲解来自 LLM,重点词释义来自本地 ECDICT 词典。
+1. **整篇文章精读(双栏)** —— 左栏原文 + 高亮,右栏讲解卡片(难点句 + 关键词组),曲线连接。
+   难点句与词组讲解来自 LLM,重点词释义来自本地 ECDICT 词典。
+   **单个单词不出右栏卡片**:只在正文高亮,点击弹浮层(设置「右侧展示单词卡片」可改回出卡片)。
 2. **阅读库 Gallery** —— 手动加入想读的文章,卡片墙展示(封面/状态/统计),点卡片进精读。
 3. **词汇管理** —— 生词本存成一个 **Obsidian Canvas**(默认 `Vocabulary.canvas`,设置里可重命名 / 关联);已掌握的词也在里面,用阶段区分。
 
@@ -165,10 +166,9 @@ docs/                screenshots(README 用)、social(分享图)
 | `prompt.ts` | 整篇分析 prompt + 稳健 JSON 抽取(括号配平) | `article-prompt.test.mjs` |
 | `store.ts` | 侧车 JSON、按块哈希失效、手动词/删除词/删除难点句 | `article-store.test.mjs` |
 | `vocab.ts` | 全文弱高亮候选(本地词典 + 难度过滤,不调 LLM) | `article-vocab.test.mjs` |
-| `domtext.ts` | DOM 文本索引、包裹计划、卡片排布、连线(含纵向) | `article-domtext.test.mjs` |
-| `tree.ts` | 句中词归属判定、分组排布(`childrenBelow`)、折叠上限 | `article-tree.test.mjs` |
+| `domtext.ts` | DOM 文本索引、包裹计划、卡片排布、连线、单词浮层定位 | `article-domtext.test.mjs` |
 | `runner.ts` | 分块并发编排(失败隔离、取消、进度) | `article-runner.test.mjs` |
-| `view.ts` | 双栏 `ItemView`:渲染、高亮、卡片、连线、搜索、主题 | `article-dom-integration.test.mjs` |
+| `view.ts` | 双栏 `ItemView`:渲染、高亮、卡片、连线、单词浮层、搜索、主题 | `article-dom-integration.test.mjs` |
 
 要点:
 - **归一化后再送 LLM**:去掉 markdown 语法(尤其 `[text](url)` → `text`),模型的 quote 才能与 DOM 文本对上。
@@ -176,7 +176,18 @@ docs/                screenshots(README 用)、social(分享图)
   「开头被替换/多一个词」时完全失效——踩过)。
 - **先算全部区间,再按起点降序统一包裹**(splitText 会让后续偏移失效——踩过越界报错)。
 - **清除高亮必须解包 `<mark>`**,直接 `mark.remove()` 会把原文一起删掉。
-- **句子优先于单词**:落在难点句内的词不重复高亮,改为挂在该句下的子卡片(缩进 + 纵向连线)。
+- **单词不出右栏卡片**(默认):正文里高亮,点击在词旁弹浮层(音标 / 释义 / 标签 / 加生词本 / 已掌握 / 删除);
+  弱高亮的词点击时现查本地词典再弹。设置 `articleWordCards` 打开后单词才有右栏卡片与连线。
+  浮层坐标由 `domtext.placePopover` 算(默认词下方,放不下翻到上方,横向不出视图)。
+- **词组**是 LLM 给的原文逐字片段(`phrases[].phrase`),定位与难点句同一套(`locateQuote`),
+  正文用绿色高亮,卡片放右栏;删除词组复用 `removedQuotes`。
+- **词组 / 重点词可以嵌套在难点句高亮里**(句子本身不嵌套):`applyWrap(..., { nested: true })`。
+  点击时只让**最内层**的高亮响应 —— 比较 `ev.target.closest("mark")`,**不要** `stopPropagation`,
+  否则会挡住左栏容器上委托的链接点击处理。
+- **旧版缓存没有 `phrases` 字段**:`parseStore` 不会把它补成空数组,`missingPhrases()` 据此认出旧块,
+  「分析本文」会把它们当作待分析重算(否则词组永远补不上);重算前 `applyCached(true)` 不画旧块,免得叠成两份。
+- **在正文里定位一个词用 `lemma.inflectedForms`**:原形 → 各种屈折形式(dodging / diversified / plodding)。
+  旧的 `word(?:s|es|ed|ing|d)?` 漏掉去 e、变 y、双写末字母这几种,那些词就完全没有高亮。
 - **取第一个可测位置**:第一次出现可能在不可见元素里(笔记顶部属性区、折叠块),
   测不到就换下一个出现位置;都不行才退化为「只有卡片」。
 - **主题规则必须带主题类名**:选中态规则若不带 `.read-lens-article--hl-*`,
@@ -192,7 +203,7 @@ docs/                screenshots(README 用)、social(分享图)
 | `cover.ts` | 封面优先级(手动 → frontmatter → 正文首张非噪音图)+ 降级渐变 | `library-cover.test.mjs` |
 | `meta.ts` | 标题/作者/来源/词数;标题优先 H1 并跳过 References 等结构词 | `library-meta.test.mjs` |
 | `index.ts` | 清单 `.readlens/library.json` 增删改、排序、失效检测、上下篇 | `library-index.test.mjs` |
-| `status.ts` | 由侧车判定 未分析/部分/已分析 + 统计 + 筛选 | `library-status.test.mjs` |
+| `status.ts` | 由侧车判定 未分析/部分/已分析 + 统计;阅读状态筛选与分组 | `library-status.test.mjs` |
 | `mastered.ts` | 已掌握判断(数据来自生词本里阶段为 mastered 的词) | `library-mastered.test.mjs` |
 | `view.ts` | Gallery `ItemView`:卡片墙、封面、徽标、筛选排序 | `library-view-cover.test.mjs` |
 
@@ -202,6 +213,11 @@ docs/                screenshots(README 用)、social(分享图)
   (否则窄侧栏里标题/徽标会被 `overflow: hidden` 裁掉——踩过)。
 - 封面 16:9 用 `aspect-ratio` + `min-height` 兜底;远程图 `onerror` 时移除 img 露出渐变。
 - 「已添加 / 已掌握」状态以 **Canvas 生词本**(卡片阶段)为准,不能只存内存(重开会丢——踩过)。
+- **已读 / 未读**是用户手动标记,存在清单里(`LibraryItem.readAt`,没有字段 = 未读,老数据不用迁移),
+  **不读侧车**。Gallery 按「未读 / 已读」分组(`status.ts` 的 `groupByRead`),精读视图工具条也能切换。
+  工具条**只按阅读状态筛选**(全部 / 未读 / 已读);分析状态只作为卡片徽标,不做筛选 ——
+  两个维度叠加会出现四种组合,工具条也挤。
+  标记与操作按钮挂在卡片上而不是封面上 —— 已读卡片的封面要变淡,按钮不该跟着变淡。
 
 ### 生词本(`src/vocab/`)
 

@@ -119,9 +119,9 @@ test("mergeChunks sets updatedAt", () => {
 	assert.match(merged.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
 });
 
-test("summarize counts vocab, difficult, failed", () => {
+test("summarize counts vocab, difficult, phrases, failed", () => {
 	const chunks = [
-		chunk("a"),
+		chunk("a", { phrases: [{ phrase: "take off", usage: "u" }] }),
 		{ ...chunk("b"), vocab: [{ word: "x" }, { word: "y" }], difficult: [] },
 		{ ...chunk("c"), error: "boom" },
 	];
@@ -131,6 +131,38 @@ test("summarize counts vocab, difficult, failed", () => {
 	assert.equal(r.vocab, 4);
 	assert.equal(r.difficult, 2);
 	assert.equal(r.failed, 1);
+	// 只有 a 带词组;旧版侧车(没有 phrases 字段)按 0 计
+	assert.equal(r.phrases, 1);
+});
+
+test("missingPhrases finds cached chunks from before the phrases feature", () => {
+	const s = S.emptyStore("A.md", "h");
+	s.chunks.push(chunk("old")); // 没有 phrases 字段
+	s.chunks.push(chunk("new", { phrases: [] }));
+	s.chunks.push(chunk("empty", { phrases: [{ phrase: "take off", usage: "u" }] }));
+	assert.deepEqual(S.missingPhrases(s, ["old", "new", "empty"]), ["old"]);
+});
+
+test("missingPhrases ignores unknown and failed chunks (they are already pending)", () => {
+	const s = S.emptyStore("A.md", "h");
+	s.chunks.push(chunk("bad", { error: "boom" }));
+	assert.deepEqual(S.missingPhrases(s, ["bad", "never-seen"]), []);
+	assert.deepEqual(S.missingPhrases(null, ["a"]), []);
+});
+
+test("parseStore keeps old chunks without phrases (so they can be detected as stale)", () => {
+	const s = S.emptyStore("A.md", "h");
+	s.chunks.push(chunk("old"));
+	const back = S.parseStore(S.serializeStore(s));
+	assert.equal(back.chunks.length, 1);
+	assert.equal(back.chunks[0].phrases, undefined);
+});
+
+test("mergeVocab keeps cached phrases", () => {
+	const s = S.emptyStore("A.md", "h");
+	s.chunks.push(chunk("a", { phrases: [{ phrase: "take off", usage: "u" }] }));
+	const out = S.mergeVocab(s, [{ hash: "a", vocab: [{ word: "new" }] }], ["a"]);
+	assert.deepEqual(out.chunks[0].phrases, [{ phrase: "take off", usage: "u" }]);
 });
 
 // ------------------------------------------------ 手动词 / 删除词
