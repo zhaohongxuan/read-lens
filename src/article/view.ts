@@ -55,8 +55,9 @@ import {
 } from "./store";
 import { locateQuote } from "./anchor";
 import { inflectedForms } from "../lemma";
-import { sentenceAround } from "../vocab/context";
+import { sentenceAround, wordPattern } from "../vocab/context";
 import { examLabels } from "../labels";
+import { displayPos, metaChips, shortenContext } from "./word-card";
 import {
 	buildTextIndex,
 	planWrap,
@@ -73,6 +74,10 @@ import {
 
 import { VIEW_TYPE_ARTICLE, VIEW_TYPE_LIBRARY } from "../view-types";
 export { VIEW_TYPE_ARTICLE };
+
+/** 悬停多久后展开单词卡片 / 鼠标移开多久后收起(毫秒)。留一点延迟避免划过文字时乱弹。 */
+const POPOVER_HOVER_OPEN_MS = 220;
+const POPOVER_HOVER_CLOSE_MS = 280;
 
 /**
  * 一个锚点 = 左栏高亮 + (右栏卡片 + 连线)。
@@ -170,6 +175,11 @@ export class ArticleView extends ItemView {
 	private popAnchorId: string | null = null;
 	/** 浮层对应的正文高亮元素 */
 	private popMark: HTMLElement | null = null;
+	/** 悬停展开 / 移开收起浮层的定时器 */
+	private popHoverTimer: number | null = null;
+	private popCloseTimer: number | null = null;
+	/** 点击固定的浮层:鼠标移开也不收起;再次点击或点外面才关 */
+	private popPinned = false;
 	/** 等待执行的「滚到卡片」定时器,以及它对应的锚点 id */
 	private revealTimer: number | null = null;
 	private revealId: string | null = null;
@@ -579,7 +589,7 @@ export class ArticleView extends ItemView {
 		if (r.top < view.top || r.bottom > view.bottom) {
 			mark.scrollIntoView({ block: "center" });
 		}
-		this.openWordPopover(a, mark);
+		this.openWordPopover(a, mark, true);
 	}
 
 	/** 固定选中某张卡片(已固定则不动)。 */
@@ -1989,6 +1999,9 @@ export class ArticleView extends ItemView {
 				a.vocab.meaning = a.vocab.meaning ?? e.translation;
 				a.vocab.tag = a.vocab.tag ?? e.tag;
 				a.vocab.level = a.vocab.level ?? e.level;
+				a.vocab.pos = a.vocab.pos ?? e.pos;
+				a.vocab.collins = a.vocab.collins ?? e.collins;
+				a.vocab.freq = a.vocab.freq ?? e.freq;
 			}
 		}
 		this.applyManualVocab(looked);
@@ -2129,6 +2142,9 @@ export class ArticleView extends ItemView {
 				meaning: e?.translation,
 				tag: e?.tag,
 				level: e?.level,
+				pos: e?.pos,
+				collins: e?.collins,
+				freq: e?.freq,
 			};
 			const ranges = this.findOccurrences(index, w);
 			// 依次尝试每个出现位置,取第一个能测到的
@@ -2156,13 +2172,73 @@ export class ArticleView extends ItemView {
 		}
 	}
 
-	/** 单词卡的内容(右栏单词卡片与点击浮层共用):释义 + 加入生词本 / 已掌握 / 删除。 */
+	/**
+	 * 单词卡片的共同信息区(右栏单词卡片与点击/悬停浮层共用):
+	 * 词形+音标+喇叭+标签 → 词性+释义 → 原句(高亮该词) → 难度/柯林斯星级/词频 → 选取原因。
+	 */
+	private fillWordInfo(
+		parent: HTMLElement,
+		word: string,
+		info: {
+			phonetic?: string;
+			pos?: string;
+			meaning?: string;
+			tag?: string;
+			level?: number;
+			collins?: number;
+			freq?: number;
+		},
+		context?: string,
+		reason?: string
+	): void {
+		this.fillWordHead(parent.createDiv({ cls: "read-lens-al-card__head" }), word, info);
+
+		const pos = displayPos(info.pos);
+		const meaning = info.meaning?.trim();
+		if (pos || meaning) {
+			const body = parent.createDiv({ cls: "read-lens-al-card__body" });
+			if (pos) body.createSpan({ cls: "read-lens-al-card__pos", text: `${pos}.` });
+			if (meaning) body.appendText(meaning);
+		}
+
+		const ctx = shortenContext(context);
+		if (ctx) {
+			const ctxEl = parent.createDiv({ cls: "read-lens-al-card__context" });
+			ctxEl.createSpan({ cls: "read-lens-al-card__context-hint", text: "原句" });
+			this.appendHighlighted(ctxEl, ctx, word);
+		}
+
+		const chips = metaChips(info);
+		if (chips.length > 0) {
+			const meta = parent.createDiv({ cls: "read-lens-al-card__meta" });
+			for (const chip of chips) {
+				meta.createSpan({ cls: "read-lens-al-card__meta-chip", text: chip.text, title: chip.title });
+			}
+		}
+
+		if (reason) parent.createDiv({ cls: "read-lens-al-card__note", text: reason });
+	}
+
+	/** 在原句里把该词(含屈折形式)标出来,复用生词本视图的匹配规则。 */
+	private appendHighlighted(parent: HTMLElement, sentence: string, word: string): void {
+		const base = wordPattern(word);
+		const re = new RegExp(base.source, base.flags.includes("g") ? base.flags : `${base.flags}g`);
+		let last = 0;
+		let m: RegExpExecArray | null;
+		let guard = 0;
+		while ((m = re.exec(sentence)) !== null && guard++ < 40) {
+			if (m.index > last) parent.appendText(sentence.slice(last, m.index));
+			parent.createSpan({ cls: "read-lens-al-card__context-word", text: m[0] });
+			last = m.index + m[0].length;
+		}
+		if (last < sentence.length) parent.appendText(sentence.slice(last));
+	}
+
+	/** 单词卡的内容(右栏单词卡片与浮层共用):词形/释义/原句/元信息 + 加入生词本 / 已掌握 / 删除。 */
 	private fillVocabCard(card: HTMLElement, a: Anchor): void {
 		const v = a.vocab;
 		const word = v?.word ?? a.text;
-		this.fillWordHead(card.createDiv({ cls: "read-lens-al-card__head" }), word, v);
-		if (v?.meaning) card.createDiv({ cls: "read-lens-al-card__body", text: v.meaning });
-		if (v?.reason) card.createDiv({ cls: "read-lens-al-card__note", text: v.reason });
+		this.fillWordInfo(card, word, v ?? {}, this.sentenceForAnchor(a), v?.reason);
 
 		const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
 		const wordKey = word.trim().toLowerCase();
@@ -2200,58 +2276,78 @@ export class ArticleView extends ItemView {
 	 * 打开浮层(先关掉旧的):在正文高亮旁边放一个卡片容器,返回它。
 	 * 浮层挂在 body 上、固定定位,坐标由 placePopover 算;内容填好后调用方要再定位一次。
 	 */
-	private openPopover(mark: HTMLElement, anchorId: string | null): HTMLElement | null {
+	private openPopover(mark: HTMLElement, anchorId: string | null, pinned = false): HTMLElement | null {
 		this.closePopover();
 		if (!mark.isConnected) return null;
 		const pop = this.contentEl.doc.body.createDiv({ cls: "read-lens-word-pop" });
 		this.popEl = pop;
 		this.popMark = mark;
 		this.popAnchorId = anchorId;
+		this.popPinned = pinned;
 		mark.addClass("is-active");
+		// 悬停展开时鼠标可能从词移到卡片上:进卡片取消收起,离开卡片再安排收起
+		pop.addEventListener("mouseenter", () => this.cancelPopoverClose());
+		pop.addEventListener("mouseleave", () => this.schedulePopoverClose());
 		return pop.createDiv({ cls: "read-lens-al-card read-lens-al-card--vocab" });
 	}
 
-	/** 点击正文里高亮的重点词:弹出释义浮层(再点一次收起)。 */
-	private openWordPopover(a: Anchor, mark: HTMLElement): void {
-		if (this.popAnchorId === a.id) {
-			this.closePopover();
+	/** 确保重点词的释义浮层开着(pinned=点击固定,不会因鼠标移开而收起)。 */
+	private openWordPopover(a: Anchor, mark: HTMLElement, pinned = false): void {
+		if (this.popAnchorId === a.id && this.popEl) {
+			this.cancelPopoverClose();
+			if (pinned) this.popPinned = true;
 			return;
 		}
-		const card = this.openPopover(mark, a.id);
+		const card = this.openPopover(mark, a.id, pinned);
 		if (!card) return;
 		this.fillVocabCard(card, a);
 		this.positionPopover();
 	}
 
-	/** 弱高亮的词没有锚点:点击时现查本地词典,再弹浮层(可加入生词本)。 */
+	/** 弱高亮的词没有锚点:点击 / 悬停时现查本地词典,再弹浮层(可加入生词本)。 */
 	private bindWeakMark(mark: HTMLElement): void {
-		mark.addEventListener("click", (ev) => {
-			if (ev.detail > 1) return; // 双击是在选词
-			const sel = this.leftEl.win.getSelection();
-			if (sel && !sel.isCollapsed) return;
-			void this.openWeakPopover(mark);
-		});
+		mark.addEventListener("click", (ev) => this.onWeakWordClick(mark, ev));
+		mark.addEventListener("mouseenter", () =>
+			this.onWordHover(mark, () => void this.openWeakPopover(mark))
+		);
+		mark.addEventListener("mouseleave", () => this.onWordUnhover());
 	}
 
-	private async openWeakPopover(mark: HTMLElement): Promise<void> {
+	private onWeakWordClick(mark: HTMLElement, ev: MouseEvent): void {
+		if (ev.detail > 1) return; // 双击是在选词
+		const sel = this.leftEl.win.getSelection();
+		if (sel && !sel.isCollapsed) return;
+		this.onWordClickCommon(mark, (pinned) => void this.openWeakPopover(mark, pinned));
+	}
+
+	private async openWeakPopover(mark: HTMLElement, pinned = false): Promise<void> {
 		const word = (mark.textContent ?? "").trim().toLowerCase();
 		if (!word) return;
-		if (this.popMark === mark) {
-			this.closePopover();
-			return;
-		}
-		const card = this.openPopover(mark, null);
+		const card = this.openPopover(mark, null, pinned);
 		if (!card) return;
-		const head = card.createDiv({ cls: "read-lens-al-card__head" });
-		this.fillWordHead(head, word);
-		const body = card.createDiv({ cls: "read-lens-al-card__body", text: "正在查词典…" });
+		const info = card.createDiv({ cls: "read-lens-al-card__info" });
+		info.createDiv({ cls: "read-lens-al-card__body", text: "正在查词典…" });
 		this.positionPopover();
 
 		const entry = await this.plugin.lookupWord(word);
 		if (this.popMark !== mark || !this.popEl) return; // 浮层已关 / 已换成别的词
-		head.empty();
-		this.fillWordHead(head, word, entry ?? undefined);
-		body.setText(entry?.translation ?? "本地词典里没有这个词");
+		info.empty();
+		this.fillWordInfo(
+			info,
+			word,
+			{
+				phonetic: entry?.phonetic,
+				pos: entry?.pos,
+				meaning: entry
+					? entry.translation ?? "本地词典里没有释义"
+					: "本地词典里没有这个词",
+				tag: entry?.tag,
+				level: entry?.level,
+				collins: entry?.collins,
+				freq: entry?.freq,
+			},
+			this.sentenceForWord(this.buildIndex().plain, word)
+		);
 
 		const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
 		const already = this.canvasWords.has(word);
@@ -2314,7 +2410,71 @@ export class ArticleView extends ItemView {
 		this.positionPopover();
 	}
 
+	// ---- 悬停展开:短暂停留才开,移开后延迟收起(允许鼠标移到卡片上点按钮) ----
+
+	/** 悬停正文里的单词:停留一小会儿再展开,避免鼠标划过时乱弹。 */
+	private onWordHover(mark: HTMLElement, open: () => void): void {
+		if (!this.plugin.settings.wordCardHover) return;
+		this.cancelPopoverClose();
+		if (this.popMark === mark && this.popEl) return;
+		this.clearPopoverHover();
+		this.popHoverTimer = window.setTimeout(() => {
+			this.popHoverTimer = null;
+			if (!this.plugin.settings.wordCardHover || !mark.isConnected) return;
+			if (this.popMark === mark && this.popEl) return;
+			open();
+		}, POPOVER_HOVER_OPEN_MS);
+	}
+
+	private onWordUnhover(): void {
+		this.clearPopoverHover();
+		this.schedulePopoverClose();
+	}
+
+	/**
+	 * 点击单词:悬停模式下把已展开的浮层固定住(再点一次关掉);
+	 * 非悬停模式下维持原来的「点开 / 再点关」。
+	 */
+	private onWordClickCommon(mark: HTMLElement, open: (pinned: boolean) => void): void {
+		const hover = this.plugin.settings.wordCardHover;
+		if (this.popMark === mark && this.popEl) {
+			if (!hover || this.popPinned) this.closePopover();
+			else {
+				this.popPinned = true;
+				this.cancelPopoverClose();
+			}
+			return;
+		}
+		open(hover);
+	}
+
+	private clearPopoverHover(): void {
+		if (this.popHoverTimer !== null) {
+			window.clearTimeout(this.popHoverTimer);
+			this.popHoverTimer = null;
+		}
+	}
+
+	private cancelPopoverClose(): void {
+		if (this.popCloseTimer !== null) {
+			window.clearTimeout(this.popCloseTimer);
+			this.popCloseTimer = null;
+		}
+	}
+
+	private schedulePopoverClose(): void {
+		if (!this.popEl || this.popPinned) return;
+		this.cancelPopoverClose();
+		this.popCloseTimer = window.setTimeout(() => {
+			this.popCloseTimer = null;
+			this.closePopover();
+		}, POPOVER_HOVER_CLOSE_MS);
+	}
+
 	private closePopover(): void {
+		this.clearPopoverHover();
+		this.cancelPopoverClose();
+		this.popPinned = false;
 		this.popMark?.removeClass("is-active");
 		this.popEl?.remove();
 		this.popEl = null;
@@ -2584,8 +2744,16 @@ export class ArticleView extends ItemView {
 		for (const m of a.marks) {
 			if (this.boundMarks.has(m)) continue;
 			this.boundMarks.add(m);
-			m.addEventListener("mouseenter", () => this.setActive(a.id, true));
-			m.addEventListener("mouseleave", () => this.setActive(a.id, false));
+			m.addEventListener("mouseenter", () => {
+				this.setActive(a.id, true);
+				if (a.kind === "vocab" && !a.card) {
+					this.onWordHover(m, () => this.openWordPopover(a, m));
+				}
+			});
+			m.addEventListener("mouseleave", () => {
+				this.setActive(a.id, false);
+				if (a.kind === "vocab" && !a.card) this.onWordUnhover();
+			});
 			m.addEventListener("click", (ev) => this.onMarkClick(a, m, ev));
 		}
 	}
@@ -2610,12 +2778,12 @@ export class ArticleView extends ItemView {
 		this.pick(a, ev, (x) => this.revealCard(x));
 	}
 
-	/** 点击高亮的重点词:弹出浮层。双击是在选词,拖选文本也不算点选 —— 都不弹。 */
+	/** 点击高亮的重点词:弹出/固定浮层。双击是在选词,拖选文本也不算点选 —— 都不弹。 */
 	private onWordClick(a: Anchor, mark: HTMLElement, ev: MouseEvent): void {
 		if (ev.detail > 1) return;
 		const sel = this.leftEl.win.getSelection();
 		if (sel && !sel.isCollapsed) return;
-		this.openWordPopover(a, mark);
+		this.onWordClickCommon(mark, (pinned) => this.openWordPopover(a, mark, pinned));
 	}
 
 	/** 点击卡片:选中卡片,对应的正文高亮不在视野里就滚过去。 */

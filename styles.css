@@ -389,6 +389,55 @@ body.theme-dark .read-lens-article--hl-dashed .read-lens-al-hl--strong {
 	color: var(--text-muted);
 	font-size: 0.92em;
 }
+/* 单词卡:词性(斜体小字,排在释义前) */
+.read-lens-al-card__pos {
+	font-style: italic;
+	color: var(--text-muted);
+	margin-right: 0.35em;
+}
+/* 单词卡:原句(弱化的小字,词本身下划线好定位) */
+.read-lens-al-card__context {
+	margin-top: 0.4em;
+	padding-top: 0.35em;
+	border-top: 1px solid var(--background-modifier-border);
+	color: var(--text-muted);
+	font-size: 0.92em;
+	line-height: 1.45;
+}
+.read-lens-al-card__context-hint {
+	display: inline-block;
+	margin-right: 0.4em;
+	padding: 0 0.3em;
+	border-radius: var(--radius-s);
+	background: var(--background-modifier-hover);
+	color: var(--text-faint);
+	font-size: 0.85em;
+}
+.read-lens-al-card__context-word {
+	color: var(--text-normal);
+	font-weight: 600;
+	text-decoration: underline;
+	text-decoration-color: var(--interactive-accent);
+	text-underline-offset: 0.15em;
+}
+/* 单词卡:难度 / 柯林斯星级 / 词频名次 一行小徽标 */
+.read-lens-al-card__meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3em;
+	margin-top: 0.4em;
+}
+.read-lens-al-card__meta-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.05em 0.45em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: var(--background-primary-alt);
+	color: var(--text-muted);
+	font-size: 0.85em;
+	white-space: nowrap;
+}
 
 /* ================= 阅读库 Gallery ================= */
 .read-lens-library {

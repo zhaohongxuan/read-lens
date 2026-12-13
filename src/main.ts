@@ -1090,6 +1090,9 @@ export default class ReadLensPlugin extends Plugin {
 				v.meaning = e.translation;
 				v.tag = e.tag;
 				v.level = e.level;
+				v.pos = e.pos;
+				v.collins = e.collins;
+				v.freq = e.freq;
 			}
 		} catch {
 			// 词典补充失败不影响主流程
