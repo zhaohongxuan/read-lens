@@ -149,6 +149,14 @@ export function withAnki(meta: VocabMeta, anki: VocabAnki): VocabMeta {
 
 export type VocabSort = "added" | "rank" | "word";
 
+/** 词条类型:单词 / 词组。词组就是「含空格的词形」(精读里的词组一定是多个词)。 */
+export type VocabKind = "word" | "phrase";
+
+/** 判一个词条是单词还是词组。 */
+export function entryKind(e: { word: string }): VocabKind {
+	return /\s/.test(e.word.trim()) ? "phrase" : "word";
+}
+
 export interface VocabQuery {
 	/** 关键词:匹配词形 / 释义 / 原句 / 来源 / 标签 */
 	q?: string;
@@ -158,6 +166,8 @@ export interface VocabQuery {
 	source?: string;
 	/** 标签筛选(精确匹配) */
 	tag?: string;
+	/** 类型筛选:any=全部;否则只留单词或只留词组 */
+	kind?: "any" | VocabKind;
 	sort?: VocabSort;
 	/** 词频名次(越小越常见);查不到返回 undefined */
 	rankOf?: (word: string) => number | undefined;
@@ -169,6 +179,7 @@ export function queryEntries(entries: VocabEntry[], query: VocabQuery = {}): Voc
 	const stage = query.stage ?? "all";
 	const source = query.source ?? "all";
 	const tag = query.tag ? normalizeTag(query.tag) : "";
+	const kind = query.kind ?? "any";
 
 	let out = entries.filter((e) => {
 		const st = e.meta.stage ?? "learning";
@@ -176,6 +187,7 @@ export function queryEntries(entries: VocabEntry[], query: VocabQuery = {}): Voc
 		if (stage !== "any" && (stage === "all" ? st === "mastered" : st !== stage)) return false;
 		if (source !== "all" && (e.source ?? "") !== source) return false;
 		if (tag && !(e.meta.tags ?? []).map(normalizeTag).includes(tag)) return false;
+		if (kind !== "any" && entryKind(e) !== kind) return false;
 		if (q) {
 			const hay = [
 				e.word,
@@ -227,6 +239,21 @@ export function countByStage(entries: VocabEntry[]): {
 		else learning++;
 	}
 	return { all: entries.length, learning, mastered };
+}
+
+/** 各类型数量:all=全部;word=单词;phrase=词组。 */
+export function countByKind(entries: VocabEntry[]): {
+	all: number;
+	word: number;
+	phrase: number;
+} {
+	let word = 0;
+	let phrase = 0;
+	for (const e of entries) {
+		if (entryKind(e) === "phrase") phrase++;
+		else word++;
+	}
+	return { all: entries.length, word, phrase };
 }
 
 /** 已掌握的词(小写):精读不出卡片、不做弱高亮。 */

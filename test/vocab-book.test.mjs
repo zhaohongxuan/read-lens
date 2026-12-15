@@ -172,6 +172,31 @@ test("entriesFromDoc parses card + meta and skips non-word nodes", () => {
 	assert.equal(list[0].meta.at, "2026-12-07T00:00:00.000Z");
 });
 
+test("entryKind classifies words and phrases by whitespace", () => {
+	assert.equal(B.entryKind({ word: "rigorous" }), "word");
+	assert.equal(B.entryKind({ word: "  offload  to an agent " }), "phrase");
+});
+
+test("queryEntries filters by kind (word / phrase)", () => {
+	const list = [
+		{ ...card({ word: "rigorous" }), meta: {} },
+		{ ...card({ word: "offload to an agent" }), meta: {} },
+	];
+	assert.deepEqual(B.queryEntries(list, { kind: "word" }).map((e) => e.word), ["rigorous"]);
+	assert.deepEqual(B.queryEntries(list, { kind: "phrase" }).map((e) => e.word), ["offload to an agent"]);
+	assert.equal(B.queryEntries(list, { kind: "any" }).length, 2);
+	assert.equal(B.queryEntries(list).length, 2);
+});
+
+test("countByKind counts words and phrases", () => {
+	const list = [
+		{ ...card({ word: "rigorous" }), meta: {} },
+		{ ...card({ word: "offload to an agent" }), meta: {} },
+		{ ...card({ word: "a healthy dose of skepticism" }), meta: {} },
+	];
+	assert.deepEqual(B.countByKind(list), { all: 3, word: 1, phrase: 2 });
+});
+
 test("queryEntries searches word, meaning, sentence, source and tags", () => {
 	const list = entries();
 	assert.deepEqual(B.queryEntries(list, { q: "RIGOR" }).map((e) => e.word), ["rigorous"]);
