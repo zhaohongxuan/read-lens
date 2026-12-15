@@ -11,6 +11,12 @@ export interface ArticleVocab {
 	meaning?: string;
 	tag?: string;
 	level?: number;
+	/** 词性(词典原值,展示前再清理掉混进来的考试标签) */
+	pos?: string;
+	/** 柯林斯星级 1~5 */
+	collins?: number;
+	/** 词频名次(越小越常见) */
+	freq?: number;
 }
 
 export interface ArticleDifficulty {

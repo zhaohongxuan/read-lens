@@ -93,6 +93,11 @@ import {
 	type SentenceContext,
 } from "./article/prompt";
 import {
+	buildTranslateSystemPrompt,
+	buildTranslateUserPrompt,
+	parseParagraphTranslation,
+} from "./article/translate";
+import {
 	parseStore,
 	serializeStore,
 	storePath,
@@ -962,6 +967,21 @@ export default class ReadLensPlugin extends Plugin {
 		return parsed;
 	}
 
+	/** 对外:翻译一个英文段落(精读视图逐段翻译用)。失败抛 LLMError。 */
+	async translateParagraph(paragraph: string, signal?: AbortSignal): Promise<string> {
+		if (!this.llm.available) {
+			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
+		}
+		const raw = await this.llm.chat(
+			buildTranslateSystemPrompt(),
+			buildTranslateUserPrompt(paragraph),
+			{ maxTokens: 1200, signal }
+		);
+		const text = parseParagraphTranslation(raw);
+		if (!text) throw new LLMError("模型没有返回可用的译文");
+		return text;
+	}
+
 	/**
 	 * 读取生词本里已有的词(小写)。
 	 * 卡片上的「已添加」状态以生词本为准 —— 否则重开文章后状态会丢。
@@ -1077,6 +1097,32 @@ export default class ReadLensPlugin extends Plugin {
 		new Notice(n > 0 ? `已加入生词本:${v.word}` : `生词本里已有:${v.word}`);
 	}
 
+	/**
+	 * 对外:把文章里的一个词组加入 Canvas 生词本(保留中文讲解与原句)。
+	 * 词组没有音标/词性:词形 = 词组原文,释义 = 讲解,原句 = 词组所在的那一句。
+	 */
+	async addArticlePhraseToCanvas(
+		phrase: string,
+		usage: string,
+		sourcePath: string,
+		sentence?: string
+	): Promise<void> {
+		const word = phrase.replace(/\s+/g, " ").trim();
+		if (!word) return;
+		const n = await this.addWordsToCanvas([
+			{
+				word,
+				// 讲解压成一行:卡片文本要能被 parseCardMarkdown 读回来,多行会丢内容
+				meaning: usage.replace(/\s+/g, " ").trim() || undefined,
+				sentence: sentence?.trim() || undefined,
+				source: sourcePath.split("/").pop()?.replace(/\.md$/i, ""),
+				sourcePath,
+				vault: this.app.vault.getName(),
+			},
+		]);
+		new Notice(n > 0 ? `已加入生词本:${word}` : `生词本里已有:${word}`);
+	}
+
 	/** 用本地词典给重点词补音标/释义/标签/难度。 */
 	private async enrichVocab(r: ChunkResult): Promise<void> {
 		if (!r.vocab || r.vocab.length === 0) return;
@@ -1090,6 +1136,9 @@ export default class ReadLensPlugin extends Plugin {
 				v.meaning = e.translation;
 				v.tag = e.tag;
 				v.level = e.level;
+				v.pos = e.pos;
+				v.collins = e.collins;
+				v.freq = e.freq;
 			}
 		} catch {
 			// 词典补充失败不影响主流程
@@ -1581,6 +1630,19 @@ export default class ReadLensPlugin extends Plugin {
 			if (!view || typeof view.applyWeakHighlight !== "function") continue;
 			try {
 				await view.applyWeakHighlight();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
+	}
+
+	/** 「段落翻译按钮」变更后:只切容器 class,不重画原文。 */
+	async refreshArticleParagraphTranslation(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.applyParagraphTranslation !== "function") continue;
+			try {
+				view.applyParagraphTranslation();
 			} catch {
 				/* 单个视图失败不影响其它视图 */
 			}

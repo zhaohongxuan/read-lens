@@ -39,6 +39,8 @@ export const REMOVED_SETTING_KEYS = [
 	"useContext",
 	"maxVocab",
 	"sectionOrder",
+	// 行内释义功能已移除
+	"inlineMeaning",
 ];
 
 export interface ReadLensSettings {
@@ -80,6 +82,13 @@ export interface ReadLensSettings {
 	 */
 	articleWordCards: boolean;
 	/**
+	 * 悬停正文里高亮的单词时自动弹出释义卡片(短暂停留后展开)。
+	 * 只对「单词不出右栏卡片」时生效;移开鼠标自动收起,点击可固定住。
+	 */
+	wordCardHover: boolean;
+	/** 每段正文后面显示翻译按钮,点开可展开该段译文。 */
+	paragraphTranslation: boolean;
+	/**
 	 * 词汇水平:「我认识最常用的 N 个词」。
 	 * 弱高亮与精读重点词都按它过滤(名次 ≤ N 的词视为已知,不再高亮)。
 	 */
@@ -120,6 +129,8 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	articleConcurrency: 2,
 	articleWeakHighlight: true,
 	articleWordCards: false,
+	wordCardHover: false,
+	paragraphTranslation: true,
 	vocabLevel: 4000,
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
@@ -197,6 +208,31 @@ export class ReadLensSettingTab extends PluginSettingTab {
 						st.articleWordCards = v;
 						await save();
 						await this.plugin.refreshArticleWordCards();
+					})
+				)
+		);
+
+		row(
+			"悬停展开单词卡片",
+			"开启后,鼠标停留在正文高亮的单词上会自动弹出释义卡(短暂停留);移开鼠标收起,点击可固定住。仅在「右侧展示单词卡片」关闭时生效。",
+			(s) =>
+				s.addToggle((t) =>
+					t.setValue(!!st.wordCardHover).onChange(async (v) => {
+						st.wordCardHover = v;
+						await save();
+					})
+				)
+		);
+
+		row(
+			"段落翻译按钮",
+			"每段正文后面显示一个翻译按钮,点开展开该段中文译文(调用 LLM,结果缓存在侧车,不重复扣 token)。",
+			(s) =>
+				s.addToggle((t) =>
+					t.setValue(st.paragraphTranslation !== false).onChange(async (v) => {
+						st.paragraphTranslation = v;
+						await save();
+						await this.plugin.refreshArticleParagraphTranslation();
 					})
 				)
 		);

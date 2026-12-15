@@ -64,6 +64,8 @@ export interface ArticleStore {
 	removedQuotes?: string[];
 	/** 全文摘要 */
 	summary?: ArticleSummary;
+	/** 段落翻译:key = paragraphKey(段落正文),value = 中文译文 */
+	paragraphTranslations?: Record<string, string>;
 }
 
 /** 侧车文件名:把笔记路径编码成安全的文件名。 */
@@ -84,6 +86,37 @@ export function storePath(sourcePath: string, dir = ".readlens"): string {
 
 export function emptyStore(source: string, contentHash: string, model?: string): ArticleStore {
 	return { version: STORE_VERSION, source, contentHash, model, chunks: [] };
+}
+
+/** 清洗段落翻译缓存:只保留非空字符串键值。 */
+function cleanParagraphTranslations(raw: unknown): Record<string, string> {
+	const out: Record<string, string> = {};
+	if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+		for (const [k, v] of Object.entries(raw)) {
+			if (typeof v === "string" && v.trim()) out[k] = v.trim();
+		}
+	}
+	return out;
+}
+
+/** 取一段的缓存译文。 */
+export function getParagraphTranslation(
+	store: ArticleStore | null,
+	key: string
+): string | undefined {
+	return store?.paragraphTranslations?.[key];
+}
+
+/** 写入一段的缓存译文(不修改原 store)。 */
+export function withParagraphTranslation(
+	store: ArticleStore,
+	key: string,
+	translation: string
+): ArticleStore {
+	return {
+		...store,
+		paragraphTranslations: { ...(store.paragraphTranslations ?? {}), [key]: translation },
+	};
 }
 
 /** 解析侧车内容;空/损坏/版本不符返回 null。 */
@@ -129,6 +162,7 @@ export function parseStore(raw: string | null | undefined): ArticleStore | null 
 			? j.removedQuotes.filter((q) => typeof q === "string" && q.trim())
 			: [];
 		j.summary = cleanSummary(j.summary);
+		j.paragraphTranslations = cleanParagraphTranslations(j.paragraphTranslations);
 		return j;
 	} catch {
 		return null;

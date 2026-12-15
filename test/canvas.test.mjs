@@ -162,3 +162,28 @@ test("setCardText can recolor / clear color", () => {
 	assert.equal(C.setCardText(doc, "alpha", "**alpha**", { color: "6" }).doc.nodes[0].color, "6");
 	assert.equal(C.setCardText(doc, "alpha", "**alpha**", { color: null }).doc.nodes[0].color, undefined);
 });
+
+test("phrase card keeps explanation and original sentence (round-trip)", () => {
+	const card = {
+		word: "offload to an agent",
+		meaning: "把…交给智能体处理",
+		sentence: "It's easy to offload anything to an agent.",
+		source: "Note",
+		sourcePath: "Resources/readlens/Note.md",
+	};
+	const back = C.parseCardMarkdown(C.cardMarkdown(card));
+	assert.equal(back.word, "offload to an agent");
+	assert.equal(back.meaning, "把…交给智能体处理");
+	assert.equal(back.sentence, "It's easy to offload anything to an agent.");
+	assert.equal(back.source, "Note");
+	assert.equal(back.sourcePath, "Resources/readlens/Note.md");
+});
+
+test("addCardsToDoc dedupes phrases case-insensitively", () => {
+	// 词组入库前会先把空白压成单个空格(见 addArticlePhraseToCanvas),这里按同样规则比较
+	const r1 = C.addCardsToDoc(empty(), [{ word: "offload to an agent" }]);
+	assert.equal(r1.added.length, 1);
+	const r2 = C.addCardsToDoc(r1.doc, [{ word: "Offload To An Agent" }]);
+	assert.equal(r2.added.length, 0);
+	assert.equal(r2.doc.nodes.length, r1.doc.nodes.length);
+});

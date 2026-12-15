@@ -389,6 +389,55 @@ body.theme-dark .read-lens-article--hl-dashed .read-lens-al-hl--strong {
 	color: var(--text-muted);
 	font-size: 0.92em;
 }
+/* 单词卡:词性(斜体小字,排在释义前) */
+.read-lens-al-card__pos {
+	font-style: italic;
+	color: var(--text-muted);
+	margin-right: 0.35em;
+}
+/* 单词卡:原句(弱化的小字,词本身下划线好定位) */
+.read-lens-al-card__context {
+	margin-top: 0.4em;
+	padding-top: 0.35em;
+	border-top: 1px solid var(--background-modifier-border);
+	color: var(--text-muted);
+	font-size: 0.92em;
+	line-height: 1.45;
+}
+.read-lens-al-card__context-hint {
+	display: inline-block;
+	margin-right: 0.4em;
+	padding: 0 0.3em;
+	border-radius: var(--radius-s);
+	background: var(--background-modifier-hover);
+	color: var(--text-faint);
+	font-size: 0.85em;
+}
+.read-lens-al-card__context-word {
+	color: var(--text-normal);
+	font-weight: 600;
+	text-decoration: underline;
+	text-decoration-color: var(--interactive-accent);
+	text-underline-offset: 0.15em;
+}
+/* 单词卡:难度 / 柯林斯星级 / 词频名次 一行小徽标 */
+.read-lens-al-card__meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3em;
+	margin-top: 0.4em;
+}
+.read-lens-al-card__meta-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.05em 0.45em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: var(--background-primary-alt);
+	color: var(--text-muted);
+	font-size: 0.85em;
+	white-space: nowrap;
+}
 
 /* ================= 阅读库 Gallery ================= */
 .read-lens-library {
@@ -1214,16 +1263,7 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 .read-lens-vb__row:not(.read-lens-vb__row--head):hover {
 	background: var(--background-modifier-hover);
 }
-/* 行操作平时淡一点,悬停整行时再显出来,减少视觉噪音 */
-.read-lens-vb__row:not(.read-lens-vb__row--head) .read-lens-vb__tools {
-	opacity: 0.35;
-	transition: opacity 0.12s ease;
-}
-.read-lens-vb__row:hover .read-lens-vb__tools,
-.read-lens-vb__row.is-selected .read-lens-vb__tools,
-.read-lens-vb__tools:focus-within {
-	opacity: 1;
-}
+/* 行操作默认显示(纯图标,无边框底色) */
 /* 窄屏:先收起排名列 */
 @container (max-width: 760px) {
 	.read-lens-vb__row {
@@ -1285,9 +1325,9 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 .read-lens-vb__row .read-lens-vb__rank .read-lens-vb__card-rank {
 	font-size: 0.85em;
 }
+/* 词形靠字重区分,不加下划线 —— 2px 强调色下划线太重,看起来像链接 */
 .read-lens-vb__word-text {
 	font-weight: 600;
-	border-bottom: 2px solid color-mix(in srgb, var(--interactive-accent) 70%, transparent);
 }.read-lens-vb__meaning {
 	color: var(--text-normal);
 }
@@ -1358,6 +1398,15 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--manual {
 	flex-wrap: nowrap;
 }
 /* 卡片上「已掌握」状态的按钮:主题色 */
+/* 操作图标:纯图标,无边框无底色(Obsidian 给 button 的默认描边要加标签选择器才压得住) */
+.read-lens-vb__tools button.read-lens-iconbtn {
+	background: transparent;
+	border: none;
+	box-shadow: none;
+}
+.read-lens-vb__tools button.read-lens-iconbtn:hover {
+	background: var(--background-modifier-hover);
+}
 .read-lens-vb__tools .read-lens-iconbtn.is-on {
 	color: var(--text-accent);
 }
@@ -1947,32 +1996,52 @@ body.theme-dark .read-lens-vl {
 	border-color: var(--interactive-accent);
 	background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-primary));
 }
+/* 卡片头部:第一行 词形 + 右侧操作图标(默认显示);
+   第二行 音标 / 喇叭(左)+ 词频排名 / 考试等级(右),两侧都空时不渲染 */
 .read-lens-vb__card-head {
 	display: flex;
-	align-items: flex-start;
-	gap: 0.5em;
+	flex-direction: column;
+	gap: 0.2em;
 }
-.read-lens-vb__card-title {
-	flex: 1 1 auto;
-	min-width: 0;
+.read-lens-vb__card-titlerow {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
-	column-gap: 0.5em;
+	column-gap: 0.45em;
+	row-gap: 0.2em;
+	min-width: 0;
+}
+.read-lens-vb__card-metarow {
+	display: flex;
+	align-items: center;
+	gap: 0.5em;
+	min-width: 0;
+}
+.read-lens-vb__card-phonetics {
+	display: flex;
+	align-items: center;
+	gap: 0.2em;
+	min-width: 0;
+}
+/* 排名 / 考试等级靠右 */
+.read-lens-vb__card-metarow .read-lens-vb__card-badges {
+	margin-left: auto;
+}
+/* 第二行是居中对齐(不是基线),喇叭不需要再下移 0.3em */
+.read-lens-vb__card-phonetics button.read-lens-word__speak.read-lens-iconbtn {
+	transform: none;
 }
 .read-lens-vb__card .read-lens-vb__word-text {
 	font-size: 1.15em;
+	/* 长词组要能在剩余宽度里折行,否则会顶到右侧的图标下面 */
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
-/* 卡片上的操作平时淡一点,悬停时显出来 */
+/* 操作图标:挤到第一行右侧(默认显示) */
 .read-lens-vb__card-tools {
 	flex: 0 0 auto;
-	opacity: 0.35;
-	transition: opacity 0.12s ease;
-}
-.read-lens-vb__card:hover .read-lens-vb__card-tools,
-.read-lens-vb__card.is-selected .read-lens-vb__card-tools,
-.read-lens-vb__card-tools:focus-within {
-	opacity: 1;
+	margin-left: auto;
+	align-self: flex-start;
 }
 .read-lens-vb__card-badges {
 	display: flex;
@@ -2020,16 +2089,65 @@ body.theme-dark .read-lens-vl {
 	-webkit-box-orient: vertical;
 	overflow: hidden;
 }
-/* 卡片视图的来源:只留一个图标 */
+/* 卡片视图的来源:只留一个图标,尺寸与右侧操作按钮一致(否则图标中心对不齐 —— 踩过)。
+   两者都是纯图标:无边框、无底色。 */
 .read-lens-vb__link--icon {
 	display: inline-flex;
-	width: fit-content;
 	align-items: center;
-	padding: 0.15em;
+	justify-content: center;
+	flex: 0 0 auto;
+	box-sizing: border-box;
+	min-width: 1.7em;
+	height: 1.6em;
+	padding: 0;
 	margin: 0;
+	font-size: 0.95em;
+	background: transparent;
+	box-shadow: none;
 }
 .read-lens-vb__link--icon .read-lens-vb__link-icon {
+	width: 13px;
+	height: 13px;
 	margin-top: 0;
+	opacity: 1;
+}
+.read-lens-vb__link--icon .read-lens-vb__link-icon svg {
+	width: 13px;
+	height: 13px;
+}
+
+/* 类型不写文字标签,用颜色区分:词组 = 蓝色调(卡片:描边 + 浅底;列表:左侧色条) */
+.read-lens-vb__card--phrase {
+	border-color: color-mix(in srgb, var(--color-blue, #4c8bf5) 45%, var(--background-modifier-border));
+	background: color-mix(in srgb, var(--color-blue, #4c8bf5) 7%, var(--background-primary));
+}
+.read-lens-vb__row--phrase {
+	box-shadow: inset 3px 0 0 color-mix(in srgb, var(--color-blue, #4c8bf5) 70%, transparent);
+}
+/* 工具栏图例:颜色 = 类型 */
+.read-lens-vb__legend {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.6em;
+	color: var(--text-muted);
+	font-size: 0.82em;
+	white-space: nowrap;
+}
+.read-lens-vb__legend-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25em;
+}
+.read-lens-vb__legend-dot {
+	width: 0.75em;
+	height: 0.75em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 2px;
+	background: var(--background-primary);
+}
+.read-lens-vb__legend-dot--phrase {
+	border-color: color-mix(in srgb, var(--color-blue, #4c8bf5) 60%, var(--background-modifier-border));
+	background: color-mix(in srgb, var(--color-blue, #4c8bf5) 30%, var(--background-primary));
 }
 
 /* 选择按钮:开着时淡紫底 + 紫色图标 */
@@ -2385,4 +2503,75 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 }
 .read-lens-lib-card__action--read:hover {
 	background: var(--color-green, #2f9e44);
+}
+
+/* ================= 段落翻译 =================
+   行尾的翻译按钮是行内元素(不撑出空行);译文卡片在右栏,连线从按钮出发。 */
+.read-lens-para-tr__btn.read-lens-iconbtn {
+	display: inline-flex;
+	min-width: 0;
+	width: 1.15em;
+	height: 1.15em;
+	margin-left: 0.3em;
+	padding: 0;
+	vertical-align: -0.12em;
+	opacity: 0.35;
+	transition: opacity 0.12s ease, color 0.12s ease;
+}
+.read-lens-para-tr__btn.read-lens-iconbtn:hover,
+.read-lens-para-tr__btn.read-lens-iconbtn.is-active,
+.read-lens-para-tr__btn.read-lens-iconbtn.is-on {
+	opacity: 1;
+}
+.read-lens-para-tr__btn.read-lens-iconbtn.is-on {
+	color: var(--interactive-accent);
+}
+.read-lens-article--no-para-trans .read-lens-para-tr__btn {
+	display: none;
+}
+.read-lens-para-tr__retry {
+	margin-left: 0.4em;
+}
+
+/* 译文卡片:与右栏其它卡片同一套定位与样式 */
+.read-lens-al-card__para-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4em;
+}
+.read-lens-al-card__para-head .read-lens-al-card__badge {
+	margin-bottom: 0;
+}
+
+/* 插入动效:卡片从左侧滑入并淡入 */
+.read-lens-al-card--para.is-inserting {
+	animation: read-lens-card-insert 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes read-lens-card-insert {
+	from {
+		opacity: 0;
+		transform: translateX(-0.9em) scale(0.98);
+	}
+	to {
+		opacity: 1;
+		transform: translateX(0) scale(1);
+	}
+}
+
+/* 译文连线:虚线,首次出现时淡入(fill-mode 用 backwards,结束后仍受 .is-active 等规则控制) */
+.read-lens-article__line--para {
+	stroke-dasharray: 4 3;
+	opacity: 0.55;
+}
+.read-lens-article__line--para.is-drawing {
+	animation: read-lens-line-fade 0.3s ease-out backwards;
+}
+@keyframes read-lens-line-fade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 0.55;
+	}
 }
