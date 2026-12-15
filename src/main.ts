@@ -1097,6 +1097,32 @@ export default class ReadLensPlugin extends Plugin {
 		new Notice(n > 0 ? `已加入生词本:${v.word}` : `生词本里已有:${v.word}`);
 	}
 
+	/**
+	 * 对外:把文章里的一个词组加入 Canvas 生词本(保留中文讲解与原句)。
+	 * 词组没有音标/词性:词形 = 词组原文,释义 = 讲解,原句 = 词组所在的那一句。
+	 */
+	async addArticlePhraseToCanvas(
+		phrase: string,
+		usage: string,
+		sourcePath: string,
+		sentence?: string
+	): Promise<void> {
+		const word = phrase.replace(/\s+/g, " ").trim();
+		if (!word) return;
+		const n = await this.addWordsToCanvas([
+			{
+				word,
+				// 讲解压成一行:卡片文本要能被 parseCardMarkdown 读回来,多行会丢内容
+				meaning: usage.replace(/\s+/g, " ").trim() || undefined,
+				sentence: sentence?.trim() || undefined,
+				source: sourcePath.split("/").pop()?.replace(/\.md$/i, ""),
+				sourcePath,
+				vault: this.app.vault.getName(),
+			},
+		]);
+		new Notice(n > 0 ? `已加入生词本:${word}` : `生词本里已有:${word}`);
+	}
+
 	/** 用本地词典给重点词补音标/释义/标签/难度。 */
 	private async enrichVocab(r: ChunkResult): Promise<void> {
 		if (!r.vocab || r.vocab.length === 0) return;

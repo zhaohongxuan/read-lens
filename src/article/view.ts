@@ -700,14 +700,42 @@ export class ArticleView extends ItemView {
 		btn.addClass("is-added");
 	}
 
-	/** 取某个锚点(词)所在的原句,作为生词本的上下文。 */
+	/** 取某个锚点(词 / 词组)所在的原句,作为生词本的上下文。 */
 	private sentenceForAnchor(a: Anchor): string | undefined {
 		const index = this.buildIndex();
 		if (a.range) {
 			const s = sentenceAround(index.plain, a.range.start, a.range.end);
 			if (s) return s;
 		}
-		return this.sentenceForWord(index.plain, a.text);
+		if (a.kind === "vocab") return this.sentenceForWord(index.plain, a.text);
+		// 词组 / 难点句是原文逐字片段:按 quote 定位(没有区间时)
+		const hit = locateQuote(index.plain, a.text, { minScore: 0.7 });
+		if (!hit) return undefined;
+		return sentenceAround(index.plain, hit.start, hit.end) || undefined;
+	}
+
+	/** 把词组加入 Canvas 生词本(保留讲解与原句),并把按钮置为已添加。 */
+	private async addPhraseToCanvas(
+		a: Anchor,
+		btn: HTMLElement,
+		key: string
+	): Promise<void> {
+		if (this.canvasWords.has(key)) {
+			new Notice(`${key} 已在生词本里`);
+			return;
+		}
+		const phrase = (a.phrase?.phrase ?? a.text).replace(/\s+/g, " ").trim();
+		if (!phrase) return;
+		await this.plugin.addArticlePhraseToCanvas(
+			phrase,
+			a.phrase?.usage ?? "",
+			this.sourcePath,
+			this.sentenceForAnchor(a)
+		);
+		this.canvasWords.add(key);
+		const iconSpan = btn.querySelector(".read-lens-btn__icon");
+		if (iconSpan) setIcon(iconSpan as HTMLElement, "check");
+		btn.addClass("is-added");
 	}
 
 	/** 在全文里找某个词所在的原句(没有区间时用)。 */
@@ -1530,6 +1558,11 @@ export class ArticleView extends ItemView {
 			if (t.parentElement?.closest(".read-lens-article__meta")) continue;
 			// 段落翻译按钮不是原文:跳过,否则它会挤进文本索引、让锚点偏移失效
 			if (t.parentElement?.closest(".read-lens-para-tr__btn")) continue;
+			// YAML frontmatter / 属性区会被渲染成一个 <pre class="frontmatter">:它不是正文。
+			// 不跳过的话,「原句」会带上 `title: "…"` 这样的前缀,弱高亮也会标到属性区里。
+			if (t.parentElement?.closest("pre.frontmatter, .frontmatter-container, .metadata-container")) {
+				continue;
+			}
 			let block: Element | null = t.parentElement;
 			while (block && block !== this.leftEl && !BLOCK_TAGS.has(block.tagName)) {
 				block = block.parentElement;
@@ -2834,6 +2867,23 @@ export class ArticleView extends ItemView {
 				});
 				card.createDiv({ cls: "read-lens-al-card__body", text: a.phrase?.usage ?? "" });
 				const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
+				// 加入生词本:保留中文讲解与词组所在的原句
+				const phraseKey = (a.phrase?.phrase ?? a.text)
+					.replace(/\s+/g, " ")
+					.trim()
+					.toLowerCase();
+				const already = this.canvasWords.has(phraseKey);
+				const addBtn = this.iconAction(
+					tools,
+					already ? "check" : "plus",
+					"加入生词本(保留讲解与原句)",
+					"read-lens-al-card__add"
+				);
+				if (already) addBtn.addClass("is-added");
+				addBtn.addEventListener("click", (ev) => {
+					ev.stopPropagation();
+					void this.addPhraseToCanvas(a, addBtn, phraseKey);
+				});
 				const delBtn = this.iconAction(
 					tools,
 					"x",
