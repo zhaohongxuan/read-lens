@@ -86,6 +86,8 @@ export interface ReadLensSettings {
 	 * 只对「单词不出右栏卡片」时生效;移开鼠标自动收起,点击可固定住。
 	 */
 	wordCardHover: boolean;
+	/** 每段正文后面显示翻译按钮,点开可展开该段译文。 */
+	paragraphTranslation: boolean;
 	/**
 	 * 词汇水平:「我认识最常用的 N 个词」。
 	 * 弱高亮与精读重点词都按它过滤(名次 ≤ N 的词视为已知,不再高亮)。
@@ -128,6 +130,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	articleWeakHighlight: true,
 	articleWordCards: false,
 	wordCardHover: false,
+	paragraphTranslation: true,
 	vocabLevel: 4000,
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
@@ -217,6 +220,19 @@ export class ReadLensSettingTab extends PluginSettingTab {
 					t.setValue(!!st.wordCardHover).onChange(async (v) => {
 						st.wordCardHover = v;
 						await save();
+					})
+				)
+		);
+
+		row(
+			"段落翻译按钮",
+			"每段正文后面显示一个翻译按钮,点开展开该段中文译文(调用 LLM,结果缓存在侧车,不重复扣 token)。",
+			(s) =>
+				s.addToggle((t) =>
+					t.setValue(st.paragraphTranslation !== false).onChange(async (v) => {
+						st.paragraphTranslation = v;
+						await save();
+						await this.plugin.refreshArticleParagraphTranslation();
 					})
 				)
 		);

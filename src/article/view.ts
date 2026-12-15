@@ -46,6 +46,8 @@ import {
 	updateManualQuote,
 	removeManualQuote,
 	mergeVocab,
+	getParagraphTranslation,
+	withParagraphTranslation,
 	quoteKey,
 	setSummary,
 	isSummaryFresh,
@@ -58,6 +60,7 @@ import { inflectedForms } from "../lemma";
 import { sentenceAround, wordPattern } from "../vocab/context";
 import { examLabels } from "../labels";
 import { displayPos, metaChips, shortenContext } from "./word-card";
+import { isTranslatableParagraph, paragraphKey } from "./translate";
 import {
 	buildTextIndex,
 	planWrap,
@@ -110,6 +113,27 @@ interface Anchor {
 	range?: { start: number; end: number };
 	/** 重新定位已尝试次数(防止死循环) */
 	reanchorTries?: number;
+}
+
+/**
+ * 段落翻译条目:正文段落 + 行尾的翻译按钮 + 右栏译文卡片 + 连线。
+ * 单独成列表(不进 anchors):段落不是高亮,不能被解包 / 重定位 / 搜索。
+ */
+interface ParaItem {
+	key: string;
+	/** 段落原文(装饰前取好,不含按钮) */
+	text: string;
+	/** 段落元素 */
+	para: HTMLElement;
+	/** 行尾的翻译按钮(连线的起点) */
+	btn: HTMLElement;
+	open: boolean;
+	/** 正在请求译文 */
+	loading: boolean;
+	card: HTMLElement | null;
+	path: SVGPathElement | null;
+	geom: { right: number; centerY: number; top: number } | null;
+	kind: "para";
 }
 
 const BLOCK_TAGS = new Set([
@@ -168,6 +192,8 @@ export class ArticleView extends ItemView {
 	private pinnedId: string | null = null;
 	/** 已绑定过联动事件的高亮元素(重建高亮后避免重复绑定) */
 	private boundMarks = new WeakSet<HTMLElement>();
+	/** 段落翻译条目(每个可翻译段落一个;点开才出右栏卡片) */
+	private paraItems: ParaItem[] = [];
 
 	// ---- 单词浮层(点击正文里高亮的词才弹出;右栏不出单词卡) ----
 	private popEl: HTMLElement | null = null;
@@ -698,6 +724,7 @@ export class ArticleView extends ItemView {
 		this.contentEl.toggleClass("read-lens-article--hl-fill", style === "fill");
 		this.contentEl.toggleClass("read-lens-article--hl-underline", style === "underline");
 		this.contentEl.toggleClass("read-lens-article--hl-dashed", style === "dashed");
+		this.applyParagraphTranslation();
 	}
 
 	// ------------------------------------------------------------------ 入口
@@ -897,6 +924,148 @@ export class ArticleView extends ItemView {
 			this
 		);
 		if (file) this.renderArticleMeta(file);
+		this.decorateParagraphs();
+	}
+
+	/**
+	 * 在每个可翻译段落的行尾放一个翻译按钮(行内元素,不撑出额外空行)。
+	 * 点开后在右栏出译文卡片并连线;按钮本身没有文本节点,buildIndex 也会跳过它。
+	 */
+	private decorateParagraphs(): void {
+		this.paraItems = [];
+		for (const p of Array.from(this.leftEl.querySelectorAll("p"))) {
+			if (p.closest(".read-lens-article__meta")) continue;
+			const text = p.textContent ?? "";
+			if (!isTranslatableParagraph(text)) continue;
+			const key = paragraphKey(text);
+
+			const btn = p.createEl("button", {
+				cls: "read-lens-para-tr__btn read-lens-iconbtn",
+				attr: { "aria-label": "翻译这一段", title: "翻译这一段" },
+			});
+			setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), "globe");
+			const item: ParaItem = {
+				key,
+				text,
+				para: p,
+				btn,
+				open: false,
+				loading: false,
+				card: null,
+				path: null,
+				geom: null,
+				kind: "para",
+			};
+			btn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.toggleParaCard(item);
+			});
+			btn.addEventListener("mouseenter", () => this.setParaActive(item, true));
+			btn.addEventListener("mouseleave", () => this.setParaActive(item, false));
+			this.paraItems.push(item);
+		}
+	}
+
+	/** 点段落行尾的翻译按钮:右栏出/收译文卡片;首次展开时现调 LLM。 */
+	private async toggleParaCard(item: ParaItem): Promise<void> {
+		if (item.open) {
+			this.closeParaCard(item);
+			return;
+		}
+		this.openParaCard(item);
+		const cached = getParagraphTranslation(this.store, item.key);
+		if (cached) {
+			this.setParaCardText(item, cached);
+			return;
+		}
+		if (item.loading) return;
+		await this.requestParagraphTranslation(item);
+	}
+
+	/** 在右栏创建译文卡片(带插入动画)并重新排布 + 连线。 */
+	private openParaCard(item: ParaItem): void {
+		if (!item.card) {
+			const card = this.rightEl.createDiv({
+				cls: "read-lens-al-card read-lens-al-card--para is-inserting",
+			});
+			const head = card.createDiv({ cls: "read-lens-al-card__para-head" });
+			head.createDiv({ cls: "read-lens-al-card__badge", text: "译文" });
+			const closeBtn = this.iconAction(head, "x", "收起译文", "read-lens-al-card__del");
+			closeBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				this.closeParaCard(item);
+			});
+			card.createDiv({ cls: "read-lens-al-card__body", text: "翻译中…" });
+			card.addEventListener("mouseenter", () => this.setParaActive(item, true));
+			card.addEventListener("mouseleave", () => this.setParaActive(item, false));
+			card.addEventListener("animationend", () => card.removeClass("is-inserting"));
+			item.card = card;
+		}
+		item.open = true;
+		item.btn.addClass("is-on");
+		this.relayout();
+	}
+
+	/** 收起译文卡片:移除卡片与连线,再重新排布。 */
+	private closeParaCard(item: ParaItem): void {
+		item.open = false;
+		item.loading = false;
+		item.btn.removeClass("is-on");
+		item.card?.remove();
+		item.card = null;
+		item.path?.remove();
+		item.path = null;
+		item.geom = null;
+		this.relayout();
+	}
+
+	private setParaCardText(item: ParaItem, text: string): void {
+		const body = item.card?.querySelector(".read-lens-al-card__body");
+		if (body) body.setText(text);
+		this.relayout(); // 文字长短会改变卡片高度
+	}
+
+	private setParaActive(item: ParaItem, on: boolean): void {
+		item.btn.toggleClass("is-active", on);
+		item.card?.toggleClass("is-active", on);
+		item.path?.toggleClass("is-active", on);
+	}
+
+	/** 调 LLM 翻译一段,写入侧车缓存;失败时给出可重试的按钮。 */
+	private async requestParagraphTranslation(item: ParaItem): Promise<void> {
+		item.loading = true;
+		this.setParaCardText(item, "翻译中…");
+		try {
+			const text = await this.plugin.translateParagraph(item.text);
+			if (!item.open) return; // 等待期间被收起了
+			this.setParaCardText(item, text);
+			if (this.store) {
+				this.store = withParagraphTranslation(this.store, item.key, text);
+				await this.plugin.saveArticleStore(this.store);
+			}
+		} catch (e) {
+			if (!item.open || !item.card) return;
+			const body = item.card.querySelector(".read-lens-al-card__body");
+			if (!body) return;
+			body.empty();
+			body.createSpan({ text: `翻译失败:${(e as Error).message || e} ` });
+			const retry = body.createEl("button", { cls: "read-lens-para-tr__retry", text: "重试" });
+			retry.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.requestParagraphTranslation(item);
+			});
+			this.relayout();
+		} finally {
+			item.loading = false;
+		}
+	}
+
+	/** 按设置显示/隐藏段落翻译按钮(设置页改动时调用)。 */
+	applyParagraphTranslation(): void {
+		this.contentEl.toggleClass(
+			"read-lens-article--no-para-trans",
+			this.plugin.settings.paragraphTranslation === false
+		);
 	}
 
 	/**
@@ -1359,6 +1528,8 @@ export class ArticleView extends ItemView {
 			const t = n as Text;
 			// 顶部补的文章信息不算原文:不进文本索引,也就不会被定位 / 弱高亮
 			if (t.parentElement?.closest(".read-lens-article__meta")) continue;
+			// 段落翻译按钮不是原文:跳过,否则它会挤进文本索引、让锚点偏移失效
+			if (t.parentElement?.closest(".read-lens-para-tr__btn")) continue;
 			let block: Element | null = t.parentElement;
 			while (block && block !== this.leftEl && !BLOCK_TAGS.has(block.tagName)) {
 				block = block.parentElement;
@@ -2894,7 +3065,7 @@ export class ArticleView extends ItemView {
 
 	// ------------------------------------------------------------------ 排布与连线
 
-	/** 重新测量锚点、摆放卡片、画连线(只管右栏有卡片的锚点;重点词默认不参与)。 */
+	/** 重新测量锚点、摆放卡片、画连线(右栏有卡片的锚点 + 展开的段落译文;重点词默认不参与)。 */
 	private relayout(): void {
 		if (!this.innerEl) return;
 		this.updateSummaryMeta();
@@ -2902,7 +3073,13 @@ export class ArticleView extends ItemView {
 		const summaryH = this.summaryEl?.offsetHeight ?? 0;
 		const start = summaryH > 0 ? summaryH + SUMMARY_GAP : 0;
 		const parents = this.anchors.filter((a) => this.hasRightCard(a));
-		if (parents.length === 0) {
+		// clearResults() 会清空右栏与连线图层:展开着的译文卡片 / 连线不在 DOM 里就重新挂回去
+		const paras = this.paraItems.filter((p) => p.open && p.card);
+		for (const p of paras) {
+			if (!p.card?.isConnected) this.rightEl.appendChild(p.card!);
+			if (p.path && !p.path.isConnected) p.path = null;
+		}
+		if (parents.length === 0 && paras.length === 0) {
 			this.rightEl.setCssProps({ "--read-lens-min-h": `${summaryH}px` });
 			return;
 		}
@@ -2915,14 +3092,19 @@ export class ArticleView extends ItemView {
 		const needIndex = parents.some((a) => a.marks.length === 0 && a.range);
 		const freshIndex = needIndex ? this.buildIndex() : null;
 
-		const measured: Anchor[] = [];
-		const unmeasured: Anchor[] = [];
+		const measured: (Anchor | ParaItem)[] = [];
+		const unmeasured: (Anchor | ParaItem)[] = [];
 		for (const a of parents) {
 			if (!this.measureAnchor(a, innerRect, freshIndex) && this.tryReanchor(a)) {
 				this.measureAnchor(a, innerRect, freshIndex);
 			}
 			if (a.geom) measured.push(a);
 			else unmeasured.push(a);
+		}
+		// 段落译文:连线从行尾的翻译按钮出发,卡片对齐按钮所在的那一行
+		for (const p of paras) {
+			if (this.measurePara(p, innerRect)) measured.push(p);
+			else unmeasured.push(p);
 		}
 
 		measured.sort((x, y) => x.geom!.top - y.geom!.top);
@@ -2970,13 +3152,34 @@ export class ArticleView extends ItemView {
 				if (p.kind === "vocab") path.addClass("read-lens-article__line--vocab");
 				if (p.kind === "difficult") path.addClass("read-lens-article__line--difficult");
 				if (p.kind === "phrase") path.addClass("read-lens-article__line--phrase");
-				if (p.manual) path.addClass("read-lens-article__line--manual");
+				if (p.kind === "para") {
+					// 译文连线:虚线,首次创建时淡入
+					path.addClass("read-lens-article__line--para");
+					path.addClass("is-drawing");
+					path.addEventListener("animationend", () => path.removeClass("is-drawing"));
+				}
+				if (p.kind !== "para" && p.manual) path.addClass("read-lens-article__line--manual");
 				if (!p.geom) path.addClass("read-lens-article__line--fallback");
 				this.svgEl.appendChild(path);
 				p.path = path;
 			}
 			p.path.setAttribute("d", d);
 		}
+	}
+
+	/** 测量段落译文的几何:以行尾翻译按钮为锚点(连线与卡片都对着它)。 */
+	private measurePara(item: ParaItem, innerRect: DOMRect): boolean {
+		const r = item.btn.getBoundingClientRect();
+		if (r.width === 0 && r.height === 0) {
+			item.geom = null;
+			return false;
+		}
+		item.geom = {
+			right: r.right - innerRect.left,
+			centerY: (r.top + r.bottom) / 2 - innerRect.top,
+			top: r.top - innerRect.top,
+		};
+		return true;
 	}
 
 	/** 测量锚点几何;成功写入 a.geom 并返回 true。 */

@@ -2435,3 +2435,74 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 .read-lens-lib-card__action--read:hover {
 	background: var(--color-green, #2f9e44);
 }
+
+/* ================= 段落翻译 =================
+   行尾的翻译按钮是行内元素(不撑出空行);译文卡片在右栏,连线从按钮出发。 */
+.read-lens-para-tr__btn.read-lens-iconbtn {
+	display: inline-flex;
+	min-width: 0;
+	width: 1.15em;
+	height: 1.15em;
+	margin-left: 0.3em;
+	padding: 0;
+	vertical-align: -0.12em;
+	opacity: 0.35;
+	transition: opacity 0.12s ease, color 0.12s ease;
+}
+.read-lens-para-tr__btn.read-lens-iconbtn:hover,
+.read-lens-para-tr__btn.read-lens-iconbtn.is-active,
+.read-lens-para-tr__btn.read-lens-iconbtn.is-on {
+	opacity: 1;
+}
+.read-lens-para-tr__btn.read-lens-iconbtn.is-on {
+	color: var(--interactive-accent);
+}
+.read-lens-article--no-para-trans .read-lens-para-tr__btn {
+	display: none;
+}
+.read-lens-para-tr__retry {
+	margin-left: 0.4em;
+}
+
+/* 译文卡片:与右栏其它卡片同一套定位与样式 */
+.read-lens-al-card__para-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4em;
+}
+.read-lens-al-card__para-head .read-lens-al-card__badge {
+	margin-bottom: 0;
+}
+
+/* 插入动效:卡片从左侧滑入并淡入 */
+.read-lens-al-card--para.is-inserting {
+	animation: read-lens-card-insert 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes read-lens-card-insert {
+	from {
+		opacity: 0;
+		transform: translateX(-0.9em) scale(0.98);
+	}
+	to {
+		opacity: 1;
+		transform: translateX(0) scale(1);
+	}
+}
+
+/* 译文连线:虚线,首次出现时淡入(fill-mode 用 backwards,结束后仍受 .is-active 等规则控制) */
+.read-lens-article__line--para {
+	stroke-dasharray: 4 3;
+	opacity: 0.55;
+}
+.read-lens-article__line--para.is-drawing {
+	animation: read-lens-line-fade 0.3s ease-out backwards;
+}
+@keyframes read-lens-line-fade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 0.55;
+	}
+}

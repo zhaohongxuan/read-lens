@@ -93,6 +93,11 @@ import {
 	type SentenceContext,
 } from "./article/prompt";
 import {
+	buildTranslateSystemPrompt,
+	buildTranslateUserPrompt,
+	parseParagraphTranslation,
+} from "./article/translate";
+import {
 	parseStore,
 	serializeStore,
 	storePath,
@@ -962,6 +967,21 @@ export default class ReadLensPlugin extends Plugin {
 		return parsed;
 	}
 
+	/** 对外:翻译一个英文段落(精读视图逐段翻译用)。失败抛 LLMError。 */
+	async translateParagraph(paragraph: string, signal?: AbortSignal): Promise<string> {
+		if (!this.llm.available) {
+			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
+		}
+		const raw = await this.llm.chat(
+			buildTranslateSystemPrompt(),
+			buildTranslateUserPrompt(paragraph),
+			{ maxTokens: 1200, signal }
+		);
+		const text = parseParagraphTranslation(raw);
+		if (!text) throw new LLMError("模型没有返回可用的译文");
+		return text;
+	}
+
 	/**
 	 * 读取生词本里已有的词(小写)。
 	 * 卡片上的「已添加」状态以生词本为准 —— 否则重开文章后状态会丢。
@@ -1584,6 +1604,19 @@ export default class ReadLensPlugin extends Plugin {
 			if (!view || typeof view.applyWeakHighlight !== "function") continue;
 			try {
 				await view.applyWeakHighlight();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
+	}
+
+	/** 「段落翻译按钮」变更后:只切容器 class,不重画原文。 */
+	async refreshArticleParagraphTranslation(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.applyParagraphTranslation !== "function") continue;
+			try {
+				view.applyParagraphTranslation();
 			} catch {
 				/* 单个视图失败不影响其它视图 */
 			}

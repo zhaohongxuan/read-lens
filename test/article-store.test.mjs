@@ -39,6 +39,27 @@ test("parseStore round-trips", () => {
 	assert.equal(back.chunks[0].hash, "c1");
 });
 
+test("paragraph translations round-trip and are cleaned", () => {
+	const s = S.emptyStore("A.md", "h", "m");
+	const next = S.withParagraphTranslation(s, "abc123", "这是一段译文。");
+	assert.equal(S.getParagraphTranslation(next, "abc123"), "这是一段译文。");
+	assert.equal(S.getParagraphTranslation(s, "abc123"), undefined); // 不改原 store
+	const back = S.parseStore(S.serializeStore(next));
+	assert.equal(S.getParagraphTranslation(back, "abc123"), "这是一段译文。");
+});
+
+test("parseStore drops malformed paragraph translations", () => {
+	const raw = JSON.stringify({
+		version: S.STORE_VERSION,
+		source: "A.md",
+		contentHash: "h",
+		chunks: [],
+		paragraphTranslations: { ok: " 译文 ", blank: "   ", bad: 42 },
+	});
+	const s = S.parseStore(raw);
+	assert.deepEqual(s.paragraphTranslations, { ok: "译文" });
+});
+
 test("parseStore rejects garbage and wrong version", () => {
 	assert.equal(S.parseStore(null), null);
 	assert.equal(S.parseStore(""), null);
