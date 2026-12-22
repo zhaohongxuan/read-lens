@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_ed2377c313193d::t_3bb4fa08c81e40 6,24-27
+package-lock.json
+  s_ed2377c313193d::t_3bb4fa08c81e40 3,9
+package.json
+  s_ed2377c313193d::t_3bb4fa08c81e40 3
+versions.json
+  s_ed2377c313193d::t_3bb4fa08c81e40 14-15
+manifest.json
+  s_ed2377c313193d::t_3bb4fa08c81e40 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "b4e27a4c6a5fdf60084d3da855a2bb3605b98ccf",
+  "prompts": {},
+  "sessions": {
+    "s_ed2377c313193d": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-3376646b-d523-423b-bf75-9edba29cf541",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
