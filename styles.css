@@ -2612,7 +2612,7 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 	grid-column: 1 / -1;
 }
 /* 纯媒体块:居中;单张图片再高也不超过视口。
-   两栏时图片最大宽度 = 正文宽度的 70%(整页宽会把正文挤得很远,用户要求再小一点);
+   两栏时图片最大宽度 = 正文宽度的 80%(整页宽会把正文挤得很远,用户要求缩小);
    窄屏(单列)不限制宽度。 */
 .read-lens-article--read .read-lens-article__left > .read-lens-bi__block--media {
 	text-align: center;
@@ -2621,7 +2621,7 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 	max-height: 85vh;
 }
 .read-lens-article--read.read-lens-article--tier-cols .read-lens-article__left > .read-lens-bi__block--media img {
-	max-width: 70%;
+	max-width: 80%;
 }
 .read-lens-article--read .read-lens-article__left > .read-lens-bi__tr {
 	display: block;
