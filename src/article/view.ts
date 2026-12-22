@@ -158,10 +158,8 @@ interface CellItem {
 	error?: string;
 }
 
-/** 阅读模式:容器宽度 ≥ 这个值(em)才放得下第三栏(讲解栏)。 */
-const READ_WIDE_EM = 88;
-/** 阅读模式:容器宽度 < 这个值(em)时译文落到段后(中英上下对照)。 */
-const READ_MID_EM = 60;
+/** 阅读模式:容器宽度 < 这个值(em)时译文落到段后(中英上下对照);否则原文 | 译文两栏。 */
+const READ_COLS_EM = 60;
 
 /** 卡片比原文锚点上移的像素数,让卡片视觉上贴近对应的句子。 */
 const CARD_ANCHOR_LIFT = 40;
@@ -218,10 +216,8 @@ export class ArticleView extends ItemView {
 	private paraItems: ParaItem[] = [];
 	/** 阅读模式:原文 | 译文 并排(关 = 精读) */
 	private readMode = false;
-	/** 阅读模式里显示讲解栏(只在容器够宽时生效) */
-	private readCards = false;
-	/** 容器宽度档位(阅读模式用) */
-	private tier: "wide" | "mid" | "narrow" = "wide";
+	/** 容器宽度档位(阅读模式用):cols = 两栏;stack = 译文落到段后 */
+	private tier: "cols" | "stack" = "cols";
 	/** 阅读模式的译文单元格(每个可翻译的顶层块一个) */
 	private cells: CellItem[] = [];
 	/** 「翻译全文」进行中 */
@@ -241,7 +237,6 @@ export class ArticleView extends ItemView {
 	// 工具条:阅读模式相关
 	private studySegBtn!: HTMLButtonElement;
 	private readSegBtn!: HTMLButtonElement;
-	private cardsToggleBtn!: HTMLButtonElement;
 	private translateBtn!: HTMLButtonElement;
 
 	// ---- 单词浮层(点击正文里高亮的词才弹出;右栏不出单词卡) ----
@@ -355,17 +350,6 @@ export class ArticleView extends ItemView {
 		this.studySegBtn.addEventListener("click", () => this.setReadMode(false));
 		this.readSegBtn.addEventListener("click", () => this.setReadMode(true));
 
-		// 阅读模式下的讲解栏开关(容器够宽才显示)
-		this.cardsToggleBtn = this.iconBtn(
-			actions,
-			"panel-right",
-			"讲解栏",
-			"",
-			"阅读模式下显示右侧讲解栏(窗口够宽时可用)"
-		);
-		this.cardsToggleBtn.addClass("read-lens-hidden");
-		this.cardsToggleBtn.addEventListener("click", () => this.toggleReadCards());
-
 		// 翻译全文:只在阅读模式、还有没译的块时出现;进行中变成「取消翻译」
 		this.translateBtn = this.iconBtn(
 			actions,
@@ -427,14 +411,17 @@ export class ArticleView extends ItemView {
 						void this.reanalyzeVocab();
 					})
 			);
-			menu.addItem((item) =>
-				item
-					.setTitle("右侧展示单词卡片")
-					.setIcon(this.wordCardsOn() ? "check" : "square")
-					.onClick(() => {
-						void this.toggleWordCards();
-					})
-			);
+			// 阅读模式没有右栏(讲解一律点正文高亮弹卡片),这个开关只在精读模式出现
+			if (!this.readMode) {
+				menu.addItem((item) =>
+					item
+						.setTitle("右侧展示单词卡片")
+						.setIcon(this.wordCardsOn() ? "check" : "square")
+						.onClick(() => {
+							void this.toggleWordCards();
+						})
+				);
+			}
 			menu.showAtMouseEvent(ev);
 		});
 
@@ -537,21 +524,15 @@ export class ArticleView extends ItemView {
 	 * 不实现的话,重载/重启后 Obsidian 只能恢复出一个空的精读视图(踩过)。
 	 */
 	getState(): Record<string, unknown> {
-		return {
-			...super.getState(),
-			sourcePath: this.sourcePath,
-			readMode: this.readMode,
-			readCards: this.readCards,
-		};
+		return { ...super.getState(), sourcePath: this.sourcePath, readMode: this.readMode };
 	}
 
 	/** 布局恢复:按保存的路径重新打开文章。 */
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
 		await super.setState(state, result);
-		const s = state as { sourcePath?: unknown; readMode?: unknown; readCards?: unknown } | null;
-		// 阅读模式与讲解栏开关跟着视图状态走(重载后恢复成关掉之前的样子)
+		const s = state as { sourcePath?: unknown; readMode?: unknown } | null;
+		// 阅读模式跟着视图状态走(重载后恢复成关掉之前的样子)
 		if (typeof s?.readMode === "boolean") this.readMode = s.readMode;
-		if (typeof s?.readCards === "boolean") this.readCards = s.readCards;
 		if (this.leftEl) this.applyMode();
 		const path = s?.sourcePath;
 		if (typeof path !== "string" || !path) return;
@@ -1332,15 +1313,18 @@ export class ArticleView extends ItemView {
 			void apply(() => this.plugin.refreshArticleHighlights());
 		});
 
-		toggleRow(
-			"右侧展示单词卡片",
-			"关闭时单词只在正文高亮,点击才弹释义",
-			!!st.articleWordCards,
-			(v) => {
-				st.articleWordCards = v;
-				void apply(() => this.plugin.refreshArticleWordCards());
-			}
-		);
+		// 阅读模式没有右栏(讲解一律点正文高亮弹卡片),这个开关只在精读模式出现
+		if (!this.readMode) {
+			toggleRow(
+				"右侧展示单词卡片",
+				"关闭时单词只在正文高亮,点击才弹释义",
+				!!st.articleWordCards,
+				(v) => {
+					st.articleWordCards = v;
+					void apply(() => this.plugin.refreshArticleWordCards());
+				}
+			);
+		}
 
 		toggleRow(
 			"段落翻译按钮",
@@ -1367,9 +1351,9 @@ export class ArticleView extends ItemView {
 
 	// ------------------------------------------------------------------ 阅读模式(原文 | 译文)
 
-	/** 讲解栏当前是否可见:精读模式始终可见;阅读模式只在宽屏且开关打开时。 */
+	/** 右栏讲解卡片当前是否可见:只有精读模式有;阅读模式一律点正文高亮弹卡片。 */
 	private cardsVisible(): boolean {
-		return !this.readMode || (this.readCards && this.tier === "wide");
+		return !this.readMode;
 	}
 
 	/** 切换精读 / 阅读。模式记在视图状态里,重载后恢复。 */
@@ -1377,7 +1361,9 @@ export class ArticleView extends ItemView {
 		if (this.readMode === on) return;
 		this.readMode = on;
 		this.closePopover();
-		// 固定选中的卡片可能随讲解栏一起隐藏
+		// 快速设置里「右侧展示单词卡片」只在精读模式出现:切模式就收起,免得留着个不起作用的开关
+		this.closeQuick();
+		// 固定选中的卡片在阅读模式里不显示
 		if (this.pinnedId) {
 			this.setActive(this.pinnedId, false);
 			this.pinnedId = null;
@@ -1387,20 +1373,10 @@ export class ArticleView extends ItemView {
 		void this.app.workspace.requestSaveLayout();
 	}
 
-	/** 阅读模式:开关右侧讲解栏。 */
-	private toggleReadCards(): void {
-		this.readCards = !this.readCards;
-		this.closePopover();
-		this.applyMode();
-		this.relayout();
-		void this.app.workspace.requestSaveLayout();
-	}
-
 	/** 把模式 / 档位落到根容器的 class 上,并刷新工具条。 */
 	private applyMode(): void {
 		const root = this.contentEl;
 		root.toggleClass("read-lens-article--read", this.readMode);
-		root.toggleClass("read-lens-article--read-cards", this.readMode && this.readCards);
 		this.applyTier();
 		this.studySegBtn?.toggleClass("is-on", !this.readMode);
 		this.readSegBtn?.toggleClass("is-on", this.readMode);
@@ -1409,19 +1385,14 @@ export class ArticleView extends ItemView {
 		this.refreshTranslateUi();
 	}
 
-	/** 按容器宽度定档位:宽屏(放得下第三栏)/ 中屏 / 窄屏(译文落到段后)。 */
+	/** 按容器宽度定档位:两栏 / 窄屏译文落到段后。 */
 	private applyTier(): void {
 		if (!this.scrollEl) return;
 		const em = parseFloat(this.scrollEl.win.getComputedStyle(this.scrollEl).fontSize) || 16;
-		const w = this.scrollEl.clientWidth / em;
-		const tier = w >= READ_WIDE_EM ? "wide" : w >= READ_MID_EM ? "mid" : "narrow";
+		const tier = this.scrollEl.clientWidth / em >= READ_COLS_EM ? "cols" : "stack";
 		this.tier = tier;
-		const root = this.contentEl;
-		root.toggleClass("read-lens-article--tier-wide", tier === "wide");
-		root.toggleClass("read-lens-article--tier-mid", tier === "mid");
-		root.toggleClass("read-lens-article--tier-narrow", tier === "narrow");
-		this.cardsToggleBtn?.toggleClass("read-lens-hidden", !(this.readMode && tier === "wide"));
-		this.cardsToggleBtn?.toggleClass("is-on", this.readCards);
+		this.contentEl.toggleClass("read-lens-article--tier-cols", tier === "cols");
+		this.contentEl.toggleClass("read-lens-article--tier-stack", tier === "stack");
 	}
 
 	/**
@@ -3122,7 +3093,7 @@ export class ArticleView extends ItemView {
 
 	/**
 	 * 确保锚点的浮层开着(pinned=点击固定,不会因鼠标移开而收起)。
-	 * 单词弹释义卡;讲解栏收起时(阅读模式)难点句 / 词组也走这里,弹讲解卡。
+	 * 单词弹释义卡;阅读模式里难点句 / 词组也走这里,弹讲解卡。
 	 */
 	private openWordPopover(a: Anchor, mark: HTMLElement, pinned = false): void {
 		if (this.popAnchorId === a.id && this.popEl) {
@@ -3633,7 +3604,7 @@ export class ArticleView extends ItemView {
 			this.onWordClick(a, mark, ev);
 			return;
 		}
-		// 讲解栏收起时(阅读模式):难点句 / 词组改成在旁边弹浮层
+		// 阅读模式:难点句 / 词组在正文旁边弹浮层
 		if (!this.cardsVisible()) {
 			this.onAnchorPopoverClick(a, mark, ev);
 			return;
@@ -3649,7 +3620,7 @@ export class ArticleView extends ItemView {
 		this.onWordClickCommon(mark, (pinned) => this.openWordPopover(a, mark, pinned));
 	}
 
-	/** 讲解栏收起时点击难点句 / 词组:旁边弹出讲解卡片(再点一次或点外面收起)。 */
+	/** 阅读模式里点击难点句 / 词组:旁边弹出讲解卡片(再点一次或点外面收起)。 */
 	private onAnchorPopoverClick(a: Anchor, mark: HTMLElement, ev: MouseEvent): void {
 		if (ev.detail > 1) return;
 		const sel = this.leftEl.win.getSelection();
@@ -3772,7 +3743,7 @@ export class ArticleView extends ItemView {
 	/** 重新测量锚点、摆放卡片、画连线(右栏有卡片的锚点 + 展开的段落译文;重点词默认不参与)。 */
 	private relayout(): void {
 		if (!this.innerEl) return;
-		// 阅读模式下讲解栏收起时:没有卡片要排,也没有连线要画
+		// 阅读模式没有右栏:没有卡片要排,也没有连线要画
 		if (!this.cardsVisible()) return;
 		this.updateSummaryMeta();
 		this.followPopover();

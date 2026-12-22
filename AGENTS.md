@@ -212,13 +212,13 @@ docs/                screenshots(README 用)、social(分享图)
   `max(上一块的下边距, 这一块的上边距)`,建的时候用 `getComputedStyle` 取实际值):grid 里相邻块的外边距
   不折叠,不清零的话段间距会变成两倍;而块与译文又必须顶端对齐,不能靠给单元格加边上距来凑
   (踩过:只给标题单元格加上边距,结果标题的译文比原文低了一截)。
-- **宽度档位**由 JS 按 `scrollEl.clientWidth` 打 class(`--tier-wide` ≥ 88em / `--tier-mid` / `--tier-narrow` < 60em),
-  CSS 只认 class:讲解栏只在「阅读 + 宽屏 + 开关打开」时出现;窄屏译文落到段后。
-- 讲解栏收起时,难点句 / 词组的高亮点击改弹浮层(卡片填充抽成 `fillAnchorCard`,右栏卡片与浮层共用);
-  `relayout()` 直接返回(没有卡片要排、没有连线要画)。
+- **阅读模式没有右栏**(用户要求,不要再加回来):难点句 / 词组 / 单词都只在正文高亮,点击在旁边弹浮层
+  (卡片填充抽成 `fillAnchorCard`,右栏卡片与浮层共用);`relayout()` 直接返回(没有卡片要排、没有连线要画)。
+  工具条「更多」菜单与快速设置里的「右侧展示单词卡片」在阅读模式不出现(没有右栏,开关不起作用)。
+- **宽度档位**由 JS 按 `scrollEl.clientWidth` 打 class(`--tier-cols` 两栏 / `--tier-stack` < 60em 译文落到段后),CSS 只认 class。
 - 译文缓存与精读模式的段落译文**共用** `paragraphTranslations`(key = `paragraphKey(段落文本)`);「翻译全文」走
   `translate.ts` 的 `runTranslations`(并发沿用 `articleConcurrency`、逐段失败隔离、可取消),写盘串成一条队列。
-- 模式与讲解栏开关存视图状态(`getState/setState`),按文章记住。
+- 模式存视图状态(`getState/setState`),按文章记住。
 - **快速设置**(工具条最右的齿轮):浮层挂在 body 上、固定定位,坐标用 `domtext.placePopover` 算;
   内容是文章字体、高亮样式、弱高亮、右侧单词卡片、段落翻译按钮、悬停展开单词卡片,改完走插件的
   `refreshArticle*`(与设置页同一套,对所有已打开的视图生效)。点外面 / Esc / 再点齿轮会收起;

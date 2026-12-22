@@ -2719,7 +2719,7 @@ button.read-lens-seg__btn.is-on {
 	font-weight: 600;
 }
 
-/* 宽度档位(JS 按容器宽度打 class):宽屏 ≥ 88em 才放得下第三栏;窄屏 < 60em 译文落到段后 */
+/* 阅读模式没有右栏:讲解一律点正文里的高亮弹卡片 */
 .read-lens-article--read .read-lens-article__inner {
 	grid-template-columns: minmax(0, 1fr);
 	max-width: 84em;
@@ -2728,36 +2728,20 @@ button.read-lens-seg__btn.is-on {
 .read-lens-article--read .read-lens-article__lines {
 	display: none;
 }
-/* 讲解栏:阅读模式 + 宽屏 + 开关打开 */
-.read-lens-article--read.read-lens-article--read-cards.read-lens-article--tier-wide .read-lens-article__inner {
-	grid-template-columns: minmax(0, 1fr) 22em;
-	max-width: 104em;
-}
-.read-lens-article--read.read-lens-article--read-cards.read-lens-article--tier-wide .read-lens-article__right,
-.read-lens-article--read.read-lens-article--read-cards.read-lens-article--tier-wide .read-lens-article__lines {
-	display: block;
-}
-/* 三栏时连线会横穿译文:平时不画,悬停 / 点选才显示这一条 */
-.read-lens-article--read .read-lens-article__line {
-	opacity: 0;
-}
-.read-lens-article--read .read-lens-article__line.is-active {
-	opacity: 1;
-}
 
-/* 窄屏:译文落到段后(中英上下对照),讲解一律走浮层 */
-.read-lens-article--read.read-lens-article--tier-narrow .read-lens-article__inner {
+/* 窄屏(< 60em,JS 按容器宽度打 class):译文落到段后(中英上下对照) */
+.read-lens-article--read.read-lens-article--tier-stack .read-lens-article__inner {
 	max-width: 42em;
 }
-.read-lens-article--read.read-lens-article--tier-narrow .read-lens-article__left {
+.read-lens-article--read.read-lens-article--tier-stack .read-lens-article__left {
 	grid-template-columns: minmax(0, 1fr);
 }
-.read-lens-article--read.read-lens-article--tier-narrow .read-lens-article__left > .read-lens-bi__tr {
+.read-lens-article--read.read-lens-article--tier-stack .read-lens-article__left > .read-lens-bi__tr {
 	grid-column: 1;
 	margin-block-start: 0.6em;
 }
 
-/* 难点句 / 词组的讲解浮层(讲解栏收起时):比单词浮层宽,卡片带边框与底色 */
+/* 难点句 / 词组的讲解浮层(阅读模式):比单词浮层宽,卡片带边框与底色 */
 .read-lens-word-pop--card {
 	max-width: min(28em, 80vw);
 }
