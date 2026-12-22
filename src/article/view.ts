@@ -502,10 +502,8 @@ export class ArticleView extends ItemView {
 			this.closePopover();
 			this.closeQuick();
 		});
-		this.registerDomEvent(this.scrollEl, "scroll", () => {
-			this.followPopover();
-			this.closeQuick();
-		});
+		// 齿轮在正文滚动区之外,滚动正文不会移动它,快速设置保持打开
+		this.registerDomEvent(this.scrollEl, "scroll", () => this.followPopover());
 
 		// 选中单词 -> 右键 -> 标为重点词 / 加入生词本
 		this.registerDomEvent(this.leftEl, "contextmenu", (ev) => {
@@ -518,7 +516,9 @@ export class ArticleView extends ItemView {
 		this.resizeObs = new ResizeObserver(() => {
 			this.applyTier();
 			this.relayout();
-			this.closeQuick(); // 浮层是按按钮位置算的固定定位,容器变了就收起
+			// 浮层按齿轮按钮定位:容器尺寸变了就重新摆,**不能收起** ——
+			// 换字体 / 重排会让正文高度变化,一收起用户刚选完字体面板就没了(实测踩过)
+			this.positionQuick();
 		});
 		this.resizeObs.observe(this.innerEl);
 

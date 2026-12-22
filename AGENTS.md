@@ -219,8 +219,10 @@ docs/                screenshots(README 用)、social(分享图)
 - 模式与讲解栏开关存视图状态(`getState/setState`),按文章记住。
 - **快速设置**(工具条最右的齿轮):浮层挂在 body 上、固定定位,坐标用 `domtext.placePopover` 算;
   内容是文章字体、高亮样式、弱高亮、右侧单词卡片、段落翻译按钮、悬停展开单词卡片,改完走插件的
-  `refreshArticle*`(与设置页同一套,对所有已打开的视图生效)。点外面 / Esc / 正文滚动 / 容器尺寸变化都会收起;
+  `refreshArticle*`(与设置页同一套,对所有已打开的视图生效)。点外面 / Esc / 再点齿轮会收起;
   工具条上重复的开关(弱高亮)要在设置变更后用 `syncToolbarToggles()` 同步,否则两处状态会不一致。
+  **容器尺寸变化(ResizeObserver)与正文滚动不能收起浮层,只能重新定位**:换字体 / 重排会让正文高度变化,
+  一收起用户刚选完字体面板就没了(实测踩过)。齿轮在正文滚动区之外,滚动不会移动它。
 - 连线图层高度用 `innerEl.clientHeight`:**不能用 `scrollHeight`** —— 它把绝对定位的 SVG 自己算进去,每排一次长 40px(踩过)。
 
 ### 阅读库(`src/library/`)
