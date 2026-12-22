@@ -1,0 +1,29 @@
+src/article/domtext.ts
+  s_ed2377c313193d::t_ddbbb16870488f 104,113-122,126-128,137-145
+AGENTS.md
+  s_ed2377c313193d::t_ddbbb16870488f 209-210
+CHANGELOG.md
+  s_ed2377c313193d::t_ddbbb16870488f 24
+src/article/view.ts
+  s_ed2377c313193d::t_ddbbb16870488f 1455-1461
+styles.css
+  s_ed2377c313193d::t_ddbbb16870488f 2610-2620
+test/article-dom-integration.test.mjs
+  s_ed2377c313193d::t_ddbbb16870488f 473-474,484-487,494-503,510,523
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "cb375c131c4fdcea371b0a1ee8195b686bcc7514",
+  "prompts": {},
+  "sessions": {
+    "s_ed2377c313193d": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-3376646b-d523-423b-bf75-9edba29cf541",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
