@@ -2877,17 +2877,37 @@ button.read-lens-switch:focus-visible {
 .read-lens-quick__row {
 	display: flex;
 	align-items: center;
-	gap: 0.8em;
+	gap: 0.6em;
 	padding: 0.4em 0;
 	border-top: 1px solid var(--background-modifier-border);
 }
 /* 下拉行:名称 + 说明在上,下拉整行在下(字体名较长,横排放不下) */
 .read-lens-quick__row--stack {
-	display: block;
+	align-items: flex-start;
 }
-.read-lens-quick__info {
+.read-lens-quick__info,
+.read-lens-quick__body {
 	flex: 1 1 auto;
 	min-width: 0;
+}
+/* 每行最左边的单色图标:跟说明文字同色,不抢眼 */
+.read-lens-quick__icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 1.15em;
+	height: 1.15em;
+	line-height: 1;
+	color: var(--text-faint);
+}
+.read-lens-quick__icon svg {
+	display: block;
+	width: 1em;
+	height: 1em;
+}
+.read-lens-quick__row--stack .read-lens-quick__icon {
+	margin-top: 0.2em;
 }
 .read-lens-quick__name {
 	color: var(--text-normal);
@@ -2915,13 +2935,27 @@ button.read-lens-switch:focus-visible {
 	border-top: 1px solid var(--background-modifier-border);
 }
 button.read-lens-quick__all {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
 	padding: 0.1em 0.2em;
 	border: none;
 	background: transparent;
 	box-shadow: none;
 	color: var(--text-accent);
 	font-size: 0.95em;
+	line-height: 1.5;
 	cursor: pointer;
+}
+.read-lens-quick__all-icon {
+	display: inline-flex;
+	align-items: center;
+	line-height: 1;
+}
+.read-lens-quick__all-icon svg {
+	display: block;
+	width: 13px;
+	height: 13px;
 }
 button.read-lens-quick__all:hover {
 	text-decoration: underline;

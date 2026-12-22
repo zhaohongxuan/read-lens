@@ -224,7 +224,8 @@ docs/                screenshots(README 用)、social(分享图)
   `translate.ts` 的 `runTranslations`(并发 = `llmConcurrency`、逐段失败隔离、可取消),写盘串成一条队列。
 - 模式存视图状态(`getState/setState`),按文章记住。
 - **快速设置**(工具条最右的齿轮):浮层挂在 body 上、固定定位,坐标用 `domtext.placePopover` 算;
-  内容是文章字体、高亮样式、弱高亮、右侧单词卡片、段落翻译按钮、悬停展开单词卡片,改完走插件的
+  内容是文章字体、高亮样式、弱高亮、右侧单词卡片、段落翻译按钮、悬停展开单词卡片(每行最左边一个单色图标,
+  `setIcon` 的 Lucide 名:type / highlighter / spell-check / panel-right / languages / mouse-pointer-click),改完走插件的
   `refreshArticle*`(与设置页同一套,对所有已打开的视图生效)。点外面 / Esc / 再点齿轮会收起;
   工具条上不再放「弱高亮」按钮(用户要求,快速设置与设置页里都有)。
   **容器尺寸变化(ResizeObserver)与正文滚动不能收起浮层,只能重新定位**:换字体 / 重排会让正文高度变化,

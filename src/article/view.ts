@@ -1245,21 +1245,30 @@ export class ArticleView extends ItemView {
 
 		panel.createDiv({ cls: "read-lens-quick__title", text: "快速设置" });
 
-		// 下拉:标题 + 说明在上,下拉整行在下(字体名较长,横排放不下)
-		const selectRow = (name: string, desc: string, build: (ctl: HTMLElement) => void): void => {
+		// 下拉:图标 + 名称 + 说明在上,下拉整行在下(字体名较长,横排放不下)
+		const selectRow = (
+			icon: string,
+			name: string,
+			desc: string,
+			build: (ctl: HTMLElement) => void
+		): void => {
 			const row = panel.createDiv({ cls: "read-lens-quick__row read-lens-quick__row--stack" });
-			row.createDiv({ cls: "read-lens-quick__name", text: name });
-			row.createDiv({ cls: "read-lens-quick__desc", text: desc });
-			build(row.createDiv({ cls: "read-lens-quick__ctl" }));
+			setIcon(row.createSpan({ cls: "read-lens-quick__icon" }), icon);
+			const body = row.createDiv({ cls: "read-lens-quick__body" });
+			body.createDiv({ cls: "read-lens-quick__name", text: name });
+			body.createDiv({ cls: "read-lens-quick__desc", text: desc });
+			build(body.createDiv({ cls: "read-lens-quick__ctl" }));
 		};
-		// 开关:名称 + 说明在左,开关在右
+		// 开关:图标 + 名称 + 说明在左,开关在右
 		const toggleRow = (
+			icon: string,
 			name: string,
 			desc: string,
 			value: boolean,
 			onChange: (v: boolean) => void
 		): void => {
 			const row = panel.createDiv({ cls: "read-lens-quick__row" });
+			setIcon(row.createSpan({ cls: "read-lens-quick__icon" }), icon);
 			const info = row.createDiv({ cls: "read-lens-quick__info" });
 			info.createDiv({ cls: "read-lens-quick__name", text: name });
 			info.createDiv({ cls: "read-lens-quick__desc", text: desc });
@@ -1267,7 +1276,7 @@ export class ArticleView extends ItemView {
 			new ToggleComponent(ctl).setValue(value).onChange((v) => onChange(v));
 		};
 
-		selectRow("文章字体", "原文与译文(含标题);讲解卡片保持界面字体", (ctl) => {
+		selectRow("type", "文章字体", "原文与译文(含标题);讲解卡片保持界面字体", (ctl) => {
 			const dd = new DropdownComponent(ctl);
 			for (const f of ARTICLE_FONTS) dd.addOption(f.id, f.label);
 			dd.setValue(normalizeFontId(st.articleFont)).onChange((v) => {
@@ -1276,7 +1285,7 @@ export class ArticleView extends ItemView {
 			});
 		});
 
-		selectRow("高亮样式", "难点句与重点词在正文里的标记方式", (ctl) => {
+		selectRow("highlighter", "高亮样式", "难点句与重点词在正文里的标记方式", (ctl) => {
 			const dd = new DropdownComponent(ctl);
 			dd.addOption("fill", "背景高亮")
 				.addOption("underline", "下划线")
@@ -1287,7 +1296,7 @@ export class ArticleView extends ItemView {
 			});
 		});
 
-		toggleRow("精读弱高亮", "用本地词典标出较难的词(不耗 AI)", !!st.articleWeakHighlight, (v) => {
+		toggleRow("spell-check", "精读弱高亮", "用本地词典标出较难的词(不耗 AI)", !!st.articleWeakHighlight, (v) => {
 			st.articleWeakHighlight = v;
 			void apply(() => this.plugin.refreshArticleHighlights());
 		});
@@ -1295,6 +1304,7 @@ export class ArticleView extends ItemView {
 		// 阅读模式没有右栏(讲解一律点正文高亮弹卡片),这个开关只在精读模式出现
 		if (!this.readMode) {
 			toggleRow(
+				"panel-right",
 				"右侧展示单词卡片",
 				"关闭时单词只在正文高亮,点击才弹释义",
 				!!st.articleWordCards,
@@ -1306,6 +1316,7 @@ export class ArticleView extends ItemView {
 		}
 
 		toggleRow(
+			"languages",
 			"段落翻译按钮",
 			"精读模式下每段后面的翻译按钮",
 			st.paragraphTranslation !== false,
@@ -1315,13 +1326,18 @@ export class ArticleView extends ItemView {
 			}
 		);
 
-		toggleRow("悬停展开单词卡片", "鼠标停在高亮的单词上稍等即弹出释义", !!st.wordCardHover, (v) => {
+		toggleRow("mouse-pointer-click", "悬停展开单词卡片", "鼠标停在高亮的单词上稍等即弹出释义", !!st.wordCardHover, (v) => {
 			st.wordCardHover = v;
 			void apply();
 		});
 
 		const foot = panel.createDiv({ cls: "read-lens-quick__foot" });
-		const all = foot.createEl("button", { cls: "read-lens-quick__all", text: "全部设置…" });
+		const all = foot.createEl("button", {
+			cls: "read-lens-quick__all",
+			attr: { title: "打开 ReadLens 的全部设置" },
+		});
+		setIcon(all.createSpan({ cls: "read-lens-quick__all-icon" }), "settings");
+		all.createSpan({ text: "全部设置…" });
 		all.addEventListener("click", () => {
 			this.closeQuick();
 			this.plugin.openSettings();
