@@ -1,0 +1,29 @@
+src/main.ts
+  s_ed2377c313193d::t_add05dcf92d6ab 173,1758-1761
+src/settings.ts
+  s_ed2377c313193d::t_add05dcf92d6ab 55-56,128,461-473,525
+src/article/view.ts
+  s_ed2377c313193d::t_add05dcf92d6ab 1606
+test/llm.test.mjs
+  s_ed2377c313193d::t_add05dcf92d6ab 68-128
+src/llm.ts
+  s_ed2377c313193d::t_add05dcf92d6ab 7-8,20-21,44-47,59-84,99-100,152-155
+AGENTS.md
+  s_ed2377c313193d::t_add05dcf92d6ab 141,224,305-308
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "076b0882d1dd31840136dca9024571bc9875a583",
+  "prompts": {},
+  "sessions": {
+    "s_ed2377c313193d": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-3376646b-d523-423b-bf75-9edba29cf541",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
