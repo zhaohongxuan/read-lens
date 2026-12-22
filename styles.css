@@ -2611,14 +2611,15 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 .read-lens-article--read .read-lens-article__left > .read-lens-bi__block--span {
 	grid-column: 1 / -1;
 }
-/* 正文顶部大标题的中文译文:括号紧跟标题,只在阅读模式显示;没译过时是空的 */
+/* 正文顶部大标题的中文译文:中文括号紧跟标题,只在阅读模式显示;没译过时是空的。
+   字重跟随标题 —— 不加粗的话不像标题的一部分(用户要求加粗)。 */
 .read-lens-article__meta-title-zh {
 	display: none;
 }
 .read-lens-article--read .read-lens-article__meta-title-zh {
 	display: inline;
 	font-size: 0.8em;
-	font-weight: 400;
+	font-weight: inherit;
 	color: var(--text-muted);
 }
 

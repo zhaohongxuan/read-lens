@@ -1490,10 +1490,10 @@ export class ArticleView extends ItemView {
 		cell.empty();
 		cell.toggleClass("is-empty", !cached && !item.loading);
 		if (item.title) {
-			// 大标题:没有「翻译这一段」按钮,译文用括号紧跟标题;没译过就什么都不显示
-			if (item.loading) cell.setText("(翻译中…)");
-			else if (cached) cell.setText(`(${cached})`);
-			else if (item.error) cell.setText("(翻译失败)");
+			// 大标题:没有「翻译这一段」按钮,译文用中文括号紧跟标题;没译过就什么都不显示
+			if (item.loading) cell.setText("（翻译中…）");
+			else if (cached) cell.setText(`（${cached}）`);
+			else if (item.error) cell.setText("（翻译失败）");
 			return;
 		}
 		if (item.loading) {
