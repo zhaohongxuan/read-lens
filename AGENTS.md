@@ -206,6 +206,8 @@ docs/                screenshots(README 用)、social(分享图)
 
 - **单元格始终在 DOM 里**(精读模式 `display: none`),切模式不重画原文;`buildIndex` 必须跳过 `.read-lens-bi__tr`,
   否则译文会挤进文本索引(与行尾翻译按钮同一个坑)。
+- **没有译文单元格的块要横跨两栏**(`--span`;纯图片 / 视频再加 `--media` 居中):`planCells()` 返回**所有**顶层块
+  并标出 `translatable` / `media`,只把 `translatable` 的留在两列里。图片若留在左栏,右栏会空出一大片(踩过)。
 - **块的上下边距在阅读模式清零,间距交给块前面的整行间距元素**(`.read-lens-bi__gap`,高度 =
   `max(上一块的下边距, 这一块的上边距)`,建的时候用 `getComputedStyle` 取实际值):grid 里相邻块的外边距
   不折叠,不清零的话段间距会变成两倍;而块与译文又必须顶端对齐,不能靠给单元格加边上距来凑

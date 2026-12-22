@@ -101,7 +101,7 @@ export function blockText(el: Element): string {
 	return lines.join("\n");
 }
 
-/** 阅读模式里需要配译文单元格的顶层块。 */
+/** 阅读模式里左栏的顶层块,以及它要不要配译文单元格。 */
 export interface CellPlan {
 	/** 原文块 */
 	block: HTMLElement;
@@ -110,11 +110,22 @@ export interface CellPlan {
 	kind: BlockKind;
 	/** 标签名的小写形式(h1…h6 / p / blockquote / ul / ol),译文单元格按它跟原文的字号 */
 	tag: string;
+	/** 值得翻译(有译文单元格):标题 / 段落 / 引用 / 列表里够长的那些 */
+	translatable: boolean;
+	/** 没有译文、且是纯媒体块(图片 / 视频 / 嵌入):阅读模式里横跨两栏并居中 */
+	media: boolean;
+}
+
+/** 纯媒体块:没有文字,但里面有图片 / 视频 / 嵌入。 */
+function isMediaOnly(text: string, block: HTMLElement): boolean {
+	if (text.trim()) return false;
+	return !!block.querySelector("img, video, iframe, canvas, .internal-embed");
 }
 
 /**
- * 列出左栏里要配译文的顶层块(按文档顺序):标题 / 段落 / 引用 / 列表。
- * 代码块、表格、图片、分割线、文章信息区不配。
+ * 列出左栏的顶层块(按文档顺序,不含文章信息区),并标出哪些要配译文。
+ * 不配译文的块(代码块、表格、图片、分割线、太短的段落)在阅读模式里横跨两栏 ——
+ * 否则它右边那栏会空出一大片(图片尤其明显)。
  */
 export function planCells(left: HTMLElement): CellPlan[] {
 	const out: CellPlan[] = [];
@@ -122,10 +133,16 @@ export function planCells(left: HTMLElement): CellPlan[] {
 		const block = el as HTMLElement;
 		if (block.classList.contains("read-lens-article__meta")) continue;
 		const kind = blockKind(block.tagName);
-		if (kind === "skip") continue;
 		const text = blockText(block);
-		if (!isTranslatableBlock(kind, text)) continue;
-		out.push({ block, text, kind, tag: block.tagName.toLowerCase() });
+		const translatable = isTranslatableBlock(kind, text);
+		out.push({
+			block,
+			text,
+			kind,
+			tag: block.tagName.toLowerCase(),
+			translatable,
+			media: !translatable && isMediaOnly(text, block),
+		});
 	}
 	return out;
 }

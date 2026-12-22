@@ -1452,7 +1452,13 @@ export class ArticleView extends ItemView {
 			block.classList.add("read-lens-bi__block");
 
 			const plan = plans.get(block);
-			if (!plan) continue;
+			if (!plan || !plan.translatable) {
+				// 没有译文单元格的块(图片 / 代码块 / 表格 / 太短的段落):阅读模式里横跨两栏,
+				// 否则它右边那栏会空出一大片(图片尤其明显)
+				block.classList.add("read-lens-bi__block--span");
+				if (plan?.media) block.classList.add("read-lens-bi__block--media");
+				continue;
+			}
 			const cell = doc.createElement("div");
 			cell.className = `read-lens-bi__tr read-lens-bi__tr--${plan.kind} read-lens-bi__tr--${plan.tag}`;
 			// 标题的译文跟随原文的行高,首行基线才一致

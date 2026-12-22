@@ -2607,6 +2607,17 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 .read-lens-article--read .read-lens-article__left > .read-lens-article__meta {
 	grid-column: 1 / -1;
 }
+/* 没有译文单元格的块(图片 / 代码块 / 表格 / 太短的段落):横跨两栏,否则右栏会空出一大片 */
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__block--span {
+	grid-column: 1 / -1;
+}
+/* 纯媒体块:居中;单张图片再高也不超过视口(超宽的图表不受影响) */
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__block--media {
+	text-align: center;
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__block--media img {
+	max-height: 85vh;
+}
 .read-lens-article--read .read-lens-article__left > .read-lens-bi__tr {
 	display: block;
 	grid-column: 2;
