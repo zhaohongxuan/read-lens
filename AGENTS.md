@@ -138,7 +138,7 @@ src/
   settings.ts        设置接口 + 设置页
   view-types.ts      视图类型常量(避免视图互相 import 造成循环依赖)
   labels.ts          (纯) 单词卡片的考试标签显示、设置页的标签选项
-  llm.ts             OpenAI 兼容客户端(requestUrl,串行队列,可选 reasoning_effort)
+  llm.ts             OpenAI 兼容客户端(requestUrl、并发上限、可选 reasoning_effort)
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
   dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘
   dict-download.ts   词典下载(requestUrl)、ensure/redownload、Notice 提示
@@ -166,8 +166,10 @@ docs/                screenshots(README 用)、social(分享图)
 | `prompt.ts` | 整篇分析 prompt + 稳健 JSON 抽取(括号配平) | `article-prompt.test.mjs` |
 | `store.ts` | 侧车 JSON、按块哈希失效、手动词/删除词/删除难点句 | `article-store.test.mjs` |
 | `vocab.ts` | 全文弱高亮候选(本地词典 + 难度过滤,不调 LLM) | `article-vocab.test.mjs` |
-| `domtext.ts` | DOM 文本索引、包裹计划、卡片排布、连线、单词浮层定位 | `article-domtext.test.mjs` |
+| `domtext.ts` | DOM 文本索引、包裹计划、卡片排布、连线、单词浮层定位、块文本、译文单元格计划 | `article-domtext.test.mjs` |
 | `runner.ts` | 分块并发编排(失败隔离、取消、进度) | `article-runner.test.mjs` |
+| `translate.ts` | (纯) 段落翻译:缓存 key、可翻译块判定、prompt、输出清洗、批量编排 | `translate.test.mjs` |
+| `fonts.ts` | (纯) 文章字体预设的 id 与显示名(字体栈在 styles.css) | `article-fonts.test.mjs` |
 | `view.ts` | 双栏 `ItemView`:渲染、高亮、卡片、连线、单词浮层、搜索、主题 | `article-dom-integration.test.mjs` |
 
 要点:
@@ -192,8 +194,49 @@ docs/                screenshots(README 用)、social(分享图)
   测不到就换下一个出现位置;都不行才退化为「只有卡片」。
 - **主题规则必须带主题类名**:选中态规则若不带 `.read-lens-article--hl-*`,
   会被后面的主题默认规则覆盖(选中时不变深——踩过)。
+- **分块完成的回调要等它结束再返回**:`analyzeChunks` 的 `onChunkDone` 可以是异步的,runner 会 `await` 它
+  (`main.ts` 里先 `enrichVocab` 补词典再通知视图)。不等的话最后一块的回调晚于整体结束:视图的「完成」状态
+  会被盖成「分析中 k/n · 已出 N 条讲解」,而且「完成」那一行里的难点 / 词组 / 重点词数量是 0(实测踩过)。
 - 侧车放 vault 内 `.readlens/`(可随 iCloud 同步);按分块哈希失效,只重算变动块;
   每块完成立刻写盘(取消不丢);模型变更整体失效;失败块下次自动重试。
+
+### 阅读模式(原文 | 译文,`src/article/`)
+
+工具条「译文对照」开关切换(开 = 阅读模式,关 = 精读)。阅读模式下左栏容器变成两列 CSS grid,每个顶层块后面紧跟一个译文单元格
+(`.read-lens-bi__tr`),同一行、顶端对齐、行高取两者较大者 —— **不做「绝对定位 + 推挤」**:译文比原文高时会一路错位。
+
+要点:
+
+- **单元格始终在 DOM 里**(精读模式 `display: none`),切模式不重画原文;`buildIndex` 必须跳过 `.read-lens-bi__tr`,
+  否则译文会挤进文本索引(与行尾翻译按钮同一个坑)。
+- **没有译文单元格的块要横跨两栏**(`--span`;纯图片 / 视频再加 `--media` 居中):`planCells()` 返回**所有**顶层块
+  并标出 `translatable` / `media`,只把 `translatable` 的留在两列里。图片若留在左栏,右栏会空出一大片(踩过)。
+  两栏时图片最大宽度是正文宽度的 80%(整页宽太大,用户要求缩小)、高度不超过 85vh;窄屏单列不限制宽度。
+- **块的上下边距在阅读模式清零,间距交给块前面的整行间距元素**(`.read-lens-bi__gap`,高度 =
+  `max(上一块的下边距, 这一块的上边距)`,建的时候用 `getComputedStyle` 取实际值):grid 里相邻块的外边距
+  不折叠,不清零的话段间距会变成两倍;而块与译文又必须顶端对齐,不能靠给单元格加边上距来凑
+  (踩过:只给标题单元格加上边距,结果标题的译文比原文低了一截)。
+  两个配套细节(踩过):**文章信息区的下边距也要清零**(它不是 `.read-lens-bi__block`,间距元素已经把它算进去了,
+  留着就是两遍);**`display: none` 的块要整块跳过**(阅读视图里 frontmatter 的 `<pre>` 就是),否则它前面、
+  后面的间距元素都白留 —— 两处叠加让文章开头多出 42px。
+- **正文顶部的大标题也是译文条目**:`.read-lens-article__meta-title`(正文里没有同名 H1 时才渲染)算一个
+  `title: true` 的 CellItem —— 没有独立单元格,译文用括号紧跟标题、只在阅读模式显示;「翻译全文」会连它一起翻译,
+  状态栏的段数也把它算进去。正文里本来就有 H1 标题的文章不重复加括号(译文已在标题那一行右栏的单元格里)。
+- **阅读模式没有右栏**(用户要求,不要再加回来):难点句 / 词组 / 单词都只在正文高亮,点击在旁边弹浮层
+  (卡片填充抽成 `fillAnchorCard`,右栏卡片与浮层共用);`relayout()` 直接返回(没有卡片要排、没有连线要画)。
+  工具条「更多」菜单与快速设置里的「右侧展示单词卡片」在阅读模式不出现(没有右栏,开关不起作用)。
+- **宽度档位**由 JS 按 `scrollEl.clientWidth` 打 class(`--tier-cols` 两栏 / `--tier-stack` < 60em 译文落到段后),CSS 只认 class。
+- 译文缓存与精读模式的段落译文**共用** `paragraphTranslations`(key = `paragraphKey(段落文本)`);「翻译全文」走
+  `translate.ts` 的 `runTranslations`(并发 = `llmConcurrency`、逐段失败隔离、可取消),写盘串成一条队列。
+- 模式存视图状态(`getState/setState`),按文章记住。
+- **快速设置**(工具条最右的齿轮):浮层挂在 body 上、固定定位,坐标用 `domtext.placePopover` 算;
+  内容是文章字体、高亮样式、弱高亮、右侧单词卡片、段落翻译按钮、悬停展开单词卡片(每行最左边一个单色图标,
+  `setIcon` 的 Lucide 名:type / highlighter / spell-check / panel-right / languages / mouse-pointer-click),改完走插件的
+  `refreshArticle*`(与设置页同一套,对所有已打开的视图生效)。点外面 / Esc / 再点齿轮会收起;
+  工具条上不再放「弱高亮」按钮(用户要求,快速设置与设置页里都有)。
+  **容器尺寸变化(ResizeObserver)与正文滚动不能收起浮层,只能重新定位**:换字体 / 重排会让正文高度变化,
+  一收起用户刚选完字体面板就没了(实测踩过)。齿轮在正文滚动区之外,滚动不会移动它。
+- 连线图层高度用 `innerEl.clientHeight`:**不能用 `scrollHeight`** —— 它把绝对定位的 SVG 自己算进去,每排一次长 40px(踩过)。
 
 ### 阅读库(`src/library/`)
 
@@ -266,6 +309,10 @@ docs/                screenshots(README 用)、social(分享图)
   `anki/sync.ts` 都不 import `obsidian`,
   便于单测。
 - **LLM 一律走 `requestUrl`**(主进程,免 CORS),不要用浏览器 `fetch`。
+- **LLM 请求并发**由 `settings.llmConcurrency` 控制(默认 3):`LLMClient` 用信号量限制同时在跑的请求数
+  (1 = 串行排队,即旧行为;请求失败 / 抛异常时在 `finally` 里归还名额,否则后面的请求会一直排队)。
+  翻译走 N 路;分析沿用 `articleConcurrency`(从此真正生效 —— 原先被串行队列压成 1)。
+  实测本机网关 4 路并发不减速、翻译快 3 倍多;网关扛不住时把并发数调回 1。
 - **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:
   否则图标与文字按基线排,SVG 会偏高(踩过)。
 - 三个卡片按钮用**不同图标**区分:`+`→`check`(已加生词本)、`graduation-cap`(已掌握)、`x`(删除)。
@@ -280,6 +327,15 @@ docs/                screenshots(README 用)、social(分享图)
   1px 内阴影描边要用 `button.read-lens-word__speak.read-lens-iconbtn` 才压得住。
 - **显示哪些词汇标签**由 `settings.shownLabels` 控制(存 `LABEL_OPTIONS` 的 id,默认全选);
   `examLabels(tag, enabled)` 第二个参数不传 = 全选,视图层都要传设置进去。
+- **文章字体**由 `settings.articleFont` 控制,值是 `article/fonts.ts` 里 `ARTICLE_FONTS` 的 id
+  (`theme` 跟随主题 + 12 个系统自带字体,下拉按字体名显示)。**id 与显示名只在 `fonts.ts`,字体栈只在 `styles.css`**
+  (每个 id 一条 `.read-lens-article--font-<id>` 规则),`test/article-fonts.test.mjs` 核对两边一致;
+  视图只切根容器 class,不写行内样式。**只用系统自带字体,不打包字体文件**。作用于左栏原文(含阅读模式的译文单元格)
+  与精读模式的段落译文卡片;讲解卡片、摘要、工具条保持界面字体。`theme` 没有规则,沿用主题给的字体。
+  选了具名字体时标题也要 `font-family: inherit` —— 主题常给标题单独设字体(`--h1-font` 等),
+  不覆盖的话正文换了、标题还留着主题的字体(实测踩过:主题标题是 Instrument Serif)。
+  选字体前先确认它在渲染进程里真的能解析:macOS 的 `New York` / `ui-serif` / `-apple-system` 在 Chrome 里**取不到**
+  (会静默落到默认字体),`system-ui` 与 `BlinkMacSystemFont` 才是 San Francisco(实测)。
 
 ## Lint(提交社区插件前必须 0 error)
 

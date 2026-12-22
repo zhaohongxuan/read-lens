@@ -140,6 +140,40 @@ test("analyzeChunks fires progress callbacks", async () => {
 	assert.deepEqual(done, [0, 1]);
 });
 
+test("analyzeChunks waits for an async onChunkDone before resolving", async () => {
+	const events = [];
+	await R.analyzeChunks(
+		[chunk(0), chunk(1)],
+		{ chat: async () => goodJson, model: "m", concurrency: 2 },
+		{
+			onChunkDone: async (i) => {
+				events.push(`start ${i}`);
+				await new Promise((r) => setTimeout(r, 15));
+				events.push(`end ${i}`);
+			},
+		}
+	);
+	events.push("resolved");
+	assert.equal(events.at(-1), "resolved", "callbacks must finish before analyzeChunks resolves");
+	assert.deepEqual(events.filter((e) => e.startsWith("end")).sort(), ["end 0", "end 1"]);
+});
+
+test("analyzeChunks rejects when onChunkDone rejects", async () => {
+	await assert.rejects(
+		() =>
+			R.analyzeChunks(
+				[chunk(0)],
+				{ chat: async () => goodJson, model: "m" },
+				{
+					onChunkDone: async () => {
+						throw new Error("cb boom");
+					},
+				}
+			),
+		/cb boom/
+	);
+});
+
 test("analyzeChunks honours abort signal", async () => {
 	const ac = new AbortController();
 	ac.abort();

@@ -13,6 +13,7 @@ import {
 } from "obsidian";
 import type ReadLensPlugin from "./main";
 import { ALL_LABEL_IDS, LABEL_OPTIONS } from "./labels";
+import { ARTICLE_FONTS, DEFAULT_ARTICLE_FONT, normalizeFontId } from "./article/fonts";
 
 /** 整篇分析每块送多少词给 LLM(实测约 3~6 秒/块)。 */
 export const ARTICLE_CHUNK_WORDS = 900;
@@ -51,6 +52,8 @@ export interface ReadLensSettings {
 	llmTemperature: number;
 	/** 推理强度:空=不传;none=关闭思维链(快);high/xhigh=更强。 */
 	llmReasoningEffort: string;
+	/** 同时发几个 AI 请求(分析、翻译、摘要共用);1 = 一次一个。 */
+	llmConcurrency: number;
 
 	// --- Canvas 生词本 ---
 	/** vault 根目录下的 canvas 文件名。 */
@@ -97,6 +100,11 @@ export interface ReadLensSettings {
 	autoDownloadDict: boolean;
 	/** 高亮主题(难点句与重点词共用):fill=整段/整词高亮;underline=实线下划线;dashed=虚线下划线 */
 	vocabHighlightStyle: "fill" | "underline" | "dashed";
+	/**
+	 * 文章正文字体(原文与译文,含标题):预设 id,见 `article/fonts.ts` 的 ARTICLE_FONTS;
+	 * 默认 `theme`(跟随主题)。只作用于文章正文,讲解卡片 / 摘要 / 工具条保持界面字体。
+	 */
+	articleFont: string;
 
 	// --- 发音 ---
 	/** 单词卡片上的发音:off=不显示喇叭;online=真人录音(点击时联网,抓到后本地缓存);system=只用系统语音。 */
@@ -117,6 +125,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	llmModel: "auto/deepseek-v4.1-flash",
 	llmTemperature: 0.3,
 	llmReasoningEffort: "none",
+	llmConcurrency: 3,
 
 	canvasPath: "Vocabulary.canvas",
 	vocabViewMode: "cards",
@@ -134,6 +143,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	vocabLevel: 4000,
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
+	articleFont: DEFAULT_ARTICLE_FONT,
 
 	pronunciation: "online",
 	accent: "us",
@@ -226,7 +236,8 @@ export class ReadLensSettingTab extends PluginSettingTab {
 
 		row(
 			"段落翻译按钮",
-			"每段正文后面显示一个翻译按钮,点开展开该段中文译文(调用 LLM,结果缓存在侧车,不重复扣 token)。",
+			"精读模式下,每段正文后面显示一个翻译按钮,点开展开该段中文译文(调用 LLM,结果缓存在侧车,不重复扣 token)。" +
+				"阅读模式(原文 | 译文并排)不显示这个按钮,译文常驻在右栏。",
 			(s) =>
 				s.addToggle((t) =>
 					t.setValue(st.paragraphTranslation !== false).onChange(async (v) => {
@@ -245,6 +256,8 @@ export class ReadLensSettingTab extends PluginSettingTab {
 				d.setValue(st.vocabHighlightStyle ?? "fill").onChange(async (v) => {
 					st.vocabHighlightStyle = v === "underline" || v === "dashed" ? v : "fill";
 					await save();
+					// 之前只存设置、没通知已打开的视图(要重开文章才生效);现在与快速设置走同一条路
+					await this.plugin.refreshArticleHighlightStyle();
 				});
 			})
 		);
@@ -253,6 +266,23 @@ export class ReadLensSettingTab extends PluginSettingTab {
 			"显示的词汇标签",
 			"单词卡片上显示哪些标签(可多选);全部关闭则不显示标签。",
 			(s) => this.buildLabelsMultiSelect(s)
+		);
+
+		// ------------------------------------------------ 阅读
+		heading("阅读");
+		row(
+			"文章字体",
+			"精读 / 阅读视图里文章正文(原文与译文,含标题)的字体;讲解卡片、摘要与工具条保持界面字体。" +
+				"「跟随主题」用 Obsidian 主题设置的字体(默认);其余都是系统自带字体(不打包字体文件),没装的会自动回退到系统默认。",
+			(s) =>
+				s.addDropdown((d) => {
+					for (const f of ARTICLE_FONTS) d.addOption(f.id, f.label);
+					d.setValue(normalizeFontId(st.articleFont)).onChange(async (v) => {
+						st.articleFont = normalizeFontId(v);
+						await save();
+						await this.plugin.refreshArticleFont();
+					});
+				})
 		);
 
 		// ------------------------------------------------ 发音
@@ -428,6 +458,19 @@ export class ReadLensSettingTab extends PluginSettingTab {
 				})
 		);
 
+		row(
+			"请求并发数",
+			"同时发几个 AI 请求(分析、翻译、摘要共用)。1 = 一次一个(最稳);实测本机网关 3~4 路不减速,翻译快 2~3 倍。",
+			(s) =>
+				s.addDropdown((d) => {
+					for (const n of [1, 2, 3, 4, 5, 6]) d.addOption(String(n), String(n));
+					d.setValue(String(st.llmConcurrency ?? 3)).onChange(async (v) => {
+						st.llmConcurrency = parseInt(v, 10) || 3;
+						await save();
+					});
+				})
+		);
+
 		row("测试连接", "用当前配置发一个最小请求(8 秒超时)。", (s) =>
 			s.addButton((btn) =>
 				btn.setButtonText("测试").onClick(async () => {
@@ -479,7 +522,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 			)
 		);
 
-		row("整篇分析并发数", "同时分析几块。网关是共享资源,建议 2~3。", (s) =>
+		row("整篇分析并发数", "同时分析几块(不会超过「请求并发数」)。网关是共享资源,建议 2~3。", (s) =>
 			s.addDropdown((d) => {
 				for (const n of [1, 2, 3, 4]) d.addOption(String(n), String(n));
 				d.setValue(String(st.articleConcurrency ?? 2)).onChange(async (v) => {

@@ -2575,3 +2575,390 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 		opacity: 0.55;
 	}
 }
+
+/* ================= 阅读模式:原文 | 译文 并排 =================
+   左栏容器变成两列网格,每个顶层块后面紧跟一个译文单元格 → 同一行、顶端对齐、
+   行高取两者较大者(短的一侧下面留白)。同一个滚动容器,不需要滚动同步。 */
+.read-lens-bi__tr,
+.read-lens-bi__gap {
+	display: none;
+}
+
+.read-lens-article--read .read-lens-article__left {
+	display: grid;
+	grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+	column-gap: 2.5em;
+	align-items: start;
+}
+/* 块的上下边距在阅读模式清零,间距交给前面的整行间距元素(JS 写入的折叠值);
+   否则 grid 里外边距不折叠,段间距会变成两倍,而块与译文又必须顶端对齐。 */
+.read-lens-article--read .read-lens-article__left > * {
+	grid-column: 1;
+	min-width: 0;
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__block {
+	margin-block: 0;
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__gap {
+	display: block;
+	grid-column: 1 / -1;
+	height: var(--read-lens-bi-gap, 0px);
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-article__meta {
+	grid-column: 1 / -1;
+	/* 下边距清零:它与第一个块的间距已由后面的间距元素按「外边距折叠」算进去,留着就算了两遍 */
+	margin-block-end: 0;
+}
+/* 没有译文单元格的块(图片 / 代码块 / 表格 / 太短的段落):横跨两栏,否则右栏会空出一大片 */
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__block--span {
+	grid-column: 1 / -1;
+}
+/* 正文顶部大标题的中文译文:中文括号紧跟标题,只在阅读模式显示;没译过时是空的。
+   字重跟随标题 —— 不加粗的话不像标题的一部分(用户要求加粗)。 */
+.read-lens-article__meta-title-zh {
+	display: none;
+}
+.read-lens-article--read .read-lens-article__meta-title-zh {
+	display: inline;
+	font-size: 0.8em;
+	font-weight: inherit;
+	color: var(--text-muted);
+}
+
+/* 纯媒体块:居中;单张图片再高也不超过视口。
+   两栏时图片最大宽度 = 正文宽度的 80%(整页宽会把正文挤得很远,用户要求缩小);
+   窄屏(单列)不限制宽度。 */
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__block--media {
+	text-align: center;
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__block--media img {
+	max-height: 85vh;
+}
+.read-lens-article--read.read-lens-article--tier-cols .read-lens-article__left > .read-lens-bi__block--media img {
+	max-width: 80%;
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__tr {
+	display: block;
+	grid-column: 2;
+	line-height: 1.8;
+	text-align: justify;
+	overflow-wrap: anywhere;
+	border-radius: var(--radius-s);
+	transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+/* 行尾的翻译按钮由单元格接管 */
+.read-lens-article--read .read-lens-para-tr__btn {
+	display: none;
+}
+
+/* 标题的译文:字号 / 字重 / 行高跟随标题 */
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__tr--heading {
+	font-weight: 600;
+	line-height: var(--read-lens-bi-lh, 1.3);
+}
+.read-lens-bi__tr--h1 { font-size: var(--h1-size, 1.75em); font-weight: var(--h1-weight, 700); }
+.read-lens-bi__tr--h2 { font-size: var(--h2-size, 1.5em); font-weight: var(--h2-weight, 600); }
+.read-lens-bi__tr--h3 { font-size: var(--h3-size, 1.25em); font-weight: var(--h3-weight, 600); }
+.read-lens-bi__tr--h4 { font-size: var(--h4-size, 1.1em); font-weight: var(--h4-weight, 600); }
+.read-lens-bi__tr--h5 { font-size: var(--h5-size, 1em); font-weight: var(--h5-weight, 600); }
+.read-lens-bi__tr--h6 { font-size: var(--h6-size, 0.9em); font-weight: var(--h6-weight, 600); }
+.read-lens-bi__tr--quote { color: var(--text-muted); }
+.read-lens-bi__tr--list { white-space: pre-line; }
+
+/* 悬停配对:原文块与译文一起亮底 */
+.read-lens-article--read .read-lens-article__left > .is-hover {
+	background: var(--background-modifier-hover);
+	box-shadow: 0 0 0 0.4em var(--background-modifier-hover);
+}
+
+/* 单元格的四种状态:已有译文(纯文本)/ 翻译中 / 失败 / 未翻译(按钮) */
+.read-lens-bi__hint {
+	color: var(--text-faint);
+	font-size: 0.9em;
+}
+button.read-lens-bi__btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	padding: 0.2em 0.55em;
+	border: 1px dashed var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: transparent;
+	color: var(--text-faint);
+	font-size: 0.85em;
+	line-height: 1.4;
+	cursor: pointer;
+	box-shadow: none;
+}
+button.read-lens-bi__btn:hover {
+	color: var(--text-normal);
+	border-color: var(--text-faint);
+}
+.read-lens-bi__btn .read-lens-btn__icon {
+	display: inline-flex;
+	align-items: center;
+}
+.read-lens-bi__btn svg {
+	display: block;
+	width: 13px;
+	height: 13px;
+}
+/* 标题单元格字号大,里面的提示与按钮按比例收小 */
+.read-lens-bi__tr--heading .read-lens-bi__hint { font-size: 0.62em; }
+.read-lens-bi__tr--heading .read-lens-bi__btn { font-size: 0.6em; }
+
+/* 工具条:阅读模式开关「译文对照」—— 开 = 原文 | 译文并排;关 = 原文 + 右侧讲解卡片 */
+button.read-lens-switch {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5em;
+	margin-right: 0.3em;
+	padding: 0.22em 0.3em;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: 0.85em;
+	line-height: 1.5;
+	cursor: pointer;
+}
+button.read-lens-switch:hover {
+	color: var(--text-normal);
+}
+button.read-lens-switch:focus-visible {
+	outline: 1px solid var(--background-modifier-border-focus);
+	outline-offset: 1px;
+	border-radius: var(--radius-s);
+}
+.read-lens-switch__track {
+	position: relative;
+	flex: 0 0 auto;
+	width: 2.1em;
+	height: 1.2em;
+	border-radius: 999px;
+	background: var(--background-modifier-border);
+	transition: background 0.12s ease;
+}
+.read-lens-switch__thumb {
+	position: absolute;
+	top: 0.15em;
+	left: 0.15em;
+	width: 0.9em;
+	height: 0.9em;
+	border-radius: 50%;
+	background: var(--toggle-thumb-color, #fff);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+	transition: transform 0.12s ease;
+}
+.read-lens-switch.is-on .read-lens-switch__track {
+	background: var(--interactive-accent);
+}
+.read-lens-switch.is-on .read-lens-switch__thumb {
+	transform: translateX(0.9em);
+}
+.read-lens-switch.is-on .read-lens-switch__label {
+	color: var(--text-normal);
+}
+
+/* 阅读模式没有右栏:讲解一律点正文里的高亮弹卡片 */
+.read-lens-article--read .read-lens-article__inner {
+	grid-template-columns: minmax(0, 1fr);
+	max-width: 84em;
+}
+.read-lens-article--read .read-lens-article__right,
+.read-lens-article--read .read-lens-article__lines {
+	display: none;
+}
+
+/* 窄屏(< 60em,JS 按容器宽度打 class):译文落到段后(中英上下对照) */
+.read-lens-article--read.read-lens-article--tier-stack .read-lens-article__inner {
+	max-width: 42em;
+}
+.read-lens-article--read.read-lens-article--tier-stack .read-lens-article__left {
+	grid-template-columns: minmax(0, 1fr);
+}
+.read-lens-article--read.read-lens-article--tier-stack .read-lens-article__left > .read-lens-bi__tr {
+	grid-column: 1;
+	margin-block-start: 0.6em;
+}
+
+/* 难点句 / 词组的讲解浮层(阅读模式):比单词浮层宽,卡片带边框与底色 */
+.read-lens-word-pop--card {
+	max-width: min(28em, 80vw);
+}
+.read-lens-word-pop--card .read-lens-al-card {
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+}
+
+/* ================= 文章字体:跟随主题(默认)或某个系统自带字体 =================
+   只作用于文章正文:左栏原文(含阅读模式的译文单元格)与精读模式的段落译文卡片;
+   讲解卡片、摘要、工具条保持界面字体。全部是系统自带字体,不打包字体文件;
+   没装的字体由字体栈里后面的名字自动顶上。
+   「跟随主题」没有规则,沿用主题给的字体。
+   每个预设一条规则,id 与 src/article/fonts.ts 里的 id 一一对应(单测会核对)。 */
+.read-lens-article--font-sf .read-lens-article__left,
+.read-lens-article--font-sf .read-lens-al-card--para {
+	font-family: system-ui, BlinkMacSystemFont, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.read-lens-article--font-helvetica .read-lens-article__left,
+.read-lens-article--font-helvetica .read-lens-al-card--para {
+	font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.read-lens-article--font-avenir .read-lens-article__left,
+.read-lens-article--font-avenir .read-lens-al-card--para {
+	font-family: "Avenir Next", Avenir, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.read-lens-article--font-georgia .read-lens-article__left,
+.read-lens-article--font-georgia .read-lens-al-card--para {
+	font-family: Georgia, "Songti SC", SimSun, "Noto Serif CJK SC", serif;
+}
+.read-lens-article--font-charter .read-lens-article__left,
+.read-lens-article--font-charter .read-lens-al-card--para {
+	font-family: Charter, "Bitstream Charter", Cambria, "Songti SC", SimSun, serif;
+}
+.read-lens-article--font-palatino .read-lens-article__left,
+.read-lens-article--font-palatino .read-lens-al-card--para {
+	font-family: Palatino, "Palatino Linotype", "Book Antiqua", "Songti SC", SimSun, serif;
+}
+.read-lens-article--font-times .read-lens-article__left,
+.read-lens-article--font-times .read-lens-al-card--para {
+	font-family: "Times New Roman", Times, "Songti SC", SimSun, serif;
+}
+.read-lens-article--font-pingfang .read-lens-article__left,
+.read-lens-article--font-pingfang .read-lens-al-card--para {
+	font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+.read-lens-article--font-songti .read-lens-article__left,
+.read-lens-article--font-songti .read-lens-al-card--para {
+	font-family: "Songti SC", STSong, SimSun, "Noto Serif CJK SC", serif;
+}
+.read-lens-article--font-kaiti .read-lens-article__left,
+.read-lens-article--font-kaiti .read-lens-al-card--para {
+	font-family: "Kaiti SC", STKaiti, KaiTi, "AR PL UKai CN", serif;
+}
+.read-lens-article--font-heiti .read-lens-article__left,
+.read-lens-article--font-heiti .read-lens-al-card--para {
+	font-family: "Heiti SC", STHeiti, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+.read-lens-article--font-yuanti .read-lens-article__left,
+.read-lens-article--font-yuanti .read-lens-al-card--para {
+	font-family: "Yuanti SC", STYuanti, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+/* 选了具名字体时标题也跟随:主题常给标题单独设字体(--h1-font 等),
+   不覆盖的话正文换了、标题还留着主题的字体(实测踩过:主题标题是 Instrument Serif)。 */
+.read-lens-article[class*="read-lens-article--font-"] .read-lens-article__left :is(h1, h2, h3, h4, h5, h6) {
+	font-family: inherit;
+}
+
+/* ================= 快速设置(工具条齿轮按钮弹出的浮层) =================
+   挂在 body 上、固定定位;坐标由 JS 算好写进 CSS 变量(placePopover)。 */
+.read-lens-quick {
+	position: fixed;
+	left: var(--read-lens-quick-left, 0);
+	top: var(--read-lens-quick-top, 0);
+	z-index: var(--layer-popover, 1000);
+	width: 21em;
+	max-width: calc(100vw - 16px);
+	max-height: calc(100vh - 16px);
+	overflow-y: auto;
+	box-sizing: border-box;
+	padding: 0.6em 0.8em 0.5em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+	box-shadow: var(--shadow-s);
+	font-size: 0.86em;
+	line-height: 1.45;
+	color: var(--text-normal);
+}
+.read-lens-quick__title {
+	font-weight: 600;
+	margin-bottom: 0.3em;
+}
+.read-lens-quick__row {
+	display: flex;
+	align-items: center;
+	gap: 0.6em;
+	padding: 0.4em 0;
+	border-top: 1px solid var(--background-modifier-border);
+}
+/* 下拉行:名称 + 说明在上,下拉整行在下(字体名较长,横排放不下) */
+.read-lens-quick__row--stack {
+	align-items: flex-start;
+}
+.read-lens-quick__info,
+.read-lens-quick__body {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+/* 每行最左边的单色图标:跟说明文字同色,不抢眼 */
+.read-lens-quick__icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 1.15em;
+	height: 1.15em;
+	line-height: 1;
+	color: var(--text-faint);
+}
+.read-lens-quick__icon svg {
+	display: block;
+	width: 1em;
+	height: 1em;
+}
+.read-lens-quick__row--stack .read-lens-quick__icon {
+	margin-top: 0.2em;
+}
+.read-lens-quick__name {
+	color: var(--text-normal);
+}
+.read-lens-quick__desc {
+	color: var(--text-faint);
+	font-size: 0.9em;
+}
+.read-lens-quick__ctl {
+	flex: 0 0 auto;
+	display: flex;
+	justify-content: flex-end;
+}
+.read-lens-quick__row--stack .read-lens-quick__ctl {
+	margin-top: 0.3em;
+}
+.read-lens-quick__row--stack select {
+	width: 100%;
+	max-width: 100%;
+}
+.read-lens-quick__foot {
+	display: flex;
+	justify-content: flex-end;
+	padding-top: 0.45em;
+	border-top: 1px solid var(--background-modifier-border);
+}
+button.read-lens-quick__all {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
+	padding: 0.1em 0.2em;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-accent);
+	font-size: 0.95em;
+	line-height: 1.5;
+	cursor: pointer;
+}
+.read-lens-quick__all-icon {
+	display: inline-flex;
+	align-items: center;
+	line-height: 1;
+}
+.read-lens-quick__all-icon svg {
+	display: block;
+	width: 13px;
+	height: 13px;
+}
+button.read-lens-quick__all:hover {
+	text-decoration: underline;
+}

@@ -92,9 +92,13 @@ import {
 	type SentenceAnalysis,
 	type SentenceContext,
 } from "./article/prompt";
+import { normalizeFontId } from "./article/fonts";
 import {
 	buildTranslateSystemPrompt,
 	buildTranslateUserPrompt,
+	buildBatchSystemPrompt,
+	buildBatchUserPrompt,
+	parseBatchTranslation,
 	parseParagraphTranslation,
 } from "./article/translate";
 import {
@@ -166,6 +170,7 @@ export default class ReadLensPlugin extends Plugin {
 				model: this.settings.llmModel,
 				temperature: this.settings.llmTemperature,
 				reasoningEffort: this.settings.llmReasoningEffort,
+				concurrency: this.settings.llmConcurrency,
 			}),
 			// 真实请求器:优先 fetch(对本地服务如 Ollama/magpie 通常放行 CORS),
 			// 超时或失败回退 Obsidian requestUrl。带 30s 超时,避免无限挂起。
@@ -832,8 +837,11 @@ export default class ReadLensPlugin extends Plugin {
 			},
 			{
 				onChunkStart: cb.onChunkStart,
-				onChunkDone: (i, r) => {
-					void this.enrichVocab(r).then(() => cb.onChunkDone?.(i, r));
+				// 先补词典(音标 / 释义 / 标签)再通知视图层;analyzeChunks 会等这个回调结束,
+				// 所以视图的「完成」状态一定在最后一块渲染之后
+				onChunkDone: async (i, r) => {
+					await this.enrichVocab(r);
+					cb.onChunkDone?.(i, r);
 				},
 				onChunkError: cb.onChunkError,
 			},
@@ -967,19 +975,53 @@ export default class ReadLensPlugin extends Plugin {
 		return parsed;
 	}
 
-	/** 对外:翻译一个英文段落(精读视图逐段翻译用)。失败抛 LLMError。 */
-	async translateParagraph(paragraph: string, signal?: AbortSignal): Promise<string> {
+	/**
+	 * 对外:翻译一个英文段落(精读视图逐段翻译、阅读模式「翻译全文」用)。失败抛 LLMError。
+	 * @param opts.list 列表块:每条各译一行
+	 */
+	async translateParagraph(
+		paragraph: string,
+		signal?: AbortSignal,
+		opts?: { list?: boolean }
+	): Promise<string> {
 		if (!this.llm.available) {
 			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
 		}
 		const raw = await this.llm.chat(
 			buildTranslateSystemPrompt(),
-			buildTranslateUserPrompt(paragraph),
+			buildTranslateUserPrompt(paragraph, opts),
 			{ maxTokens: 1200, signal }
 		);
 		const text = parseParagraphTranslation(raw);
 		if (!text) throw new LLMError("模型没有返回可用的译文");
 		return text;
+	}
+
+	/**
+	 * 对外:翻译一批块(阅读模式「翻译全文」用)—— 一次请求带多段,按 <<<序号>>> 切回各段。
+	 * 返回与 blocks 等长的数组;模型漏掉的段为 null(调用方按段重试)。整批失败抛 LLMError。
+	 */
+	async translateBlocks(
+		blocks: { text: string; list?: boolean }[],
+		signal?: AbortSignal
+	): Promise<(string | null)[]> {
+		if (!this.llm.available) {
+			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
+		}
+		if (blocks.length === 1) {
+			const raw = await this.llm.chat(
+				buildTranslateSystemPrompt(),
+				buildTranslateUserPrompt(blocks[0].text, { list: blocks[0].list }),
+				{ maxTokens: 1200, signal }
+			);
+			return [parseParagraphTranslation(raw)];
+		}
+		const raw = await this.llm.chat(
+			buildBatchSystemPrompt(),
+			buildBatchUserPrompt(blocks.map((b) => b.text)),
+			{ maxTokens: Math.min(4000, 500 * blocks.length), signal }
+		);
+		return parseBatchTranslation(raw, blocks.length);
 	}
 
 	/**
@@ -1662,6 +1704,43 @@ export default class ReadLensPlugin extends Plugin {
 		}
 	}
 
+	/** 「高亮样式」变更后:已打开的精读视图只切主题 class,不重画原文。 */
+	async refreshArticleHighlightStyle(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.applyHighlightTheme !== "function") continue;
+			try {
+				view.applyHighlightTheme();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
+	}
+
+	/** 打开本插件的设置页(精读视图「快速设置」里的「全部设置」用)。 */
+	openSettings(): void {
+		// App.setting 不在类型声明里:做特性检测,没有就算了
+		const setting = (
+			this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }
+		).setting;
+		if (!setting) return;
+		setting.open();
+		setting.openTabById(this.manifest.id);
+	}
+
+	/** 「文章字体」变更后:只切已打开精读视图的根容器 class,不重画原文。 */
+	async refreshArticleFont(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.applyArticleFont !== "function") continue;
+			try {
+				view.applyArticleFont();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
+	}
+
 	// ------------------------------------------------------------------ 设置
 
 	async loadSettings() {
@@ -1677,6 +1756,12 @@ export default class ReadLensPlugin extends Plugin {
 		if (accent !== "us" && accent !== "uk") {
 			this.settings.accent = DEFAULT_SETTINGS.accent;
 		}
+		// 文章字体:旧版本没有这个字段,或被写成了不认识的 id 时回落到默认。
+		this.settings.articleFont = normalizeFontId(this.settings.articleFont);
+		// 请求并发数:旧版本没有这个字段,或被写成了非法值时回落到默认。
+		const conc = Math.floor(Number(this.settings.llmConcurrency));
+		this.settings.llmConcurrency =
+			Number.isFinite(conc) && conc >= 1 && conc <= 8 ? conc : DEFAULT_SETTINGS.llmConcurrency;
 		// 显示的词汇标签:只保留认识的 id(旧版本没有这个字段时用默认全选)
 		const shown: unknown = this.settings.shownLabels;
 		if (!Array.isArray(shown)) {

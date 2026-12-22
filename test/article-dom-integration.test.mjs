@@ -9,6 +9,7 @@ import { loadModule } from "./helper.mjs";
 
 const D = await loadModule("article/domtext.ts");
 const A = await loadModule("article/anchor.ts");
+const T = await loadModule("article/translate.ts");
 
 let dom;
 before(() => {
@@ -39,6 +40,8 @@ function buildIndexFromDom(leftEl) {
 	let n;
 	while ((n = walker.nextNode())) {
 		const t = n;
+		// 阅读模式的译文单元格不是原文(与视图层 buildIndex 一致)
+		if (t.parentElement?.closest(".read-lens-bi__tr")) continue;
 		let block = t.parentElement;
 		while (block && block !== leftEl && !BLOCK_TAGS.has(block.tagName)) block = block.parentElement;
 		if (block !== lastBlock) {
@@ -453,5 +456,85 @@ test("word inside a sentence highlight is wrapped nested and stays clickable", (
 	unwrap(outer);
 	unwrap(inner);
 	assert.equal(host.textContent, "the economic impact seems to be dramatically behind");
+	host.remove();
+});
+
+// ---------------------------------------------------------------- 阅读模式:译文单元格
+
+function cellHost() {
+	const host = document.createElement("div");
+	host.innerHTML = `
+		<div class="read-lens-article__meta"><div class="read-lens-article__meta-title">Title</div></div>
+		<h2>True Learning Requires a Calm Mind</h2>
+		<p>You may notice that people who make consistent progress often share one particular quality.</p>
+		<p>Short.</p>
+		<blockquote><p>Understanding arrives on its own schedule.</p><p>The most you can do is show up.</p></blockquote>
+		<ul><li>Read a little every day.</li><li>Ask what the <strong>sentence</strong> means.</li></ul>
+		<p><img src="chart.png" alt="Chart of how many characters it takes to express the universe of programs"></p>
+		<p>Text with <img src="inline.png" alt="inline"> an inline image and enough words to be translated.</p>
+		<pre><code>const x = 1;</code></pre>
+		<table><tr><td>cell</td></tr></table>
+		<hr>`;
+	document.body.appendChild(host);
+	return host;
+}
+
+test("planCells: 标题 / 段落 / 引用 / 列表配译文,其余与文章信息区不配", () => {
+	const host = cellHost();
+	const all = D.planCells(host);
+	const plans = all.filter((p) => p.translatable);
+	assert.deepEqual(plans.map((p) => p.tag), ["h2", "p", "blockquote", "ul", "p"]);
+	assert.deepEqual(plans.map((p) => p.kind), ["heading", "para", "quote", "list", "para"]);
+	// 引用 / 列表里的子块各占一行(不能被 textContent 粘在一起)
+	assert.equal(
+		plans[2].text,
+		"Understanding arrives on its own schedule.\nThe most you can do is show up."
+	);
+	assert.equal(plans[3].text, "Read a little every day.\nAsk what the sentence means.");
+	// 不配译文的块也在结果里(阅读模式要靠它们横跨两栏):短段落、纯图片、代码块、表格、分割线
+	assert.deepEqual(
+		all.filter((p) => !p.translatable).map((p) => `${p.tag}:${p.media}`),
+		["p:false", "p:true", "pre:false", "table:false", "hr:false"]
+	);
+	// 文章信息区不参与
+	assert.equal(all.some((p) => p.block.classList.contains("read-lens-article__meta")), false);
+	// 图片的 alt 不算正文:纯图片段落不翻译
+	const img = all.find((p) => p.media);
+	assert.equal(img?.text, "");
+	host.remove();
+});
+
+test("planCells: 每个块后面插一个译文单元格,不改变原文的文本索引", () => {
+	const host = cellHost();
+	const before = buildIndexFromDom(host).plain;
+	const plans = D.planCells(host).filter((p) => p.translatable);
+	for (const plan of plans) {
+		const cell = document.createElement("div");
+		cell.className = "read-lens-bi__tr";
+		cell.textContent = "这是一段译文。";
+		plan.block.parentNode.insertBefore(cell, plan.block.nextSibling);
+	}
+	// 块与单元格成对:每个块的后一个兄弟就是它的译文
+	for (const plan of plans) {
+		assert.equal(plan.block.nextElementSibling.classList.contains("read-lens-bi__tr"), true);
+	}
+	assert.equal(buildIndexFromDom(host).plain, before);
+	// 段落的 key 与精读模式(按 textContent 算)一致 → 两边共用同一份译文缓存
+	const para = plans.find((p) => p.tag === "p" && !p.block.querySelector("img"));
+	assert.equal(T.paragraphKey(para.text), T.paragraphKey(para.block.textContent));
+	host.remove();
+});
+
+test("blockText: 行尾的翻译按钮不算原文", () => {
+	const host = cellHost();
+	const p = host.querySelector("p");
+	const btn = document.createElement("button");
+	btn.className = "read-lens-para-tr__btn";
+	btn.textContent = "";
+	p.appendChild(btn);
+	assert.equal(
+		D.blockText(p),
+		"You may notice that people who make consistent progress often share one particular quality."
+	);
 	host.remove();
 });

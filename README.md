@@ -73,6 +73,16 @@ link), shown here in an Anki client's card library.
 - Select a word → right-click → **mark as key word / add to notebook**
 - Results are cached per chunk under `.readlens/` inside the vault; only changed chunks are re-analysed
 
+### 📑 Reading mode (original | translation side by side)
+
+- Flip the "译文对照" switch in the toolbar (on = original | translation side by side, off = original + explanation cards on the right). In reading mode the **original text sits on the left and its translation on the right**, aligned paragraph by paragraph (headings, paragraphs, quotes and lists are translated; code blocks, tables and images are not)
+- "翻译全文" fills in everything that is missing (several requests in parallel, per-paragraph failure isolation, cancellable); or translate a single paragraph from its cell. Translations are cached per paragraph and shared with the paragraph translation in study mode
+- Reading mode has no right column: hard sentences, phrases and words are only highlighted, and **clicking one pops up its explanation / definition card** right next to it; on **narrow windows** (< 60em) the translation drops below each paragraph
+- The big title at the top of the article shows its Chinese translation in parentheses ("翻译全文" translates the title too; nothing is shown until it has been translated)
+- The mode is remembered per article
+- **Quick settings**: the gear button at the far right of the toolbar opens a small panel for the article font, highlight style, weak highlights, word cards in the right column, the paragraph-translation button and hover-to-open word cards; changes apply immediately
+- **Article font**: Settings → 阅读 → "文章字体" picks "跟随主题" (follow the theme, default) or one of 12 fonts that ship with the system, listed by name (SF Pro / Helvetica Neue / Avenir Next / Georgia / Charter / Palatino / Times New Roman / PingFang SC / Songti SC / Kaiti SC / Heiti SC / Yuanti SC). Applies to the article text (original and translation, headings included); explanation cards keep the interface font
+
 ### 🗂 Reading library (Gallery)
 
 - Card wall: 16:9 cover (auto-extracted, with a gradient fallback), title, author, word count, added
@@ -143,7 +153,8 @@ After enabling: **Settings → ReadLens**
 | LLM Base URL / API Key / Model | OpenAI-compatible endpoint; leave empty for offline dictionary only |
 | Reasoning effort | `none` disables chain-of-thought (fastest); empty leaves it unset |
 | Max words per article | Default 20000 |
-| Concurrency | Default 2 |
+| Request concurrency | How many AI requests to send at once (analysis, translation, summary share it). Default 3; 1 = one at a time |
+| Concurrency | How many chunks to analyse at once. Default 2 (capped by the request concurrency) |
 | Highlight style | fill / underline / dashed |
 | Weak highlight | Local-dictionary marks for hard words across the article; clicking one pops up its dictionary entry |
 | Show word cards in the right column | Off (default): words are only highlighted and pop up on click; on: every key word gets a card and a connector in the right column |
