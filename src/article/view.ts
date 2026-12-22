@@ -236,9 +236,8 @@ export class ArticleView extends ItemView {
 	private saveQueue: Promise<void> = Promise.resolve();
 	/** 状态栏文案(不含译文进度);阅读模式下再拼上译文进度 */
 	private statusBase = "";
-	// 工具条:快速设置(齿轮)与弱高亮开关
+	// 工具条:快速设置(齿轮)
 	private quickBtn!: HTMLButtonElement;
-	private weakToggleBtn!: HTMLButtonElement;
 	/** 快速设置浮层(挂在 body 上,固定定位;没开时为 null) */
 	private quickEl: HTMLElement | null = null;
 	// 工具条:阅读模式相关
@@ -392,19 +391,6 @@ export class ArticleView extends ItemView {
 				return;
 			}
 			void this.runAnalysis(false);
-		});
-
-		// 弱高亮开关(开启时强调色)
-		this.weakToggleBtn = this.iconBtn(
-			actions,
-			"highlighter",
-			"弱高亮",
-			"",
-			"弱高亮:用本地词典标出较难的词(不耗 AI)"
-		);
-		this.syncToolbarToggles();
-		this.weakToggleBtn.addEventListener("click", () => {
-			void this.toggleWeakHighlight();
 		});
 
 		// 更多(下拉):其余分析操作,放在工具条最后
@@ -741,20 +727,6 @@ export class ArticleView extends ItemView {
 		if (prev) this.setActive(prev, false);
 		this.pinnedId = id;
 		this.setActive(id, true);
-	}
-
-	/** 切换弱高亮开关并重画。 */
-	private async toggleWeakHighlight(): Promise<void> {
-		const next = !this.plugin.settings.articleWeakHighlight;
-		this.plugin.settings.articleWeakHighlight = next;
-		this.syncToolbarToggles();
-		await this.applyWeakHighlight();
-		await this.plugin.saveSettings();
-	}
-
-	/** 工具条上的开关型按钮:状态以设置为准(设置页 / 快速设置里改了也要跟着变)。 */
-	private syncToolbarToggles(): void {
-		this.weakToggleBtn?.toggleClass("is-on", !!this.plugin.settings.articleWeakHighlight);
 	}
 
 	/** 设置:右栏是否出单词卡片(关闭时单词只在正文高亮,点击弹浮层)。 */
@@ -1267,7 +1239,6 @@ export class ArticleView extends ItemView {
 		const st = this.plugin.settings;
 		// 先应用到界面再写盘:效果不等磁盘(实测写盘偶尔要几百毫秒,等它会让开关看起来没反应)
 		const apply = async (effect?: () => Promise<void> | void): Promise<void> => {
-			this.syncToolbarToggles();
 			if (effect) await effect();
 			await this.plugin.saveSettings();
 		};
