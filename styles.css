@@ -2606,6 +2606,8 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 }
 .read-lens-article--read .read-lens-article__left > .read-lens-article__meta {
 	grid-column: 1 / -1;
+	/* 下边距清零:它与第一个块的间距已由后面的间距元素按「外边距折叠」算进去,留着就算了两遍 */
+	margin-block-end: 0;
 }
 /* 没有译文单元格的块(图片 / 代码块 / 表格 / 太短的段落):横跨两栏,否则右栏会空出一大片 */
 .read-lens-article--read .read-lens-article__left > .read-lens-bi__block--span {

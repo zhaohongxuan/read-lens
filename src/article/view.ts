@@ -1427,6 +1427,9 @@ export class ArticleView extends ItemView {
 			const block = el as HTMLElement;
 			if (block === meta) continue;
 			const cs = win.getComputedStyle(block);
+			// 隐藏的块(阅读视图里 frontmatter 的 <pre> 是 display:none)不占位置,也不能留下间距 ——
+			// 否则文章开头会凭空多出两段空隙(实测踩过:信息区到第一张图之间有 70px,正常应是 28px)
+			if (cs.display === "none") continue;
 			const gap = Math.max(prevBottom, parseFloat(cs.marginTop) || 0);
 			prevBottom = parseFloat(cs.marginBottom) || 0;
 			const spacer = doc.createElement("div");
