@@ -3,6 +3,14 @@
 // 纯逻辑:输入是「文本片段列表」(视图层用 TreeWalker 抽出来),输出是索引与包裹计划。
 // 真正的 splitText / createElement 交给视图层做,这样这段最容易出错的偏移量计算可以单测。
 
+import { blockKind, isTranslatableBlock, type BlockKind } from "./translate";
+
+/** 块级标签(判断「换了一个块」用)。 */
+export const BLOCK_TAGS = new Set([
+	"P", "LI", "H1", "H2", "H3", "H4", "H5", "H6",
+	"BLOCKQUOTE", "TD", "TH", "PRE", "DIV", "SECTION", "ARTICLE",
+]);
+
 /** 一个文本节点及其在拼接纯文本里的位置。 */
 export interface TextPiece {
 	node: Text;
@@ -55,6 +63,71 @@ export function buildTextIndex(
 		offset = end;
 	}
 	return { plain, pieces };
+}
+
+/**
+ * 块的纯文本:块内多个子块(列表项 / 引用里的段落)各占一行。
+ * 不能直接用 textContent —— 它会把相邻块级元素的文字粘在一起(「…schedule.The most…」)。
+ */
+export function blockText(el: Element): string {
+	const lines: string[] = [];
+	const walk = (node: Element): void => {
+		let inline = "";
+		const flush = (): void => {
+			const t = inline.replace(/\s+/g, " ").trim();
+			if (t) lines.push(t);
+			inline = "";
+		};
+		for (const child of Array.from(node.childNodes)) {
+			if (child.nodeType === 3) {
+				inline += child.nodeValue ?? "";
+			} else if (child.nodeType === 1) {
+				const c = child as Element;
+				// 行尾的翻译按钮不是原文
+				if (c.classList.contains("read-lens-para-tr__btn")) continue;
+				if (BLOCK_TAGS.has(c.tagName)) {
+					flush();
+					walk(c);
+				} else if (c.tagName === "BR") {
+					inline += " ";
+				} else {
+					inline += c.textContent ?? "";
+				}
+			}
+		}
+		flush();
+	};
+	walk(el);
+	return lines.join("\n");
+}
+
+/** 阅读模式里需要配译文单元格的顶层块。 */
+export interface CellPlan {
+	/** 原文块 */
+	block: HTMLElement;
+	/** 送去翻译的原文(子块各占一行) */
+	text: string;
+	kind: BlockKind;
+	/** 标签名的小写形式(h1…h6 / p / blockquote / ul / ol),译文单元格按它跟原文的字号 */
+	tag: string;
+}
+
+/**
+ * 列出左栏里要配译文的顶层块(按文档顺序):标题 / 段落 / 引用 / 列表。
+ * 代码块、表格、图片、分割线、文章信息区不配。
+ */
+export function planCells(left: HTMLElement): CellPlan[] {
+	const out: CellPlan[] = [];
+	for (const el of Array.from(left.children)) {
+		const block = el as HTMLElement;
+		if (block.classList.contains("read-lens-article__meta")) continue;
+		const kind = blockKind(block.tagName);
+		if (kind === "skip") continue;
+		const text = blockText(block);
+		if (!isTranslatableBlock(kind, text)) continue;
+		out.push({ block, text, kind, tag: block.tagName.toLowerCase() });
+	}
+	return out;
 }
 
 /** 把区间向内收缩到非空白字符,避免把首尾空白也包进高亮。 */

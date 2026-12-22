@@ -2575,3 +2575,182 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 		opacity: 0.55;
 	}
 }
+
+/* ================= 阅读模式:原文 | 译文 并排 =================
+   左栏容器变成两列网格,每个顶层块后面紧跟一个译文单元格 → 同一行、顶端对齐、
+   行高取两者较大者(短的一侧下面留白)。同一个滚动容器,不需要滚动同步。 */
+.read-lens-bi__tr,
+.read-lens-bi__gap {
+	display: none;
+}
+
+.read-lens-article--read .read-lens-article__left {
+	display: grid;
+	grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+	column-gap: 2.5em;
+	align-items: start;
+}
+/* 块的上下边距在阅读模式清零,间距交给前面的整行间距元素(JS 写入的折叠值);
+   否则 grid 里外边距不折叠,段间距会变成两倍,而块与译文又必须顶端对齐。 */
+.read-lens-article--read .read-lens-article__left > * {
+	grid-column: 1;
+	min-width: 0;
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__block {
+	margin-block: 0;
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__gap {
+	display: block;
+	grid-column: 1 / -1;
+	height: var(--read-lens-bi-gap, 0px);
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-article__meta {
+	grid-column: 1 / -1;
+}
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__tr {
+	display: block;
+	grid-column: 2;
+	line-height: 1.8;
+	text-align: justify;
+	overflow-wrap: anywhere;
+	border-radius: var(--radius-s);
+	transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+/* 行尾的翻译按钮由单元格接管 */
+.read-lens-article--read .read-lens-para-tr__btn {
+	display: none;
+}
+
+/* 标题的译文:字号 / 字重 / 行高跟随标题 */
+.read-lens-article--read .read-lens-article__left > .read-lens-bi__tr--heading {
+	font-weight: 600;
+	line-height: var(--read-lens-bi-lh, 1.3);
+}
+.read-lens-bi__tr--h1 { font-size: var(--h1-size, 1.75em); font-weight: var(--h1-weight, 700); }
+.read-lens-bi__tr--h2 { font-size: var(--h2-size, 1.5em); font-weight: var(--h2-weight, 600); }
+.read-lens-bi__tr--h3 { font-size: var(--h3-size, 1.25em); font-weight: var(--h3-weight, 600); }
+.read-lens-bi__tr--h4 { font-size: var(--h4-size, 1.1em); font-weight: var(--h4-weight, 600); }
+.read-lens-bi__tr--h5 { font-size: var(--h5-size, 1em); font-weight: var(--h5-weight, 600); }
+.read-lens-bi__tr--h6 { font-size: var(--h6-size, 0.9em); font-weight: var(--h6-weight, 600); }
+.read-lens-bi__tr--quote { color: var(--text-muted); }
+.read-lens-bi__tr--list { white-space: pre-line; }
+
+/* 悬停配对:原文块与译文一起亮底 */
+.read-lens-article--read .read-lens-article__left > .is-hover {
+	background: var(--background-modifier-hover);
+	box-shadow: 0 0 0 0.4em var(--background-modifier-hover);
+}
+
+/* 单元格的四种状态:已有译文(纯文本)/ 翻译中 / 失败 / 未翻译(按钮) */
+.read-lens-bi__hint {
+	color: var(--text-faint);
+	font-size: 0.9em;
+}
+button.read-lens-bi__btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	padding: 0.2em 0.55em;
+	border: 1px dashed var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: transparent;
+	color: var(--text-faint);
+	font-size: 0.85em;
+	line-height: 1.4;
+	cursor: pointer;
+	box-shadow: none;
+}
+button.read-lens-bi__btn:hover {
+	color: var(--text-normal);
+	border-color: var(--text-faint);
+}
+.read-lens-bi__btn .read-lens-btn__icon {
+	display: inline-flex;
+	align-items: center;
+}
+.read-lens-bi__btn svg {
+	display: block;
+	width: 13px;
+	height: 13px;
+}
+/* 标题单元格字号大,里面的提示与按钮按比例收小 */
+.read-lens-bi__tr--heading .read-lens-bi__hint { font-size: 0.62em; }
+.read-lens-bi__tr--heading .read-lens-bi__btn { font-size: 0.6em; }
+
+/* 工具条:精读 / 阅读 分段开关 */
+.read-lens-seg {
+	display: inline-flex;
+	gap: 1px;
+	padding: 1px;
+	margin-right: 0.3em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+}
+button.read-lens-seg__btn {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.22em 0.65em;
+	border: none;
+	border-radius: calc(var(--radius-s) - 1px);
+	background: transparent;
+	color: var(--text-faint);
+	font-size: 0.85em;
+	line-height: 1.5;
+	cursor: pointer;
+	box-shadow: none;
+}
+button.read-lens-seg__btn:hover {
+	color: var(--text-normal);
+}
+button.read-lens-seg__btn.is-on {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+	font-weight: 600;
+}
+
+/* 宽度档位(JS 按容器宽度打 class):宽屏 ≥ 88em 才放得下第三栏;窄屏 < 60em 译文落到段后 */
+.read-lens-article--read .read-lens-article__inner {
+	grid-template-columns: minmax(0, 1fr);
+	max-width: 84em;
+}
+.read-lens-article--read .read-lens-article__right,
+.read-lens-article--read .read-lens-article__lines {
+	display: none;
+}
+/* 讲解栏:阅读模式 + 宽屏 + 开关打开 */
+.read-lens-article--read.read-lens-article--read-cards.read-lens-article--tier-wide .read-lens-article__inner {
+	grid-template-columns: minmax(0, 1fr) 22em;
+	max-width: 104em;
+}
+.read-lens-article--read.read-lens-article--read-cards.read-lens-article--tier-wide .read-lens-article__right,
+.read-lens-article--read.read-lens-article--read-cards.read-lens-article--tier-wide .read-lens-article__lines {
+	display: block;
+}
+/* 三栏时连线会横穿译文:平时不画,悬停 / 点选才显示这一条 */
+.read-lens-article--read .read-lens-article__line {
+	opacity: 0;
+}
+.read-lens-article--read .read-lens-article__line.is-active {
+	opacity: 1;
+}
+
+/* 窄屏:译文落到段后(中英上下对照),讲解一律走浮层 */
+.read-lens-article--read.read-lens-article--tier-narrow .read-lens-article__inner {
+	max-width: 42em;
+}
+.read-lens-article--read.read-lens-article--tier-narrow .read-lens-article__left {
+	grid-template-columns: minmax(0, 1fr);
+}
+.read-lens-article--read.read-lens-article--tier-narrow .read-lens-article__left > .read-lens-bi__tr {
+	grid-column: 1;
+	margin-block-start: 0.6em;
+}
+
+/* 难点句 / 词组的讲解浮层(讲解栏收起时):比单词浮层宽,卡片带边框与底色 */
+.read-lens-word-pop--card {
+	max-width: min(28em, 80vw);
+}
+.read-lens-word-pop--card .read-lens-al-card {
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+}

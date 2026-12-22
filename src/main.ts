@@ -95,6 +95,9 @@ import {
 import {
 	buildTranslateSystemPrompt,
 	buildTranslateUserPrompt,
+	buildBatchSystemPrompt,
+	buildBatchUserPrompt,
+	parseBatchTranslation,
 	parseParagraphTranslation,
 } from "./article/translate";
 import {
@@ -967,19 +970,53 @@ export default class ReadLensPlugin extends Plugin {
 		return parsed;
 	}
 
-	/** 对外:翻译一个英文段落(精读视图逐段翻译用)。失败抛 LLMError。 */
-	async translateParagraph(paragraph: string, signal?: AbortSignal): Promise<string> {
+	/**
+	 * 对外:翻译一个英文段落(精读视图逐段翻译、阅读模式「翻译全文」用)。失败抛 LLMError。
+	 * @param opts.list 列表块:每条各译一行
+	 */
+	async translateParagraph(
+		paragraph: string,
+		signal?: AbortSignal,
+		opts?: { list?: boolean }
+	): Promise<string> {
 		if (!this.llm.available) {
 			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
 		}
 		const raw = await this.llm.chat(
 			buildTranslateSystemPrompt(),
-			buildTranslateUserPrompt(paragraph),
+			buildTranslateUserPrompt(paragraph, opts),
 			{ maxTokens: 1200, signal }
 		);
 		const text = parseParagraphTranslation(raw);
 		if (!text) throw new LLMError("模型没有返回可用的译文");
 		return text;
+	}
+
+	/**
+	 * 对外:翻译一批块(阅读模式「翻译全文」用)—— 一次请求带多段,按 <<<序号>>> 切回各段。
+	 * 返回与 blocks 等长的数组;模型漏掉的段为 null(调用方按段重试)。整批失败抛 LLMError。
+	 */
+	async translateBlocks(
+		blocks: { text: string; list?: boolean }[],
+		signal?: AbortSignal
+	): Promise<(string | null)[]> {
+		if (!this.llm.available) {
+			throw new LLMError("未配置 LLM(请在设置里填写接口地址与模型)");
+		}
+		if (blocks.length === 1) {
+			const raw = await this.llm.chat(
+				buildTranslateSystemPrompt(),
+				buildTranslateUserPrompt(blocks[0].text, { list: blocks[0].list }),
+				{ maxTokens: 1200, signal }
+			);
+			return [parseParagraphTranslation(raw)];
+		}
+		const raw = await this.llm.chat(
+			buildBatchSystemPrompt(),
+			buildBatchUserPrompt(blocks.map((b) => b.text)),
+			{ maxTokens: Math.min(4000, 500 * blocks.length), signal }
+		);
+		return parseBatchTranslation(raw, blocks.length);
 	}
 
 	/**

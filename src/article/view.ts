@@ -60,8 +60,10 @@ import { inflectedForms } from "../lemma";
 import { sentenceAround, wordPattern } from "../vocab/context";
 import { examLabels } from "../labels";
 import { displayPos, metaChips, shortenContext } from "./word-card";
-import { isTranslatableParagraph, paragraphKey } from "./translate";
+import { isTranslatableParagraph, paragraphKey, runTranslations } from "./translate";
+import type { BlockKind } from "./translate";
 import {
+	BLOCK_TAGS,
 	buildTextIndex,
 	planWrap,
 	trimRange,
@@ -70,6 +72,7 @@ import {
 	connectorPath,
 	layoutCardsMixed,
 	placePopover,
+	planCells,
 	revealScrollTop,
 	type TextIndex,
 	type Box,
@@ -136,10 +139,26 @@ interface ParaItem {
 	kind: "para";
 }
 
-const BLOCK_TAGS = new Set([
-	"P", "LI", "H1", "H2", "H3", "H4", "H5", "H6",
-	"BLOCKQUOTE", "TD", "TH", "PRE", "DIV", "SECTION", "ARTICLE",
-]);
+/**
+ * 阅读模式的译文单元格:原文块 + 紧跟其后的译文单元格。
+ * 单元格是左栏网格的第二列(窄屏落到下一行),不进 anchors、不参与卡片排布。
+ */
+interface CellItem {
+	/** 缓存 key(与精读模式的段落译文共用同一份) */
+	key: string;
+	/** 送去翻译的原文 */
+	text: string;
+	kind: BlockKind;
+	block: HTMLElement;
+	cell: HTMLElement;
+	loading: boolean;
+	error?: string;
+}
+
+/** 阅读模式:容器宽度 ≥ 这个值(em)才放得下第三栏(讲解栏)。 */
+const READ_WIDE_EM = 88;
+/** 阅读模式:容器宽度 < 这个值(em)时译文落到段后(中英上下对照)。 */
+const READ_MID_EM = 60;
 
 /** 卡片比原文锚点上移的像素数,让卡片视觉上贴近对应的句子。 */
 const CARD_ANCHOR_LIFT = 40;
@@ -194,6 +213,28 @@ export class ArticleView extends ItemView {
 	private boundMarks = new WeakSet<HTMLElement>();
 	/** 段落翻译条目(每个可翻译段落一个;点开才出右栏卡片) */
 	private paraItems: ParaItem[] = [];
+	/** 阅读模式:原文 | 译文 并排(关 = 精读) */
+	private readMode = false;
+	/** 阅读模式里显示讲解栏(只在容器够宽时生效) */
+	private readCards = false;
+	/** 容器宽度档位(阅读模式用) */
+	private tier: "wide" | "mid" | "narrow" = "wide";
+	/** 阅读模式的译文单元格(每个可翻译的顶层块一个) */
+	private cells: CellItem[] = [];
+	/** 「翻译全文」进行中 */
+	private translating = false;
+	private trAbort: AbortController | null = null;
+	/** 翻译轮次:换文章 / 取消 / 关闭视图都会 +1,旧回调不再动界面 */
+	private trRun = 0;
+	/** 译文写盘串成一条队列:并发完成时也保证后写的不会被先写的盖掉 */
+	private saveQueue: Promise<void> = Promise.resolve();
+	/** 状态栏文案(不含译文进度);阅读模式下再拼上译文进度 */
+	private statusBase = "";
+	// 工具条:阅读模式相关
+	private studySegBtn!: HTMLButtonElement;
+	private readSegBtn!: HTMLButtonElement;
+	private cardsToggleBtn!: HTMLButtonElement;
+	private translateBtn!: HTMLButtonElement;
 
 	// ---- 单词浮层(点击正文里高亮的词才弹出;右栏不出单词卡) ----
 	private popEl: HTMLElement | null = null;
@@ -290,6 +331,46 @@ export class ArticleView extends ItemView {
 		this.statusEl = crumb.createDiv({ cls: "read-lens-article__status" });
 
 		const actions = header.createDiv({ cls: "read-lens-article__actions" });
+
+		// 阅读模式:精读(原文 + 讲解栏)/ 阅读(原文 | 译文 并排)
+		const seg = actions.createDiv({ cls: "read-lens-seg", attr: { role: "group", "aria-label": "阅读模式" } });
+		this.studySegBtn = seg.createEl("button", {
+			cls: "read-lens-seg__btn",
+			text: "精读",
+			attr: { title: "精读:原文 + 右侧讲解卡片", "aria-pressed": "false" },
+		});
+		this.readSegBtn = seg.createEl("button", {
+			cls: "read-lens-seg__btn",
+			text: "阅读",
+			attr: { title: "阅读:原文与译文并排", "aria-pressed": "false" },
+		});
+		this.studySegBtn.addEventListener("click", () => this.setReadMode(false));
+		this.readSegBtn.addEventListener("click", () => this.setReadMode(true));
+
+		// 阅读模式下的讲解栏开关(容器够宽才显示)
+		this.cardsToggleBtn = this.iconBtn(
+			actions,
+			"panel-right",
+			"讲解栏",
+			"",
+			"阅读模式下显示右侧讲解栏(窗口够宽时可用)"
+		);
+		this.cardsToggleBtn.addClass("read-lens-hidden");
+		this.cardsToggleBtn.addEventListener("click", () => this.toggleReadCards());
+
+		// 翻译全文:只在阅读模式、还有没译的块时出现;进行中变成「取消翻译」
+		this.translateBtn = this.iconBtn(
+			actions,
+			"languages",
+			"翻译全文",
+			"",
+			"把还没译的段落补齐(调用 LLM,逐段缓存)"
+		);
+		this.translateBtn.addClass("read-lens-hidden");
+		this.translateBtn.addEventListener("click", () => {
+			if (this.translating) this.cancelTranslation();
+			else void this.translateAll();
+		});
 
 		// 搜索单词
 		const searchBtn = this.iconBtn(actions, "search", "搜索", "", "搜索单词");
@@ -416,7 +497,10 @@ export class ArticleView extends ItemView {
 
 		this.applyHighlightTheme();
 
-		this.resizeObs = new ResizeObserver(() => this.relayout());
+		this.resizeObs = new ResizeObserver(() => {
+			this.applyTier();
+			this.relayout();
+		});
 		this.resizeObs.observe(this.innerEl);
 
 		this.renderEmpty();
@@ -434,13 +518,23 @@ export class ArticleView extends ItemView {
 	 * 不实现的话,重载/重启后 Obsidian 只能恢复出一个空的精读视图(踩过)。
 	 */
 	getState(): Record<string, unknown> {
-		return { ...super.getState(), sourcePath: this.sourcePath };
+		return {
+			...super.getState(),
+			sourcePath: this.sourcePath,
+			readMode: this.readMode,
+			readCards: this.readCards,
+		};
 	}
 
 	/** 布局恢复:按保存的路径重新打开文章。 */
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
 		await super.setState(state, result);
-		const path = (state as { sourcePath?: unknown } | null)?.sourcePath;
+		const s = state as { sourcePath?: unknown; readMode?: unknown; readCards?: unknown } | null;
+		// 阅读模式与讲解栏开关跟着视图状态走(重载后恢复成关掉之前的样子)
+		if (typeof s?.readMode === "boolean") this.readMode = s.readMode;
+		if (typeof s?.readCards === "boolean") this.readCards = s.readCards;
+		if (this.leftEl) this.applyMode();
+		const path = s?.sourcePath;
 		if (typeof path !== "string" || !path) return;
 		if (!this.leftEl) {
 			// DOM 还没建好(onOpen 未完成) -> 交给 onOpen 收尾
@@ -463,6 +557,7 @@ export class ArticleView extends ItemView {
 
 	async onClose(): Promise<void> {
 		this.cancel();
+		this.invalidateTranslation();
 		this.cancelReveal();
 		this.closePopover();
 		this.resizeObs?.disconnect();
@@ -602,7 +697,7 @@ export class ArticleView extends ItemView {
 		const a = this.searchHits[this.searchPos];
 		this.searchCountEl.setText(`${this.searchPos + 1} / ${n}`);
 
-		if (a.card) {
+		if (a.card && this.cardsVisible()) {
 			a.card.scrollIntoView({ block: "center", behavior: "smooth" });
 			this.pin(a.id);
 			return;
@@ -753,6 +848,7 @@ export class ArticleView extends ItemView {
 		this.contentEl.toggleClass("read-lens-article--hl-underline", style === "underline");
 		this.contentEl.toggleClass("read-lens-article--hl-dashed", style === "dashed");
 		this.applyParagraphTranslation();
+		this.applyMode();
 	}
 
 	// ------------------------------------------------------------------ 入口
@@ -806,6 +902,7 @@ export class ArticleView extends ItemView {
 	async openArticle(file: TFile): Promise<void> {
 		// 上一篇文章如果还在分析:让它失效,否则它的回调会写进这篇文章的侧车
 		this.invalidateRun();
+		this.invalidateTranslation();
 		this.sourcePath = file.path;
 		// 让 Obsidian 把新路径存进布局(否则重载后恢复的还是旧文章)
 		void this.app.workspace.requestSaveLayout();
@@ -821,6 +918,7 @@ export class ArticleView extends ItemView {
 
 		this.chunks = this.plugin.planChunks(this.markdown);
 		this.store = await this.plugin.loadArticleStore(this.sourcePath);
+		this.refreshCells();
 		this.summaryError = null;
 		this.renderSummary();
 		const model = this.plugin.settings.llmModel;
@@ -992,6 +1090,7 @@ export class ArticleView extends ItemView {
 			btn.addEventListener("mouseleave", () => this.setParaActive(item, false));
 			this.paraItems.push(item);
 		}
+		this.buildCells();
 	}
 
 	/** 点段落行尾的翻译按钮:右栏出/收译文卡片;首次展开时现调 LLM。 */
@@ -1067,10 +1166,7 @@ export class ArticleView extends ItemView {
 			const text = await this.plugin.translateParagraph(item.text);
 			if (!item.open) return; // 等待期间被收起了
 			this.setParaCardText(item, text);
-			if (this.store) {
-				this.store = withParagraphTranslation(this.store, item.key, text);
-				await this.plugin.saveArticleStore(this.store);
-			}
+			await this.cacheTranslation(item.key, text);
 		} catch (e) {
 			if (!item.open || !item.card) return;
 			const body = item.card.querySelector(".read-lens-al-card__body");
@@ -1094,6 +1190,317 @@ export class ArticleView extends ItemView {
 			"read-lens-article--no-para-trans",
 			this.plugin.settings.paragraphTranslation === false
 		);
+	}
+
+	// ------------------------------------------------------------------ 阅读模式(原文 | 译文)
+
+	/** 讲解栏当前是否可见:精读模式始终可见;阅读模式只在宽屏且开关打开时。 */
+	private cardsVisible(): boolean {
+		return !this.readMode || (this.readCards && this.tier === "wide");
+	}
+
+	/** 切换精读 / 阅读。模式记在视图状态里,重载后恢复。 */
+	private setReadMode(on: boolean): void {
+		if (this.readMode === on) return;
+		this.readMode = on;
+		this.closePopover();
+		// 固定选中的卡片可能随讲解栏一起隐藏
+		if (this.pinnedId) {
+			this.setActive(this.pinnedId, false);
+			this.pinnedId = null;
+		}
+		this.applyMode();
+		this.relayout();
+		void this.app.workspace.requestSaveLayout();
+	}
+
+	/** 阅读模式:开关右侧讲解栏。 */
+	private toggleReadCards(): void {
+		this.readCards = !this.readCards;
+		this.closePopover();
+		this.applyMode();
+		this.relayout();
+		void this.app.workspace.requestSaveLayout();
+	}
+
+	/** 把模式 / 档位落到根容器的 class 上,并刷新工具条。 */
+	private applyMode(): void {
+		const root = this.contentEl;
+		root.toggleClass("read-lens-article--read", this.readMode);
+		root.toggleClass("read-lens-article--read-cards", this.readMode && this.readCards);
+		this.applyTier();
+		this.studySegBtn?.toggleClass("is-on", !this.readMode);
+		this.readSegBtn?.toggleClass("is-on", this.readMode);
+		this.studySegBtn?.setAttribute("aria-pressed", String(!this.readMode));
+		this.readSegBtn?.setAttribute("aria-pressed", String(this.readMode));
+		this.refreshTranslateUi();
+	}
+
+	/** 按容器宽度定档位:宽屏(放得下第三栏)/ 中屏 / 窄屏(译文落到段后)。 */
+	private applyTier(): void {
+		if (!this.scrollEl) return;
+		const em = parseFloat(this.scrollEl.win.getComputedStyle(this.scrollEl).fontSize) || 16;
+		const w = this.scrollEl.clientWidth / em;
+		const tier = w >= READ_WIDE_EM ? "wide" : w >= READ_MID_EM ? "mid" : "narrow";
+		this.tier = tier;
+		const root = this.contentEl;
+		root.toggleClass("read-lens-article--tier-wide", tier === "wide");
+		root.toggleClass("read-lens-article--tier-mid", tier === "mid");
+		root.toggleClass("read-lens-article--tier-narrow", tier === "narrow");
+		this.cardsToggleBtn?.toggleClass("read-lens-hidden", !(this.readMode && tier === "wide"));
+		this.cardsToggleBtn?.toggleClass("is-on", this.readCards);
+	}
+
+	/**
+	 * 阅读模式:给左栏每个顶层块前面加一个整行间距元素,可翻译的块后面再跟一个译文单元格。
+	 *
+	 * grid 里相邻块的外边距不折叠,而阅读模式又要求块与译文顶端对齐 —— 所以块的上下边距在阅读模式清零,
+	 * 间距统一交给间距元素:高度 = max(上一块的下边距, 这一块的上边距),与普通排版折叠后的结果一致。
+	 * 这些元素始终在 DOM 里(精读模式 display:none),切模式不用重画原文。
+	 */
+	private buildCells(): void {
+		this.cells = [];
+		const doc = this.leftEl.doc;
+		const win = this.leftEl.win;
+		const meta = this.leftEl.querySelector(":scope > .read-lens-article__meta");
+		// planCells 要在插入任何元素之前调用(它按 leftEl.children 的原始顺序找顶层块)
+		const plans = new Map(planCells(this.leftEl).map((p) => [p.block, p]));
+		let prevBottom = meta ? parseFloat(win.getComputedStyle(meta).marginBottom) || 0 : 0;
+		for (const el of Array.from(this.leftEl.children)) {
+			const block = el as HTMLElement;
+			if (block === meta) continue;
+			const cs = win.getComputedStyle(block);
+			const gap = Math.max(prevBottom, parseFloat(cs.marginTop) || 0);
+			prevBottom = parseFloat(cs.marginBottom) || 0;
+			const spacer = doc.createElement("div");
+			spacer.className = "read-lens-bi__gap";
+			spacer.setCssProps({ "--read-lens-bi-gap": `${gap}px` });
+			block.parentNode?.insertBefore(spacer, block);
+			block.classList.add("read-lens-bi__block");
+
+			const plan = plans.get(block);
+			if (!plan) continue;
+			const cell = doc.createElement("div");
+			cell.className = `read-lens-bi__tr read-lens-bi__tr--${plan.kind} read-lens-bi__tr--${plan.tag}`;
+			// 标题的译文跟随原文的行高,首行基线才一致
+			if (plan.kind === "heading") cell.setCssProps({ "--read-lens-bi-lh": cs.lineHeight });
+			block.parentNode?.insertBefore(cell, block.nextSibling);
+			const item: CellItem = {
+				key: paragraphKey(plan.text),
+				text: plan.text,
+				kind: plan.kind,
+				block: plan.block,
+				cell,
+				loading: false,
+			};
+			this.cells.push(item);
+			// 悬停配对:原文块与译文一起亮底,方便找对应关系
+			const setHover = (on: boolean) => () => {
+				item.block.toggleClass("is-hover", on);
+				item.cell.toggleClass("is-hover", on);
+			};
+			for (const node of [item.block, item.cell]) {
+				node.addEventListener("mouseenter", setHover(true));
+				node.addEventListener("mouseleave", setHover(false));
+			}
+			this.renderCell(item);
+		}
+	}
+
+	/** 按 已有译文 / 翻译中 / 失败 / 未翻译 四种状态重画一个单元格。 */
+	private renderCell(item: CellItem): void {
+		const cached = getParagraphTranslation(this.store, item.key);
+		const cell = item.cell;
+		cell.empty();
+		cell.toggleClass("is-empty", !cached && !item.loading);
+		if (item.loading) {
+			cell.createSpan({ cls: "read-lens-bi__hint", text: "翻译中…" });
+			return;
+		}
+		if (cached) {
+			cell.setText(cached);
+			return;
+		}
+		if (item.error) {
+			cell.createSpan({ cls: "read-lens-bi__hint", text: `翻译失败:${item.error} ` });
+		}
+		const btn = cell.createEl("button", {
+			cls: "read-lens-bi__btn",
+			attr: {
+				"aria-label": item.error ? "重试翻译这一段" : "翻译这一段",
+				title: item.error ? "重试翻译这一段" : "翻译这一段",
+			},
+		});
+		setIcon(btn.createSpan({ cls: "read-lens-btn__icon" }), "globe");
+		btn.createSpan({ text: item.error ? "重试" : "翻译这一段" });
+		btn.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			void this.translateCell(item);
+		});
+	}
+
+	/** 侧车读完之后 / 状态变化后:按缓存重画所有单元格。 */
+	private refreshCells(): void {
+		for (const c of this.cells) this.renderCell(c);
+		this.refreshTranslateUi();
+	}
+
+	/** 把一段译文写进侧车缓存(与精读模式的段落译文共用同一份)。写盘串行,后写的不会被先写的盖掉。 */
+	private async cacheTranslation(key: string, text: string): Promise<void> {
+		if (!this.store) {
+			// 还没分析过、侧车不存在:只为了存译文建一个空侧车
+			this.store = emptyStore(
+				this.sourcePath,
+				this.plugin.hashMarkdown(this.markdown),
+				this.plugin.settings.llmModel
+			);
+		}
+		this.store = withParagraphTranslation(this.store, key, text);
+		const store = this.store;
+		this.saveQueue = this.saveQueue
+			.then(() => this.plugin.saveArticleStore(store))
+			.catch(() => undefined);
+		await this.saveQueue;
+	}
+
+	/** 过期的那一轮里已经翻完的段落:不动界面,只写回它所属文章的侧车。 */
+	private async saveLateTranslation(path: string, key: string, text: string): Promise<void> {
+		try {
+			const store = await this.plugin.loadArticleStore(path);
+			if (store) await this.plugin.saveArticleStore(withParagraphTranslation(store, key, text));
+		} catch {
+			/* 写盘失败不影响其它流程 */
+		}
+	}
+
+	/** 翻译一个单元格(点单元格里的「翻译这一段」)。 */
+	private async translateCell(item: CellItem): Promise<void> {
+		if (item.loading) return;
+		const path = this.sourcePath;
+		item.loading = true;
+		item.error = undefined;
+		this.renderCell(item);
+		try {
+			const text = await this.plugin.translateParagraph(item.text, undefined, {
+				list: item.kind === "list",
+			});
+			if (path !== this.sourcePath) {
+				await this.saveLateTranslation(path, item.key, text);
+				return;
+			}
+			await this.cacheTranslation(item.key, text);
+		} catch (e) {
+			item.error = (e as Error).message || String(e);
+		} finally {
+			item.loading = false;
+			if (item.cell.isConnected) this.renderCell(item);
+			this.refreshTranslateUi();
+		}
+	}
+
+	/** 「翻译全文」:补齐还没译的块(小并发、逐段失败隔离、可取消、每段完成即写盘)。 */
+	private async translateAll(): Promise<void> {
+		if (this.translating) return;
+		const todo = this.cells.filter((c) => !getParagraphTranslation(this.store, c.key));
+		if (todo.length === 0) return;
+		const runId = ++this.trRun;
+		const path = this.sourcePath;
+		const byKey = new Map(todo.map((c) => [c.key, c]));
+		const abort = new AbortController();
+		this.trAbort = abort;
+		this.translating = true;
+		this.refreshTranslateUi();
+		const live = (): boolean => runId === this.trRun && path === this.sourcePath;
+		try {
+			await runTranslations(
+				todo.map((c) => ({ key: c.key, text: c.text, list: c.kind === "list" })),
+				{
+					translate: (batch, signal) =>
+						this.plugin.translateBlocks(
+							batch.map((job) => ({ text: job.text, list: job.list })),
+							signal
+						),
+					concurrency: this.plugin.settings.articleConcurrency ?? 2,
+				},
+				{
+					onStart: (key) => {
+						if (!live()) return;
+						const c = byKey.get(key);
+						if (!c) return;
+						c.loading = true;
+						c.error = undefined;
+						this.renderCell(c);
+					},
+					onDone: (key, text) => {
+						if (!live()) {
+							void this.saveLateTranslation(path, key, text);
+							return;
+						}
+						// 先写缓存(同步更新 store),再按缓存重画单元格
+						void this.cacheTranslation(key, text);
+						const c = byKey.get(key);
+						if (c) {
+							c.loading = false;
+							this.renderCell(c);
+						}
+						this.refreshTranslateUi();
+					},
+					onError: (key, msg) => {
+						if (!live()) return;
+						const c = byKey.get(key);
+						if (!c) return;
+						c.loading = false;
+						c.error = msg;
+						this.renderCell(c);
+						this.refreshTranslateUi();
+					},
+				},
+				abort.signal
+			);
+		} finally {
+			if (runId === this.trRun) {
+				this.translating = false;
+				this.trAbort = null;
+				this.refreshTranslateUi();
+			}
+		}
+	}
+
+	/** 取消「翻译全文」:已完成的保留,没开始的和正在跑的停下。 */
+	private cancelTranslation(): void {
+		if (!this.translating) return;
+		this.invalidateTranslation();
+		for (const c of this.cells) {
+			if (!c.loading) continue;
+			c.loading = false;
+			this.renderCell(c);
+		}
+		this.setStatus("已取消翻译");
+	}
+
+	/** 让正在跑的翻译失效(换文章 / 取消 / 关闭视图时调用)。 */
+	private invalidateTranslation(): void {
+		this.trRun++;
+		this.trAbort?.abort();
+		this.trAbort = null;
+		this.translating = false;
+		for (const c of this.cells) c.loading = false;
+	}
+
+	/** 工具条的「翻译全文」按钮与状态栏文案(阅读模式)。 */
+	private refreshTranslateUi(): void {
+		const total = this.cells.length;
+		const missing = this.cells.filter((c) => !getParagraphTranslation(this.store, c.key)).length;
+		const show = this.readMode && total > 0 && (missing > 0 || this.translating);
+		const btn = this.translateBtn;
+		if (btn) {
+			btn.toggleClass("read-lens-hidden", !show);
+			btn.toggleClass("read-lens-btn--accent", !this.translating);
+			this.setBtnText(btn, this.translating ? "取消翻译" : "翻译全文");
+			const iconSpan = btn.querySelector(".read-lens-btn__icon");
+			if (iconSpan) setIcon(iconSpan as HTMLElement, this.translating ? "x" : "languages");
+		}
+		this.renderStatus(missing);
 	}
 
 	/**
@@ -1154,6 +1561,8 @@ export class ArticleView extends ItemView {
 		this.isRead = false;
 		this.renderReadBtn();
 		this.leftEl.empty();
+		this.paraItems = [];
+		this.cells = [];
 		this.leftEl.createDiv({ cls: "read-lens-article__empty" }).setText(
 			"用命令「ReadLens:分析整篇文章」打开一篇笔记开始精读。" +
 				"高亮的单词点一下就弹出释义;选中句子右键,可单独分析这一句。"
@@ -1211,12 +1620,18 @@ export class ArticleView extends ItemView {
 				manualQuotes: prev?.manualQuotes,
 				removedWords: prev?.removedWords,
 				removedQuotes: prev?.removedQuotes,
+				// 译文按段落文本缓存,重新分析不会让它们失效,不该被清掉。
+				// 取此刻内存里的值:等读盘的工夫里可能刚翻完几段
+				paragraphTranslations:
+					this.store?.paragraphTranslations ?? prev?.paragraphTranslations,
 			};
 		} else if (!this.store || this.store.model !== model) {
 			this.store =
 				(await this.plugin.loadArticleStore(this.sourcePath)) ??
 				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
 		}
+		// 侧车换了:译文单元格与工具条按新缓存重画
+		this.refreshCells();
 
 		// 摘要:先画已有的;没有或已过期就先生成(LLM 串行排队,摘要排在第一个,先出全文概览)
 		this.renderSummary();
@@ -1433,6 +1848,8 @@ export class ArticleView extends ItemView {
 			this.store =
 				(await this.plugin.loadArticleStore(this.sourcePath)) ??
 				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
+			// 侧车换了:译文单元格与工具条按新缓存重画
+			this.refreshCells();
 		}
 
 		this.renderSummary();
@@ -1502,7 +1919,26 @@ export class ArticleView extends ItemView {
 	}
 
 	private setStatus(s: string): void {
-		this.statusEl?.setText(s);
+		this.statusBase = s;
+		this.renderStatus();
+	}
+
+	/** 状态栏:基础文案 + 阅读模式下的译文进度。 */
+	private renderStatus(missing?: number): void {
+		if (!this.statusEl) return;
+		let s = this.statusBase;
+		if (this.readMode && this.cells.length > 0) {
+			const total = this.cells.length;
+			const left =
+				missing ??
+				this.cells.filter((c) => !getParagraphTranslation(this.store, c.key)).length;
+			const done = total - left;
+			const tr = this.translating
+				? `翻译中 ${done}/${total}`
+				: `译文 ${done}/${total} 段` + (left > 0 ? " · 点「翻译全文」补齐" : "");
+			s = s ? `${s} · ${tr}` : tr;
+		}
+		this.statusEl.setText(s);
 	}
 
 	private clearResults(): void {
@@ -1558,6 +1994,8 @@ export class ArticleView extends ItemView {
 			if (t.parentElement?.closest(".read-lens-article__meta")) continue;
 			// 段落翻译按钮不是原文:跳过,否则它会挤进文本索引、让锚点偏移失效
 			if (t.parentElement?.closest(".read-lens-para-tr__btn")) continue;
+			// 阅读模式的译文单元格同理不是原文
+			if (t.parentElement?.closest(".read-lens-bi__tr")) continue;
 			// YAML frontmatter / 属性区会被渲染成一个 <pre class="frontmatter">:它不是正文。
 			// 不跳过的话,「原句」会带上 `title: "…"` 这样的前缀,弱高亮也会标到属性区里。
 			if (t.parentElement?.closest("pre.frontmatter, .frontmatter-container, .metadata-container")) {
@@ -2480,10 +2918,17 @@ export class ArticleView extends ItemView {
 	 * 打开浮层(先关掉旧的):在正文高亮旁边放一个卡片容器,返回它。
 	 * 浮层挂在 body 上、固定定位,坐标由 placePopover 算;内容填好后调用方要再定位一次。
 	 */
-	private openPopover(mark: HTMLElement, anchorId: string | null, pinned = false): HTMLElement | null {
+	private openPopover(
+		mark: HTMLElement,
+		anchorId: string | null,
+		pinned = false,
+		wide = false
+	): HTMLElement | null {
 		this.closePopover();
 		if (!mark.isConnected) return null;
-		const pop = this.contentEl.doc.body.createDiv({ cls: "read-lens-word-pop" });
+		const pop = this.contentEl.doc.body.createDiv({
+			cls: wide ? "read-lens-word-pop read-lens-word-pop--card" : "read-lens-word-pop",
+		});
 		this.popEl = pop;
 		this.popMark = mark;
 		this.popAnchorId = anchorId;
@@ -2492,19 +2937,22 @@ export class ArticleView extends ItemView {
 		// 悬停展开时鼠标可能从词移到卡片上:进卡片取消收起,离开卡片再安排收起
 		pop.addEventListener("mouseenter", () => this.cancelPopoverClose());
 		pop.addEventListener("mouseleave", () => this.schedulePopoverClose());
-		return pop.createDiv({ cls: "read-lens-al-card read-lens-al-card--vocab" });
+		return pop.createDiv({ cls: "read-lens-al-card" });
 	}
 
-	/** 确保重点词的释义浮层开着(pinned=点击固定,不会因鼠标移开而收起)。 */
+	/**
+	 * 确保锚点的浮层开着(pinned=点击固定,不会因鼠标移开而收起)。
+	 * 单词弹释义卡;讲解栏收起时(阅读模式)难点句 / 词组也走这里,弹讲解卡。
+	 */
 	private openWordPopover(a: Anchor, mark: HTMLElement, pinned = false): void {
 		if (this.popAnchorId === a.id && this.popEl) {
 			this.cancelPopoverClose();
 			if (pinned) this.popPinned = true;
 			return;
 		}
-		const card = this.openPopover(mark, a.id, pinned);
+		const card = this.openPopover(mark, a.id, pinned, a.kind !== "vocab");
 		if (!card) return;
-		this.fillVocabCard(card, a);
+		this.fillAnchorCard(card, a);
 		this.positionPopover();
 	}
 
@@ -2529,6 +2977,7 @@ export class ArticleView extends ItemView {
 		if (!word) return;
 		const card = this.openPopover(mark, null, pinned);
 		if (!card) return;
+		card.addClass("read-lens-al-card--vocab");
 		const info = card.createDiv({ cls: "read-lens-al-card__info" });
 		info.createDiv({ cls: "read-lens-al-card__body", text: "正在查词典…" });
 		this.positionPopover();
@@ -2854,84 +3303,7 @@ export class ArticleView extends ItemView {
 			if (!this.hasRightCard(a)) continue; // 单词默认只在正文高亮,点击弹浮层
 			const card = this.rightEl.createDiv({ cls: "read-lens-al-card" });
 			card.dataset.anchorId = a.id;
-
-			if (a.kind === "vocab") {
-				card.addClass("read-lens-al-card--vocab");
-				this.fillVocabCard(card, a);
-			} else if (a.kind === "phrase") {
-				card.addClass("read-lens-al-card--phrase");
-				card.createDiv({ cls: "read-lens-al-card__badge", text: "词组" });
-				card.createDiv({
-					cls: "read-lens-al-card__phrase",
-					text: a.phrase?.phrase ?? a.text,
-				});
-				card.createDiv({ cls: "read-lens-al-card__body", text: a.phrase?.usage ?? "" });
-				const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
-				// 加入生词本:保留中文讲解与词组所在的原句
-				const phraseKey = (a.phrase?.phrase ?? a.text)
-					.replace(/\s+/g, " ")
-					.trim()
-					.toLowerCase();
-				const already = this.canvasWords.has(phraseKey);
-				const addBtn = this.iconAction(
-					tools,
-					already ? "check" : "plus",
-					"加入生词本(保留讲解与原句)",
-					"read-lens-al-card__add"
-				);
-				if (already) addBtn.addClass("is-added");
-				addBtn.addEventListener("click", (ev) => {
-					ev.stopPropagation();
-					void this.addPhraseToCanvas(a, addBtn, phraseKey);
-				});
-				const delBtn = this.iconAction(
-					tools,
-					"x",
-					"删除这个词组(仅本篇)",
-					"read-lens-al-card__del"
-				);
-				delBtn.addEventListener("click", (ev) => {
-					ev.stopPropagation();
-					void this.deletePhrase(a.text);
-				});
-			} else {
-				card.addClass("read-lens-al-card--difficult");
-				card.createDiv({
-					cls: "read-lens-al-card__badge",
-					text: a.manual ? "手动添加" : "难点",
-				});
-				if (a.manual) {
-					card.addClass("read-lens-al-card--manual");
-					card.createDiv({ cls: "read-lens-al-card__quote", text: a.text });
-				}
-				card.createDiv({ cls: "read-lens-al-card__body", text: a.explain ?? "" });
-				if (a.translation) {
-					card.createDiv({ cls: "read-lens-al-card__note", text: `译:${a.translation}` });
-				}
-				const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
-				if (a.manual) {
-					const againBtn = this.iconAction(
-						tools,
-						"refresh-cw",
-						"重新分析这句话",
-						"read-lens-al-card__again"
-					);
-					againBtn.addEventListener("click", (ev) => {
-						ev.stopPropagation();
-						void this.reanalyzeManualSentence(a);
-					});
-				}
-				const delBtn = this.iconAction(
-					tools,
-					"x",
-					a.manual ? "删除这条手动分析(仅本篇)" : "删除这条难点(仅本篇)",
-					"read-lens-al-card__del"
-				);
-				delBtn.addEventListener("click", (ev) => {
-					ev.stopPropagation();
-					void this.deleteQuote(a.text);
-				});
-			}
+			this.fillAnchorCard(card, a);
 
 			// hover 联动 + 点击固定选中(并滚到对应的正文高亮)
 			card.addEventListener("mouseenter", () => this.setActive(a.id, true));
@@ -2942,6 +3314,87 @@ export class ArticleView extends ItemView {
 			});
 			this.bindMarks(a);
 			a.card = card;
+		}
+	}
+
+	/** 往卡片容器里填内容(右栏卡片与点击浮层共用)。 */
+	private fillAnchorCard(card: HTMLElement, a: Anchor): void {
+		if (a.kind === "vocab") {
+			card.addClass("read-lens-al-card--vocab");
+			this.fillVocabCard(card, a);
+		} else if (a.kind === "phrase") {
+			card.addClass("read-lens-al-card--phrase");
+			card.createDiv({ cls: "read-lens-al-card__badge", text: "词组" });
+			card.createDiv({
+				cls: "read-lens-al-card__phrase",
+				text: a.phrase?.phrase ?? a.text,
+			});
+			card.createDiv({ cls: "read-lens-al-card__body", text: a.phrase?.usage ?? "" });
+			const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
+			// 加入生词本:保留中文讲解与词组所在的原句
+			const phraseKey = (a.phrase?.phrase ?? a.text)
+				.replace(/\s+/g, " ")
+				.trim()
+				.toLowerCase();
+			const already = this.canvasWords.has(phraseKey);
+			const addBtn = this.iconAction(
+				tools,
+				already ? "check" : "plus",
+				"加入生词本(保留讲解与原句)",
+				"read-lens-al-card__add"
+			);
+			if (already) addBtn.addClass("is-added");
+			addBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.addPhraseToCanvas(a, addBtn, phraseKey);
+			});
+			const delBtn = this.iconAction(
+				tools,
+				"x",
+				"删除这个词组(仅本篇)",
+				"read-lens-al-card__del"
+			);
+			delBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.deletePhrase(a.text);
+			});
+		} else {
+			card.addClass("read-lens-al-card--difficult");
+			card.createDiv({
+				cls: "read-lens-al-card__badge",
+				text: a.manual ? "手动添加" : "难点",
+			});
+			if (a.manual) {
+				card.addClass("read-lens-al-card--manual");
+				card.createDiv({ cls: "read-lens-al-card__quote", text: a.text });
+			}
+			card.createDiv({ cls: "read-lens-al-card__body", text: a.explain ?? "" });
+			if (a.translation) {
+				card.createDiv({ cls: "read-lens-al-card__note", text: `译:${a.translation}` });
+			}
+			const tools = card.createDiv({ cls: "read-lens-al-card__tools" });
+			if (a.manual) {
+				const againBtn = this.iconAction(
+					tools,
+					"refresh-cw",
+					"重新分析这句话",
+					"read-lens-al-card__again"
+				);
+				againBtn.addEventListener("click", (ev) => {
+					ev.stopPropagation();
+					void this.reanalyzeManualSentence(a);
+				});
+			}
+			const delBtn = this.iconAction(
+				tools,
+				"x",
+				a.manual ? "删除这条手动分析(仅本篇)" : "删除这条难点(仅本篇)",
+				"read-lens-al-card__del"
+			);
+			delBtn.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				void this.deleteQuote(a.text);
+			});
 		}
 	}
 
@@ -2996,6 +3449,11 @@ export class ArticleView extends ItemView {
 			this.onWordClick(a, mark, ev);
 			return;
 		}
+		// 讲解栏收起时(阅读模式):难点句 / 词组改成在旁边弹浮层
+		if (!this.cardsVisible()) {
+			this.onAnchorPopoverClick(a, mark, ev);
+			return;
+		}
 		this.pick(a, ev, (x) => this.revealCard(x));
 	}
 
@@ -3005,6 +3463,18 @@ export class ArticleView extends ItemView {
 		const sel = this.leftEl.win.getSelection();
 		if (sel && !sel.isCollapsed) return;
 		this.onWordClickCommon(mark, (pinned) => this.openWordPopover(a, mark, pinned));
+	}
+
+	/** 讲解栏收起时点击难点句 / 词组:旁边弹出讲解卡片(再点一次或点外面收起)。 */
+	private onAnchorPopoverClick(a: Anchor, mark: HTMLElement, ev: MouseEvent): void {
+		if (ev.detail > 1) return;
+		const sel = this.leftEl.win.getSelection();
+		if (sel && !sel.isCollapsed) return;
+		if (this.popMark === mark && this.popEl) {
+			this.closePopover();
+			return;
+		}
+		this.openWordPopover(a, mark, true);
 	}
 
 	/** 点击卡片:选中卡片,对应的正文高亮不在视野里就滚过去。 */
@@ -3118,6 +3588,8 @@ export class ArticleView extends ItemView {
 	/** 重新测量锚点、摆放卡片、画连线(右栏有卡片的锚点 + 展开的段落译文;重点词默认不参与)。 */
 	private relayout(): void {
 		if (!this.innerEl) return;
+		// 阅读模式下讲解栏收起时:没有卡片要排,也没有连线要画
+		if (!this.cardsVisible()) return;
 		this.updateSummaryMeta();
 		this.followPopover();
 		const summaryH = this.summaryEl?.offsetHeight ?? 0;
@@ -3178,7 +3650,8 @@ export class ArticleView extends ItemView {
 
 		// 3) 连线
 		const w = this.innerEl.scrollWidth;
-		const h = Math.max(this.innerEl.scrollHeight, maxBottom) + 40;
+		// 高度用 clientHeight:scrollHeight 会把绝对定位的 SVG 自己算进去,每排一次就长 40px(踩过)
+		const h = this.innerEl.clientHeight + 40;
 		this.svgEl.setAttribute("width", String(w));
 		this.svgEl.setAttribute("height", String(h));
 		this.svgEl.setAttribute("viewBox", `0 0 ${w} ${h}`);

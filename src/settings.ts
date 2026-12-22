@@ -226,7 +226,8 @@ export class ReadLensSettingTab extends PluginSettingTab {
 
 		row(
 			"段落翻译按钮",
-			"每段正文后面显示一个翻译按钮,点开展开该段中文译文(调用 LLM,结果缓存在侧车,不重复扣 token)。",
+			"精读模式下,每段正文后面显示一个翻译按钮,点开展开该段中文译文(调用 LLM,结果缓存在侧车,不重复扣 token)。" +
+				"阅读模式(原文 | 译文并排)不显示这个按钮,译文常驻在右栏。",
 			(s) =>
 				s.addToggle((t) =>
 					t.setValue(st.paragraphTranslation !== false).onChange(async (v) => {

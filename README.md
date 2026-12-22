@@ -73,6 +73,13 @@ link), shown here in an Anki client's card library.
 - Select a word → right-click → **mark as key word / add to notebook**
 - Results are cached per chunk under `.readlens/` inside the vault; only changed chunks are re-analysed
 
+### 📑 Reading mode (original | translation side by side)
+
+- Flip between "精读 / 阅读" in the toolbar. In reading mode the **original text sits on the left and its translation on the right**, aligned paragraph by paragraph (headings, paragraphs, quotes and lists are translated; code blocks, tables and images are not)
+- "翻译全文" fills in everything that is missing (concurrency 2, per-paragraph failure isolation, cancellable); or translate a single paragraph from its cell. Translations are cached per paragraph and shared with the paragraph translation in study mode
+- On **wide windows** (≥ 88em) you can also turn on the "讲解栏" column: original | translation | explanations. Narrower windows show explanations in a popover when you click a hard sentence or phrase; on **narrow windows** (< 60em) the translation drops below each paragraph
+- The mode and the column toggle are remembered per article
+
 ### 🗂 Reading library (Gallery)
 
 - Card wall: 16:9 cover (auto-extracted, with a gradient fallback), title, author, word count, added

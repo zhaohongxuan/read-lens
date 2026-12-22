@@ -166,8 +166,9 @@ docs/                screenshots(README 用)、social(分享图)
 | `prompt.ts` | 整篇分析 prompt + 稳健 JSON 抽取(括号配平) | `article-prompt.test.mjs` |
 | `store.ts` | 侧车 JSON、按块哈希失效、手动词/删除词/删除难点句 | `article-store.test.mjs` |
 | `vocab.ts` | 全文弱高亮候选(本地词典 + 难度过滤,不调 LLM) | `article-vocab.test.mjs` |
-| `domtext.ts` | DOM 文本索引、包裹计划、卡片排布、连线、单词浮层定位 | `article-domtext.test.mjs` |
+| `domtext.ts` | DOM 文本索引、包裹计划、卡片排布、连线、单词浮层定位、块文本、译文单元格计划 | `article-domtext.test.mjs` |
 | `runner.ts` | 分块并发编排(失败隔离、取消、进度) | `article-runner.test.mjs` |
+| `translate.ts` | (纯) 段落翻译:缓存 key、可翻译块判定、prompt、输出清洗、批量编排 | `translate.test.mjs` |
 | `view.ts` | 双栏 `ItemView`:渲染、高亮、卡片、连线、单词浮层、搜索、主题 | `article-dom-integration.test.mjs` |
 
 要点:
@@ -194,6 +195,28 @@ docs/                screenshots(README 用)、social(分享图)
   会被后面的主题默认规则覆盖(选中时不变深——踩过)。
 - 侧车放 vault 内 `.readlens/`(可随 iCloud 同步);按分块哈希失效,只重算变动块;
   每块完成立刻写盘(取消不丢);模型变更整体失效;失败块下次自动重试。
+
+### 阅读模式(原文 | 译文,`src/article/`)
+
+工具条「精读 / 阅读」切换。阅读模式下左栏容器变成两列 CSS grid,每个顶层块后面紧跟一个译文单元格
+(`.read-lens-bi__tr`),同一行、顶端对齐、行高取两者较大者 —— **不做「绝对定位 + 推挤」**:译文比原文高时会一路错位。
+
+要点:
+
+- **单元格始终在 DOM 里**(精读模式 `display: none`),切模式不重画原文;`buildIndex` 必须跳过 `.read-lens-bi__tr`,
+  否则译文会挤进文本索引(与行尾翻译按钮同一个坑)。
+- **块的上下边距在阅读模式清零,间距交给块前面的整行间距元素**(`.read-lens-bi__gap`,高度 =
+  `max(上一块的下边距, 这一块的上边距)`,建的时候用 `getComputedStyle` 取实际值):grid 里相邻块的外边距
+  不折叠,不清零的话段间距会变成两倍;而块与译文又必须顶端对齐,不能靠给单元格加边上距来凑
+  (踩过:只给标题单元格加上边距,结果标题的译文比原文低了一截)。
+- **宽度档位**由 JS 按 `scrollEl.clientWidth` 打 class(`--tier-wide` ≥ 88em / `--tier-mid` / `--tier-narrow` < 60em),
+  CSS 只认 class:讲解栏只在「阅读 + 宽屏 + 开关打开」时出现;窄屏译文落到段后。
+- 讲解栏收起时,难点句 / 词组的高亮点击改弹浮层(卡片填充抽成 `fillAnchorCard`,右栏卡片与浮层共用);
+  `relayout()` 直接返回(没有卡片要排、没有连线要画)。
+- 译文缓存与精读模式的段落译文**共用** `paragraphTranslations`(key = `paragraphKey(段落文本)`);「翻译全文」走
+  `translate.ts` 的 `runTranslations`(并发沿用 `articleConcurrency`、逐段失败隔离、可取消),写盘串成一条队列。
+- 模式与讲解栏开关存视图状态(`getState/setState`),按文章记住。
+- 连线图层高度用 `innerEl.clientHeight`:**不能用 `scrollHeight`** —— 它把绝对定位的 SVG 自己算进去,每排一次长 40px(踩过)。
 
 ### 阅读库(`src/library/`)
 
