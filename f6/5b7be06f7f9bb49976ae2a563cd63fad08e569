@@ -1,0 +1,27 @@
+AGENTS.md
+  s_ed2377c313193d::t_0fc9e267ff7026 197-199
+src/main.ts
+  s_ed2377c313193d::t_0fc9e267ff7026 840-844
+test/article-runner.test.mjs
+  s_ed2377c313193d::t_0fc9e267ff7026 143-176
+src/article/runner.ts
+  s_ed2377c313193d::t_0fc9e267ff7026 50-55,139-141
+CHANGELOG.md
+  s_ed2377c313193d::t_0fc9e267ff7026 30-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "f65b7be06f7f9bb49976ae2a563cd63fad08e569",
+  "prompts": {},
+  "sessions": {
+    "s_ed2377c313193d": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-3376646b-d523-423b-bf75-9edba29cf541",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
