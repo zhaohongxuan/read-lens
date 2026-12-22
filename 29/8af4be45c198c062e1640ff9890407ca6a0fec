@@ -1,0 +1,23 @@
+AGENTS.md
+  s_ed2377c313193d::t_585c511f804f7b 211
+CHANGELOG.md
+  s_ed2377c313193d::t_585c511f804f7b 25
+styles.css
+  s_ed2377c313193d::t_585c511f804f7b 2615,2624
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "298af4be45c198c062e1640ff9890407ca6a0fec",
+  "prompts": {},
+  "sessions": {
+    "s_ed2377c313193d": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-3376646b-d523-423b-bf75-9edba29cf541",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
