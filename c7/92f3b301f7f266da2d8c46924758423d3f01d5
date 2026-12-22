@@ -1,0 +1,21 @@
+AGENTS.md
+  s_ed2377c313193d::t_299b4989299066 229
+src/article/view.ts
+  s_ed2377c313193d::t_299b4989299066 239
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "c792f3b301f7f266da2d8c46924758423d3f01d5",
+  "prompts": {},
+  "sessions": {
+    "s_ed2377c313193d": {
+      "agent_id": {
+        "tool": "deepseekharness",
+        "id": "session-3376646b-d523-423b-bf75-9edba29cf541",
+        "model": "ada/claude-MiniMax-M4[1M]"
+      },
+      "human_author": "zhaohongxuan <hxzhenu@gmail.com>"
+    }
+  }
+}
