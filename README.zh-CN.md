@@ -71,6 +71,7 @@ offline dictionary (about 17 MB, 770k entries) is downloaded automatically on fi
 - 「翻译全文」一键补齐（并发 2、逐段失败隔离、可取消），也可以点单元格里的「翻译这一段」单独翻；译文按段落缓存，与精读模式的段落译文共用
 - **宽屏**（≥ 88em）可以再打开「讲解栏」：原文 | 译文 | 讲解三栏；不够宽时讲解改为点击难点句 / 词组弹出浮层；**窄屏**（< 60em）译文落到段后
 - 模式与讲解栏开关按文章记住
+- **快速设置**：工具条最右的齿轮按钮，点开即可改文章字体、高亮样式、弱高亮、右侧单词卡片、段落翻译按钮、悬停展开单词卡片；改完立即生效
 - **文章字体**：设置 → 阅读 →「文章字体」可选「跟随主题」（默认）或 12 个系统自带字体（按字体名显示：SF Pro / Helvetica Neue / Avenir Next / Georgia / Charter / Palatino / Times New Roman / PingFang SC / Songti SC / Kaiti SC / Heiti SC / Yuanti SC），作用于文章正文（原文与译文，含标题）；讲解卡片保持界面字体
 
 ### 🗂 阅读库（Gallery）

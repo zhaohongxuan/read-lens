@@ -13,6 +13,7 @@
 
 import {
 	ButtonComponent,
+	DropdownComponent,
 	ItemView,
 	MarkdownRenderer,
 	Menu,
@@ -20,6 +21,7 @@ import {
 	Notice,
 	setIcon,
 	TFile,
+	ToggleComponent,
 	WorkspaceLeaf,
 	type ViewStateResult,
 } from "obsidian";
@@ -231,6 +233,11 @@ export class ArticleView extends ItemView {
 	private saveQueue: Promise<void> = Promise.resolve();
 	/** 状态栏文案(不含译文进度);阅读模式下再拼上译文进度 */
 	private statusBase = "";
+	// 工具条:快速设置(齿轮)与弱高亮开关
+	private quickBtn!: HTMLButtonElement;
+	private weakToggleBtn!: HTMLButtonElement;
+	/** 快速设置浮层(挂在 body 上,固定定位;没开时为 null) */
+	private quickEl: HTMLElement | null = null;
 	// 工具条:阅读模式相关
 	private studySegBtn!: HTMLButtonElement;
 	private readSegBtn!: HTMLButtonElement;
@@ -396,16 +403,16 @@ export class ArticleView extends ItemView {
 		});
 
 		// 弱高亮开关(开启时强调色)
-		const weakToggle = this.iconBtn(
+		this.weakToggleBtn = this.iconBtn(
 			actions,
 			"highlighter",
 			"弱高亮",
 			"",
 			"弱高亮:用本地词典标出较难的词(不耗 AI)"
 		);
-		weakToggle.toggleClass("is-on", this.plugin.settings.articleWeakHighlight);
-		weakToggle.addEventListener("click", () => {
-			void this.toggleWeakHighlight(weakToggle);
+		this.syncToolbarToggles();
+		this.weakToggleBtn.addEventListener("click", () => {
+			void this.toggleWeakHighlight();
 		});
 
 		// 更多(下拉):其余分析操作,放在工具条最后
@@ -436,11 +443,15 @@ export class ArticleView extends ItemView {
 		this.cancelBtn.addClass("read-lens-hidden");
 		this.cancelBtn.addEventListener("click", () => this.cancel());
 
-		// 生词本入口(纯图标,放在工具条最右)
+		// 生词本入口(纯图标)
 		const vocabBtn = this.iconBtn(actions, "bookmark", "", "", "打开生词本");
 		vocabBtn.addEventListener("click", () => {
 			void this.plugin.activateVocabView();
 		});
+
+		// 快速设置(纯图标,工具条最右):阅读时最常改的几项,点开即改
+		this.quickBtn = this.iconBtn(actions, "settings", "", "", "快速设置");
+		this.quickBtn.addEventListener("click", () => this.toggleQuick());
 
 		// 搜索栏(默认隐藏)
 		this.searchBarEl = root.createDiv({ cls: "read-lens-al-search" });
@@ -487,9 +498,14 @@ export class ArticleView extends ItemView {
 		const doc = this.contentEl.doc;
 		this.registerDomEvent(doc, "mousedown", (ev) => this.onDocMouseDown(ev));
 		this.registerDomEvent(doc, "keydown", (ev) => {
-			if (ev.key === "Escape") this.closePopover();
+			if (ev.key !== "Escape") return;
+			this.closePopover();
+			this.closeQuick();
 		});
-		this.registerDomEvent(this.scrollEl, "scroll", () => this.followPopover());
+		this.registerDomEvent(this.scrollEl, "scroll", () => {
+			this.followPopover();
+			this.closeQuick();
+		});
 
 		// 选中单词 -> 右键 -> 标为重点词 / 加入生词本
 		this.registerDomEvent(this.leftEl, "contextmenu", (ev) => {
@@ -502,6 +518,7 @@ export class ArticleView extends ItemView {
 		this.resizeObs = new ResizeObserver(() => {
 			this.applyTier();
 			this.relayout();
+			this.closeQuick(); // 浮层是按按钮位置算的固定定位,容器变了就收起
 		});
 		this.resizeObs.observe(this.innerEl);
 
@@ -562,6 +579,7 @@ export class ArticleView extends ItemView {
 		this.invalidateTranslation();
 		this.cancelReveal();
 		this.closePopover();
+		this.closeQuick();
 		this.resizeObs?.disconnect();
 		this.resizeObs = null;
 	}
@@ -737,12 +755,17 @@ export class ArticleView extends ItemView {
 	}
 
 	/** 切换弱高亮开关并重画。 */
-	private async toggleWeakHighlight(btn: HTMLElement): Promise<void> {
+	private async toggleWeakHighlight(): Promise<void> {
 		const next = !this.plugin.settings.articleWeakHighlight;
 		this.plugin.settings.articleWeakHighlight = next;
-		await this.plugin.saveSettings();
-		btn.toggleClass("is-on", next);
+		this.syncToolbarToggles();
 		await this.applyWeakHighlight();
+		await this.plugin.saveSettings();
+	}
+
+	/** 工具条上的开关型按钮:状态以设置为准(设置页 / 快速设置里改了也要跟着变)。 */
+	private syncToolbarToggles(): void {
+		this.weakToggleBtn?.toggleClass("is-on", !!this.plugin.settings.articleWeakHighlight);
 	}
 
 	/** 设置:右栏是否出单词卡片(关闭时单词只在正文高亮,点击弹浮层)。 */
@@ -1202,6 +1225,144 @@ export class ArticleView extends ItemView {
 			if (f.id === DEFAULT_ARTICLE_FONT) continue; // 跟随主题:没有 class
 			this.contentEl.toggleClass(fontClass(f.id), f.id === cur);
 		}
+	}
+
+	// ------------------------------------------------------------------ 快速设置(工具条齿轮)
+
+	/** 点齿轮:开 / 关快速设置浮层。 */
+	private toggleQuick(): void {
+		if (this.quickEl) this.closeQuick();
+		else this.openQuick();
+	}
+
+	/** 打开快速设置浮层(挂在 body 上、固定定位,坐标由 placePopover 算)。 */
+	private openQuick(): void {
+		this.closePopover();
+		this.closeQuick();
+		const panel = this.contentEl.doc.body.createDiv({ cls: "read-lens-quick" });
+		this.quickEl = panel;
+		this.quickBtn.addClass("is-on");
+		this.buildQuick(panel);
+		this.positionQuick();
+	}
+
+	private closeQuick(): void {
+		this.quickEl?.remove();
+		this.quickEl = null;
+		this.quickBtn?.removeClass("is-on");
+	}
+
+	/** 浮层贴着齿轮按钮下方、右对齐到视图边缘(放不下就翻到上方)。 */
+	private positionQuick(): void {
+		const panel = this.quickEl;
+		if (!panel) return;
+		const r = this.quickBtn.getBoundingClientRect();
+		const host = this.contentEl.getBoundingClientRect();
+		const pos = placePopover({
+			anchor: { left: r.left, top: r.top, bottom: r.bottom },
+			width: panel.offsetWidth,
+			height: panel.offsetHeight,
+			host: { left: host.left, top: host.top, right: host.right, bottom: host.bottom },
+		});
+		panel.setCssProps({
+			"--read-lens-quick-left": `${pos.left}px`,
+			"--read-lens-quick-top": `${pos.top}px`,
+		});
+	}
+
+	/**
+	 * 快速设置的内容:文章字体、高亮样式、弱高亮、右侧单词卡片、段落翻译按钮、悬停展开单词卡片。
+	 * 每项改完立刻写设置并应用到所有打开的精读视图(走插件的 refresh*,与设置页同一套)。
+	 */
+	private buildQuick(panel: HTMLElement): void {
+		const st = this.plugin.settings;
+		// 先应用到界面再写盘:效果不等磁盘(实测写盘偶尔要几百毫秒,等它会让开关看起来没反应)
+		const apply = async (effect?: () => Promise<void> | void): Promise<void> => {
+			this.syncToolbarToggles();
+			if (effect) await effect();
+			await this.plugin.saveSettings();
+		};
+
+		panel.createDiv({ cls: "read-lens-quick__title", text: "快速设置" });
+
+		// 下拉:标题 + 说明在上,下拉整行在下(字体名较长,横排放不下)
+		const selectRow = (name: string, desc: string, build: (ctl: HTMLElement) => void): void => {
+			const row = panel.createDiv({ cls: "read-lens-quick__row read-lens-quick__row--stack" });
+			row.createDiv({ cls: "read-lens-quick__name", text: name });
+			row.createDiv({ cls: "read-lens-quick__desc", text: desc });
+			build(row.createDiv({ cls: "read-lens-quick__ctl" }));
+		};
+		// 开关:名称 + 说明在左,开关在右
+		const toggleRow = (
+			name: string,
+			desc: string,
+			value: boolean,
+			onChange: (v: boolean) => void
+		): void => {
+			const row = panel.createDiv({ cls: "read-lens-quick__row" });
+			const info = row.createDiv({ cls: "read-lens-quick__info" });
+			info.createDiv({ cls: "read-lens-quick__name", text: name });
+			info.createDiv({ cls: "read-lens-quick__desc", text: desc });
+			const ctl = row.createDiv({ cls: "read-lens-quick__ctl" });
+			new ToggleComponent(ctl).setValue(value).onChange((v) => onChange(v));
+		};
+
+		selectRow("文章字体", "原文与译文(含标题);讲解卡片保持界面字体", (ctl) => {
+			const dd = new DropdownComponent(ctl);
+			for (const f of ARTICLE_FONTS) dd.addOption(f.id, f.label);
+			dd.setValue(normalizeFontId(st.articleFont)).onChange((v) => {
+				st.articleFont = normalizeFontId(v);
+				void apply(() => this.plugin.refreshArticleFont());
+			});
+		});
+
+		selectRow("高亮样式", "难点句与重点词在正文里的标记方式", (ctl) => {
+			const dd = new DropdownComponent(ctl);
+			dd.addOption("fill", "背景高亮")
+				.addOption("underline", "下划线")
+				.addOption("dashed", "虚线");
+			dd.setValue(st.vocabHighlightStyle ?? "fill").onChange((v) => {
+				st.vocabHighlightStyle = v === "underline" || v === "dashed" ? v : "fill";
+				void apply(() => this.plugin.refreshArticleHighlightStyle());
+			});
+		});
+
+		toggleRow("精读弱高亮", "用本地词典标出较难的词(不耗 AI)", !!st.articleWeakHighlight, (v) => {
+			st.articleWeakHighlight = v;
+			void apply(() => this.plugin.refreshArticleHighlights());
+		});
+
+		toggleRow(
+			"右侧展示单词卡片",
+			"关闭时单词只在正文高亮,点击才弹释义",
+			!!st.articleWordCards,
+			(v) => {
+				st.articleWordCards = v;
+				void apply(() => this.plugin.refreshArticleWordCards());
+			}
+		);
+
+		toggleRow(
+			"段落翻译按钮",
+			"精读模式下每段后面的翻译按钮",
+			st.paragraphTranslation !== false,
+			(v) => {
+				st.paragraphTranslation = v;
+				void apply(() => this.plugin.refreshArticleParagraphTranslation());
+			}
+		);
+
+		toggleRow("悬停展开单词卡片", "鼠标停在高亮的单词上稍等即弹出释义", !!st.wordCardHover, (v) => {
+			st.wordCardHover = v;
+			void apply();
+		});
+
+		const foot = panel.createDiv({ cls: "read-lens-quick__foot" });
+		const all = foot.createEl("button", { cls: "read-lens-quick__all", text: "全部设置…" });
+		all.addEventListener("click", () => {
+			this.closeQuick();
+			this.plugin.openSettings();
+		});
 	}
 
 	// ------------------------------------------------------------------ 阅读模式(原文 | 译文)
@@ -2937,6 +3098,7 @@ export class ArticleView extends ItemView {
 		wide = false
 	): HTMLElement | null {
 		this.closePopover();
+		this.closeQuick();
 		if (!mark.isConnected) return null;
 		const pop = this.contentEl.doc.body.createDiv({
 			cls: wide ? "read-lens-word-pop read-lens-word-pop--card" : "read-lens-word-pop",
@@ -3149,10 +3311,14 @@ export class ArticleView extends ItemView {
 
 	/** 点浮层外面就关掉它(点浮层本身、点当前这个词都不关 —— 后者由点击处理切换)。 */
 	private onDocMouseDown(ev: MouseEvent): void {
-		if (!this.popEl) return;
 		const t = ev.target as Node | null;
-		if (t && (this.popEl.contains(t) || this.popMark?.contains(t))) return;
-		this.closePopover();
+		if (this.popEl && t && !this.popEl.contains(t) && !this.popMark?.contains(t)) {
+			this.closePopover();
+		}
+		// 点齿轮本身不算「外面」:由 click 切换,否则刚点开就被 mousedown 关掉
+		if (this.quickEl && t && !this.quickEl.contains(t) && !this.quickBtn.contains(t)) {
+			this.closeQuick();
+		}
 	}
 
 	// ------------------------------------------------------------------ 摘要卡片

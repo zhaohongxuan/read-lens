@@ -1700,6 +1700,30 @@ export default class ReadLensPlugin extends Plugin {
 		}
 	}
 
+	/** 「高亮样式」变更后:已打开的精读视图只切主题 class,不重画原文。 */
+	async refreshArticleHighlightStyle(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.applyHighlightTheme !== "function") continue;
+			try {
+				view.applyHighlightTheme();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
+	}
+
+	/** 打开本插件的设置页(精读视图「快速设置」里的「全部设置」用)。 */
+	openSettings(): void {
+		// App.setting 不在类型声明里:做特性检测,没有就算了
+		const setting = (
+			this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }
+		).setting;
+		if (!setting) return;
+		setting.open();
+		setting.openTabById(this.manifest.id);
+	}
+
 	/** 「文章字体」变更后:只切已打开精读视图的根容器 class,不重画原文。 */
 	async refreshArticleFont(): Promise<void> {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {

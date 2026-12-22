@@ -253,6 +253,8 @@ export class ReadLensSettingTab extends PluginSettingTab {
 				d.setValue(st.vocabHighlightStyle ?? "fill").onChange(async (v) => {
 					st.vocabHighlightStyle = v === "underline" || v === "dashed" ? v : "fill";
 					await save();
+					// 之前只存设置、没通知已打开的视图(要重开文章才生效);现在与快速设置走同一条路
+					await this.plugin.refreshArticleHighlightStyle();
 				});
 			})
 		);

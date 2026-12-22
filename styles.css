@@ -2814,3 +2814,81 @@ button.read-lens-seg__btn.is-on {
 .read-lens-article[class*="read-lens-article--font-"] .read-lens-article__left :is(h1, h2, h3, h4, h5, h6) {
 	font-family: inherit;
 }
+
+/* ================= 快速设置(工具条齿轮按钮弹出的浮层) =================
+   挂在 body 上、固定定位;坐标由 JS 算好写进 CSS 变量(placePopover)。 */
+.read-lens-quick {
+	position: fixed;
+	left: var(--read-lens-quick-left, 0);
+	top: var(--read-lens-quick-top, 0);
+	z-index: var(--layer-popover, 1000);
+	width: 21em;
+	max-width: calc(100vw - 16px);
+	max-height: calc(100vh - 16px);
+	overflow-y: auto;
+	box-sizing: border-box;
+	padding: 0.6em 0.8em 0.5em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+	box-shadow: var(--shadow-s);
+	font-size: 0.86em;
+	line-height: 1.45;
+	color: var(--text-normal);
+}
+.read-lens-quick__title {
+	font-weight: 600;
+	margin-bottom: 0.3em;
+}
+.read-lens-quick__row {
+	display: flex;
+	align-items: center;
+	gap: 0.8em;
+	padding: 0.4em 0;
+	border-top: 1px solid var(--background-modifier-border);
+}
+/* 下拉行:名称 + 说明在上,下拉整行在下(字体名较长,横排放不下) */
+.read-lens-quick__row--stack {
+	display: block;
+}
+.read-lens-quick__info {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.read-lens-quick__name {
+	color: var(--text-normal);
+}
+.read-lens-quick__desc {
+	color: var(--text-faint);
+	font-size: 0.9em;
+}
+.read-lens-quick__ctl {
+	flex: 0 0 auto;
+	display: flex;
+	justify-content: flex-end;
+}
+.read-lens-quick__row--stack .read-lens-quick__ctl {
+	margin-top: 0.3em;
+}
+.read-lens-quick__row--stack select {
+	width: 100%;
+	max-width: 100%;
+}
+.read-lens-quick__foot {
+	display: flex;
+	justify-content: flex-end;
+	padding-top: 0.45em;
+	border-top: 1px solid var(--background-modifier-border);
+}
+button.read-lens-quick__all {
+	padding: 0.1em 0.2em;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-accent);
+	font-size: 0.95em;
+	cursor: pointer;
+}
+button.read-lens-quick__all:hover {
+	text-decoration: underline;
+}
