@@ -138,7 +138,7 @@ src/
   settings.ts        设置接口 + 设置页
   view-types.ts      视图类型常量(避免视图互相 import 造成循环依赖)
   labels.ts          (纯) 单词卡片的考试标签显示、设置页的标签选项
-  llm.ts             OpenAI 兼容客户端(requestUrl,串行队列,可选 reasoning_effort)
+  llm.ts             OpenAI 兼容客户端(requestUrl、并发上限、可选 reasoning_effort)
   dict.ts            (纯 + 注入 loader) ECDICT 分片查询、lemma 回退、难度等级
   dict-install.ts    (纯) 词典 zip 解压 / 校验 / 落盘
   dict-download.ts   词典下载(requestUrl)、ensure/redownload、Notice 提示
@@ -221,7 +221,7 @@ docs/                screenshots(README 用)、social(分享图)
   工具条「更多」菜单与快速设置里的「右侧展示单词卡片」在阅读模式不出现(没有右栏,开关不起作用)。
 - **宽度档位**由 JS 按 `scrollEl.clientWidth` 打 class(`--tier-cols` 两栏 / `--tier-stack` < 60em 译文落到段后),CSS 只认 class。
 - 译文缓存与精读模式的段落译文**共用** `paragraphTranslations`(key = `paragraphKey(段落文本)`);「翻译全文」走
-  `translate.ts` 的 `runTranslations`(并发沿用 `articleConcurrency`、逐段失败隔离、可取消),写盘串成一条队列。
+  `translate.ts` 的 `runTranslations`(并发 = `llmConcurrency`、逐段失败隔离、可取消),写盘串成一条队列。
 - 模式存视图状态(`getState/setState`),按文章记住。
 - **快速设置**(工具条最右的齿轮):浮层挂在 body 上、固定定位,坐标用 `domtext.placePopover` 算;
   内容是文章字体、高亮样式、弱高亮、右侧单词卡片、段落翻译按钮、悬停展开单词卡片,改完走插件的
@@ -302,6 +302,10 @@ docs/                screenshots(README 用)、social(分享图)
   `anki/sync.ts` 都不 import `obsidian`,
   便于单测。
 - **LLM 一律走 `requestUrl`**(主进程,免 CORS),不要用浏览器 `fetch`。
+- **LLM 请求并发**由 `settings.llmConcurrency` 控制(默认 3):`LLMClient` 用信号量限制同时在跑的请求数
+  (1 = 串行排队,即旧行为;请求失败 / 抛异常时在 `finally` 里归还名额,否则后面的请求会一直排队)。
+  翻译走 N 路;分析沿用 `articleConcurrency`(从此真正生效 —— 原先被串行队列压成 1)。
+  实测本机网关 4 路并发不减速、翻译快 3 倍多;网关扛不住时把并发数调回 1。
 - **图标按钮统一 `display: inline-flex` + `line-height: 1` + 图标框 1em**:
   否则图标与文字按基线排,SVG 会偏高(踩过)。
 - 三个卡片按钮用**不同图标**区分:`+`→`check`(已加生词本)、`graduation-cap`(已掌握)、`x`(删除)。

@@ -1603,7 +1603,7 @@ export class ArticleView extends ItemView {
 							batch.map((job) => ({ text: job.text, list: job.list })),
 							signal
 						),
-					concurrency: this.plugin.settings.articleConcurrency ?? 2,
+					concurrency: this.plugin.settings.llmConcurrency ?? 3,
 				},
 				{
 					onStart: (key) => {

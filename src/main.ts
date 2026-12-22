@@ -170,6 +170,7 @@ export default class ReadLensPlugin extends Plugin {
 				model: this.settings.llmModel,
 				temperature: this.settings.llmTemperature,
 				reasoningEffort: this.settings.llmReasoningEffort,
+				concurrency: this.settings.llmConcurrency,
 			}),
 			// 真实请求器:优先 fetch(对本地服务如 Ollama/magpie 通常放行 CORS),
 			// 超时或失败回退 Obsidian requestUrl。带 30s 超时,避免无限挂起。
@@ -1754,6 +1755,10 @@ export default class ReadLensPlugin extends Plugin {
 		}
 		// 文章字体:旧版本没有这个字段,或被写成了不认识的 id 时回落到默认。
 		this.settings.articleFont = normalizeFontId(this.settings.articleFont);
+		// 请求并发数:旧版本没有这个字段,或被写成了非法值时回落到默认。
+		const conc = Math.floor(Number(this.settings.llmConcurrency));
+		this.settings.llmConcurrency =
+			Number.isFinite(conc) && conc >= 1 && conc <= 8 ? conc : DEFAULT_SETTINGS.llmConcurrency;
 		// 显示的词汇标签:只保留认识的 id(旧版本没有这个字段时用默认全选)
 		const shown: unknown = this.settings.shownLabels;
 		if (!Array.isArray(shown)) {

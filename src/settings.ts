@@ -52,6 +52,8 @@ export interface ReadLensSettings {
 	llmTemperature: number;
 	/** 推理强度:空=不传;none=关闭思维链(快);high/xhigh=更强。 */
 	llmReasoningEffort: string;
+	/** 同时发几个 AI 请求(分析、翻译、摘要共用);1 = 一次一个。 */
+	llmConcurrency: number;
 
 	// --- Canvas 生词本 ---
 	/** vault 根目录下的 canvas 文件名。 */
@@ -123,6 +125,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	llmModel: "auto/deepseek-v4.1-flash",
 	llmTemperature: 0.3,
 	llmReasoningEffort: "none",
+	llmConcurrency: 3,
 
 	canvasPath: "Vocabulary.canvas",
 	vocabViewMode: "cards",
@@ -455,6 +458,19 @@ export class ReadLensSettingTab extends PluginSettingTab {
 				})
 		);
 
+		row(
+			"请求并发数",
+			"同时发几个 AI 请求(分析、翻译、摘要共用)。1 = 一次一个(最稳);实测本机网关 3~4 路不减速,翻译快 2~3 倍。",
+			(s) =>
+				s.addDropdown((d) => {
+					for (const n of [1, 2, 3, 4, 5, 6]) d.addOption(String(n), String(n));
+					d.setValue(String(st.llmConcurrency ?? 3)).onChange(async (v) => {
+						st.llmConcurrency = parseInt(v, 10) || 3;
+						await save();
+					});
+				})
+		);
+
 		row("测试连接", "用当前配置发一个最小请求(8 秒超时)。", (s) =>
 			s.addButton((btn) =>
 				btn.setButtonText("测试").onClick(async () => {
@@ -506,7 +522,7 @@ export class ReadLensSettingTab extends PluginSettingTab {
 			)
 		);
 
-		row("整篇分析并发数", "同时分析几块。网关是共享资源,建议 2~3。", (s) =>
+		row("整篇分析并发数", "同时分析几块(不会超过「请求并发数」)。网关是共享资源,建议 2~3。", (s) =>
 			s.addDropdown((d) => {
 				for (const n of [1, 2, 3, 4]) d.addOption(String(n), String(n));
 				d.setValue(String(st.articleConcurrency ?? 2)).onChange(async (v) => {
