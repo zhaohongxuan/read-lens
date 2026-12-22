@@ -62,7 +62,12 @@ import { inflectedForms } from "../lemma";
 import { sentenceAround, wordPattern } from "../vocab/context";
 import { examLabels } from "../labels";
 import { displayPos, metaChips, shortenContext } from "./word-card";
-import { isTranslatableParagraph, paragraphKey, runTranslations } from "./translate";
+import {
+	isTranslatableBlock,
+	isTranslatableParagraph,
+	paragraphKey,
+	runTranslations,
+} from "./translate";
 import { ARTICLE_FONTS, DEFAULT_ARTICLE_FONT, fontClass, normalizeFontId } from "./fonts";
 import type { BlockKind } from "./translate";
 import {
@@ -156,6 +161,8 @@ interface CellItem {
 	cell: HTMLElement;
 	loading: boolean;
 	error?: string;
+	/** 正文顶部的大标题(文章信息区里):没有独立单元格,译文用括号跟在标题后面 */
+	title?: boolean;
 }
 
 /** 阅读模式:容器宽度 < 这个值(em)时译文落到段后(中英上下对照);否则原文 | 译文两栏。 */
@@ -1408,6 +1415,26 @@ export class ArticleView extends ItemView {
 		const meta = this.leftEl.querySelector(":scope > .read-lens-article__meta");
 		// planCells 要在插入任何元素之前调用(它按 leftEl.children 的原始顺序找顶层块)
 		const plans = new Map(planCells(this.leftEl).map((p) => [p.block, p]));
+		// 正文顶部的大标题(正文里没有同名 H1 时才渲染)也算一个译文条目:没有独立单元格,
+		// 译文用括号跟在标题后面;「翻译全文」会连它一起翻译
+		const titleEl = meta?.querySelector(".read-lens-article__meta-title") as HTMLElement | null;
+		const titleText = titleEl?.textContent ?? "";
+		if (titleEl && isTranslatableBlock("heading", titleText)) {
+			const zh = doc.createElement("span");
+			zh.className = "read-lens-article__meta-title-zh";
+			titleEl.appendChild(zh);
+			const item: CellItem = {
+				key: paragraphKey(titleText),
+				text: titleText,
+				kind: "heading",
+				block: titleEl,
+				cell: zh,
+				loading: false,
+				title: true,
+			};
+			this.cells.push(item);
+			this.renderCell(item);
+		}
 		let prevBottom = meta ? parseFloat(win.getComputedStyle(meta).marginBottom) || 0 : 0;
 		for (const el of Array.from(this.leftEl.children)) {
 			const block = el as HTMLElement;
@@ -1462,6 +1489,13 @@ export class ArticleView extends ItemView {
 		const cell = item.cell;
 		cell.empty();
 		cell.toggleClass("is-empty", !cached && !item.loading);
+		if (item.title) {
+			// 大标题:没有「翻译这一段」按钮,译文用括号紧跟标题;没译过就什么都不显示
+			if (item.loading) cell.setText("(翻译中…)");
+			else if (cached) cell.setText(`(${cached})`);
+			else if (item.error) cell.setText("(翻译失败)");
+			return;
+		}
 		if (item.loading) {
 			cell.createSpan({ cls: "read-lens-bi__hint", text: "翻译中…" });
 			return;

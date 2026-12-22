@@ -2611,6 +2611,17 @@ body.theme-dark .read-lens-article--hl-fill .read-lens-al-hl--phrase {
 .read-lens-article--read .read-lens-article__left > .read-lens-bi__block--span {
 	grid-column: 1 / -1;
 }
+/* 正文顶部大标题的中文译文:括号紧跟标题,只在阅读模式显示;没译过时是空的 */
+.read-lens-article__meta-title-zh {
+	display: none;
+}
+.read-lens-article--read .read-lens-article__meta-title-zh {
+	display: inline;
+	font-size: 0.8em;
+	font-weight: 400;
+	color: var(--text-muted);
+}
+
 /* 纯媒体块:居中;单张图片再高也不超过视口。
    两栏时图片最大宽度 = 正文宽度的 80%(整页宽会把正文挤得很远,用户要求缩小);
    窄屏(单列)不限制宽度。 */
