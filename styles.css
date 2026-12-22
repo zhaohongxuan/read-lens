@@ -2688,35 +2688,57 @@ button.read-lens-bi__btn:hover {
 .read-lens-bi__tr--heading .read-lens-bi__hint { font-size: 0.62em; }
 .read-lens-bi__tr--heading .read-lens-bi__btn { font-size: 0.6em; }
 
-/* 工具条:精读 / 阅读 分段开关 */
-.read-lens-seg {
-	display: inline-flex;
-	gap: 1px;
-	padding: 1px;
-	margin-right: 0.3em;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-s);
-}
-button.read-lens-seg__btn {
+/* 工具条:阅读模式开关「译文对照」—— 开 = 原文 | 译文并排;关 = 原文 + 右侧讲解卡片 */
+button.read-lens-switch {
 	display: inline-flex;
 	align-items: center;
-	padding: 0.22em 0.65em;
+	gap: 0.5em;
+	margin-right: 0.3em;
+	padding: 0.22em 0.3em;
 	border: none;
-	border-radius: calc(var(--radius-s) - 1px);
 	background: transparent;
-	color: var(--text-faint);
+	box-shadow: none;
+	color: var(--text-muted);
 	font-size: 0.85em;
 	line-height: 1.5;
 	cursor: pointer;
-	box-shadow: none;
 }
-button.read-lens-seg__btn:hover {
+button.read-lens-switch:hover {
 	color: var(--text-normal);
 }
-button.read-lens-seg__btn.is-on {
-	background: var(--background-modifier-hover);
+button.read-lens-switch:focus-visible {
+	outline: 1px solid var(--background-modifier-border-focus);
+	outline-offset: 1px;
+	border-radius: var(--radius-s);
+}
+.read-lens-switch__track {
+	position: relative;
+	flex: 0 0 auto;
+	width: 2.1em;
+	height: 1.2em;
+	border-radius: 999px;
+	background: var(--background-modifier-border);
+	transition: background 0.12s ease;
+}
+.read-lens-switch__thumb {
+	position: absolute;
+	top: 0.15em;
+	left: 0.15em;
+	width: 0.9em;
+	height: 0.9em;
+	border-radius: 50%;
+	background: var(--toggle-thumb-color, #fff);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+	transition: transform 0.12s ease;
+}
+.read-lens-switch.is-on .read-lens-switch__track {
+	background: var(--interactive-accent);
+}
+.read-lens-switch.is-on .read-lens-switch__thumb {
+	transform: translateX(0.9em);
+}
+.read-lens-switch.is-on .read-lens-switch__label {
 	color: var(--text-normal);
-	font-weight: 600;
 }
 
 /* 阅读模式没有右栏:讲解一律点正文里的高亮弹卡片 */

@@ -75,7 +75,7 @@ link), shown here in an Anki client's card library.
 
 ### 📑 Reading mode (original | translation side by side)
 
-- Flip between "精读 / 阅读" in the toolbar. In reading mode the **original text sits on the left and its translation on the right**, aligned paragraph by paragraph (headings, paragraphs, quotes and lists are translated; code blocks, tables and images are not)
+- Flip the "译文对照" switch in the toolbar (on = original | translation side by side, off = original + explanation cards on the right). In reading mode the **original text sits on the left and its translation on the right**, aligned paragraph by paragraph (headings, paragraphs, quotes and lists are translated; code blocks, tables and images are not)
 - "翻译全文" fills in everything that is missing (concurrency 2, per-paragraph failure isolation, cancellable); or translate a single paragraph from its cell. Translations are cached per paragraph and shared with the paragraph translation in study mode
 - Reading mode has no right column: hard sentences, phrases and words are only highlighted, and **clicking one pops up its explanation / definition card** right next to it; on **narrow windows** (< 60em) the translation drops below each paragraph
 - The mode is remembered per article

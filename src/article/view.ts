@@ -235,8 +235,8 @@ export class ArticleView extends ItemView {
 	/** 快速设置浮层(挂在 body 上,固定定位;没开时为 null) */
 	private quickEl: HTMLElement | null = null;
 	// 工具条:阅读模式相关
-	private studySegBtn!: HTMLButtonElement;
-	private readSegBtn!: HTMLButtonElement;
+	/** 「译文对照」开关:开 = 阅读模式(原文 | 译文并排);关 = 精读(原文 + 右侧讲解卡片) */
+	private modeSwitch!: HTMLButtonElement;
 	private translateBtn!: HTMLButtonElement;
 
 	// ---- 单词浮层(点击正文里高亮的词才弹出;右栏不出单词卡) ----
@@ -335,20 +335,21 @@ export class ArticleView extends ItemView {
 
 		const actions = header.createDiv({ cls: "read-lens-article__actions" });
 
-		// 阅读模式:精读(原文 + 讲解栏)/ 阅读(原文 | 译文 并排)
-		const seg = actions.createDiv({ cls: "read-lens-seg", attr: { role: "group", "aria-label": "阅读模式" } });
-		this.studySegBtn = seg.createEl("button", {
-			cls: "read-lens-seg__btn",
-			text: "精读",
-			attr: { title: "精读:原文 + 右侧讲解卡片", "aria-pressed": "false" },
+		// 阅读模式开关:开 = 原文 | 译文并排;关 = 原文 + 右侧讲解卡片
+		// 用 button(空格 / 回车原生可触发),不自己监听按键
+		this.modeSwitch = actions.createEl("button", {
+			cls: "read-lens-switch",
+			attr: {
+				role: "switch",
+				"aria-checked": "false",
+				title: "译文对照:开启后原文 | 译文并排;关闭为原文 + 右侧讲解卡片",
+			},
 		});
-		this.readSegBtn = seg.createEl("button", {
-			cls: "read-lens-seg__btn",
-			text: "阅读",
-			attr: { title: "阅读:原文与译文并排", "aria-pressed": "false" },
-		});
-		this.studySegBtn.addEventListener("click", () => this.setReadMode(false));
-		this.readSegBtn.addEventListener("click", () => this.setReadMode(true));
+		this.modeSwitch.createSpan({ cls: "read-lens-switch__label", text: "译文对照" });
+		this.modeSwitch
+			.createSpan({ cls: "read-lens-switch__track" })
+			.createSpan({ cls: "read-lens-switch__thumb" });
+		this.modeSwitch.addEventListener("click", () => this.setReadMode(!this.readMode));
 
 		// 翻译全文:只在阅读模式、还有没译的块时出现;进行中变成「取消翻译」
 		this.translateBtn = this.iconBtn(
@@ -1356,7 +1357,7 @@ export class ArticleView extends ItemView {
 		return !this.readMode;
 	}
 
-	/** 切换精读 / 阅读。模式记在视图状态里,重载后恢复。 */
+	/** 切换精读 / 阅读(「译文对照」开关)。模式记在视图状态里,重载后恢复。 */
 	private setReadMode(on: boolean): void {
 		if (this.readMode === on) return;
 		this.readMode = on;
@@ -1378,10 +1379,8 @@ export class ArticleView extends ItemView {
 		const root = this.contentEl;
 		root.toggleClass("read-lens-article--read", this.readMode);
 		this.applyTier();
-		this.studySegBtn?.toggleClass("is-on", !this.readMode);
-		this.readSegBtn?.toggleClass("is-on", this.readMode);
-		this.studySegBtn?.setAttribute("aria-pressed", String(!this.readMode));
-		this.readSegBtn?.setAttribute("aria-pressed", String(this.readMode));
+		this.modeSwitch?.toggleClass("is-on", this.readMode);
+		this.modeSwitch?.setAttribute("aria-checked", String(this.readMode));
 		this.refreshTranslateUi();
 	}
 
