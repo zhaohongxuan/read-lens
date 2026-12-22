@@ -303,6 +303,12 @@ docs/                screenshots(README 用)、social(分享图)
   1px 内阴影描边要用 `button.read-lens-word__speak.read-lens-iconbtn` 才压得住。
 - **显示哪些词汇标签**由 `settings.shownLabels` 控制(存 `LABEL_OPTIONS` 的 id,默认全选);
   `examLabels(tag, enabled)` 第二个参数不传 = 全选,视图层都要传设置进去。
+- **文章字体**由 `settings.articleFont` 控制(`theme` 跟随主题 / `sans` 无衬线 / `serif` 衬线):
+  视图只切根容器 class(`read-lens-article--font-sans` / `--font-serif`),字体栈写在 `styles.css`,
+  **只用系统自带字体,不打包字体文件**。作用于左栏原文(含阅读模式的译文单元格)与精读模式的段落译文卡片;
+  讲解卡片、摘要、工具条保持界面字体。`theme` 不写 `font-family`,沿用主题给的字体。
+  选了 `sans` / `serif` 时标题也要 `font-family: inherit` —— 主题常给标题单独设字体(`--h1-font` 等),
+  不覆盖的话正文换了、标题还留着主题的字体(实测踩过:主题标题是 Instrument Serif)。
 
 ## Lint(提交社区插件前必须 0 error)
 

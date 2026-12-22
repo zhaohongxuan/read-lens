@@ -2754,3 +2754,25 @@ button.read-lens-seg__btn.is-on {
 	border: 1px solid var(--background-modifier-border);
 	background: var(--background-secondary);
 }
+
+/* ================= 文章字体:跟随主题(默认)/ 无衬线 / 衬线 =================
+   只作用于文章正文:左栏原文(含阅读模式的译文单元格)与精读模式的段落译文卡片;
+   讲解卡片、摘要、工具条保持界面字体。字体栈只用系统自带字体,不打包字体文件。
+   「跟随主题」不写 font-family,沿用主题给的字体。 */
+.read-lens-article {
+	--read-lens-font-sans: var(--font-default, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif);
+	--read-lens-font-serif: ui-serif, "New York", Charter, "Iowan Old Style", "Source Serif 4", Georgia, Cambria, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, serif;
+}
+.read-lens-article--font-sans .read-lens-article__left,
+.read-lens-article--font-sans .read-lens-al-card--para {
+	font-family: var(--read-lens-font-sans);
+}
+.read-lens-article--font-serif .read-lens-article__left,
+.read-lens-article--font-serif .read-lens-al-card--para {
+	font-family: var(--read-lens-font-serif);
+}
+/* 标题也跟随文章字体:主题常给标题单独设字体(--h1-font 等),选了无衬线 / 衬线就不该再混着来 */
+.read-lens-article--font-sans .read-lens-article__left :is(h1, h2, h3, h4, h5, h6),
+.read-lens-article--font-serif .read-lens-article__left :is(h1, h2, h3, h4, h5, h6) {
+	font-family: inherit;
+}

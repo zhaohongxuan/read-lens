@@ -496,6 +496,7 @@ export class ArticleView extends ItemView {
 		});
 
 		this.applyHighlightTheme();
+		this.applyArticleFont();
 
 		this.resizeObs = new ResizeObserver(() => {
 			this.applyTier();
@@ -908,6 +909,7 @@ export class ArticleView extends ItemView {
 		void this.app.workspace.requestSaveLayout();
 		this.updateBreadcrumb(file.basename);
 		this.applyHighlightTheme();
+		this.applyArticleFont();
 		void this.updateLibraryInfo();
 		// 「已添加」状态以生词本为准,重开文章后不会丢
 		this.canvasWords = await this.plugin.getCanvasWords();
@@ -1190,6 +1192,13 @@ export class ArticleView extends ItemView {
 			"read-lens-article--no-para-trans",
 			this.plugin.settings.paragraphTranslation === false
 		);
+	}
+
+	/** 按设置应用文章正文字体(跟随主题 / 无衬线 / 衬线):只切根容器 class,字体栈在 styles.css。 */
+	applyArticleFont(): void {
+		const font = this.plugin.settings.articleFont ?? "theme";
+		this.contentEl.toggleClass("read-lens-article--font-sans", font === "sans");
+		this.contentEl.toggleClass("read-lens-article--font-serif", font === "serif");
 	}
 
 	// ------------------------------------------------------------------ 阅读模式(原文 | 译文)

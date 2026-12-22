@@ -79,6 +79,7 @@ link), shown here in an Anki client's card library.
 - "翻译全文" fills in everything that is missing (concurrency 2, per-paragraph failure isolation, cancellable); or translate a single paragraph from its cell. Translations are cached per paragraph and shared with the paragraph translation in study mode
 - On **wide windows** (≥ 88em) you can also turn on the "讲解栏" column: original | translation | explanations. Narrower windows show explanations in a popover when you click a hard sentence or phrase; on **narrow windows** (< 60em) the translation drops below each paragraph
 - The mode and the column toggle are remembered per article
+- **Article font**: Settings → 阅读 → "文章字体" picks "跟随主题 / 无衬线 / 衬线" (follow theme / sans-serif / serif) for the article text (original and translation); explanation cards keep the interface font
 
 ### 🗂 Reading library (Gallery)
 

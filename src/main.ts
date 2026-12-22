@@ -1699,6 +1699,19 @@ export default class ReadLensPlugin extends Plugin {
 		}
 	}
 
+	/** 「文章字体」变更后:只切已打开精读视图的根容器 class,不重画原文。 */
+	async refreshArticleFont(): Promise<void> {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_ARTICLE)) {
+			const view = leaf.view as ArticleView | null;
+			if (!view || typeof view.applyArticleFont !== "function") continue;
+			try {
+				view.applyArticleFont();
+			} catch {
+				/* 单个视图失败不影响其它视图 */
+			}
+		}
+	}
+
 	// ------------------------------------------------------------------ 设置
 
 	async loadSettings() {
@@ -1713,6 +1726,11 @@ export default class ReadLensPlugin extends Plugin {
 		const accent: Accent = this.settings.accent;
 		if (accent !== "us" && accent !== "uk") {
 			this.settings.accent = DEFAULT_SETTINGS.accent;
+		}
+		// 文章字体:旧版本没有这个字段,或被写成了非法值时回落到默认。
+		const font = this.settings.articleFont;
+		if (font !== "sans" && font !== "serif") {
+			this.settings.articleFont = DEFAULT_SETTINGS.articleFont;
 		}
 		// 显示的词汇标签:只保留认识的 id(旧版本没有这个字段时用默认全选)
 		const shown: unknown = this.settings.shownLabels;

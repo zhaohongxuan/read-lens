@@ -97,6 +97,11 @@ export interface ReadLensSettings {
 	autoDownloadDict: boolean;
 	/** 高亮主题(难点句与重点词共用):fill=整段/整词高亮;underline=实线下划线;dashed=虚线下划线 */
 	vocabHighlightStyle: "fill" | "underline" | "dashed";
+	/**
+	 * 文章正文字体(原文与译文):theme=跟随主题(默认);sans=无衬线;serif=衬线。
+	 * 只作用于文章正文,讲解卡片 / 摘要 / 工具条保持界面字体。
+	 */
+	articleFont: "theme" | "sans" | "serif";
 
 	// --- 发音 ---
 	/** 单词卡片上的发音:off=不显示喇叭;online=真人录音(点击时联网,抓到后本地缓存);system=只用系统语音。 */
@@ -134,6 +139,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	vocabLevel: 4000,
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
+	articleFont: "theme",
 
 	pronunciation: "online",
 	accent: "us",
@@ -254,6 +260,25 @@ export class ReadLensSettingTab extends PluginSettingTab {
 			"显示的词汇标签",
 			"单词卡片上显示哪些标签(可多选);全部关闭则不显示标签。",
 			(s) => this.buildLabelsMultiSelect(s)
+		);
+
+		// ------------------------------------------------ 阅读
+		heading("阅读");
+		row(
+			"文章字体",
+			"精读 / 阅读视图里文章正文(原文与译文)的字体;讲解卡片、摘要与工具条保持界面字体。" +
+				"跟随主题:用 Obsidian 主题设置的字体(默认);无衬线 / 衬线:用系统自带的对应字体(不打包字体文件)。",
+			(s) =>
+				s.addDropdown((d) => {
+					d.addOption("theme", "跟随主题");
+					d.addOption("sans", "无衬线");
+					d.addOption("serif", "衬线");
+					d.setValue(st.articleFont ?? "theme").onChange(async (v) => {
+						st.articleFont = v === "sans" || v === "serif" ? v : "theme";
+						await save();
+						await this.plugin.refreshArticleFont();
+					});
+				})
 		);
 
 		// ------------------------------------------------ 发音
