@@ -837,8 +837,11 @@ export default class ReadLensPlugin extends Plugin {
 			},
 			{
 				onChunkStart: cb.onChunkStart,
-				onChunkDone: (i, r) => {
-					void this.enrichVocab(r).then(() => cb.onChunkDone?.(i, r));
+				// 先补词典(音标 / 释义 / 标签)再通知视图层;analyzeChunks 会等这个回调结束,
+				// 所以视图的「完成」状态一定在最后一块渲染之后
+				onChunkDone: async (i, r) => {
+					await this.enrichVocab(r);
+					cb.onChunkDone?.(i, r);
 				},
 				onChunkError: cb.onChunkError,
 			},

@@ -47,7 +47,12 @@ export interface RunnerDeps {
 
 export interface RunnerCallbacks {
 	onChunkStart?: (index: number, total: number) => void;
-	onChunkDone?: (index: number, result: ChunkResult) => void;
+	/**
+	 * 每块完成立刻回调。**可以是异步的** —— analyzeChunks 会等它结束才返回,
+	 * 所以回调里的收尾(补词典、渲染、写盘)不会晚于整体结束。
+	 * 回调抛错 / reject 会让 analyzeChunks 整体 reject。
+	 */
+	onChunkDone?: (index: number, result: ChunkResult) => void | Promise<void>;
 	onChunkError?: (index: number, message: string) => void;
 }
 
@@ -131,7 +136,9 @@ export async function analyzeChunks(
 			const r = await analyzeChunk(chunks[i], deps);
 			results[i] = r;
 			if (r.error) cb.onChunkError?.(i, r.error);
-			else cb.onChunkDone?.(i, r);
+			// 等回调结束再取下一块:回调里可能还有异步收尾(例如查词典补音标)。
+			// 不等的话 analyzeChunks 返回后这些回调才到,视图的「完成」状态会被它们盖掉(踩过)。
+			else await cb.onChunkDone?.(i, r);
 		}
 	};
 
