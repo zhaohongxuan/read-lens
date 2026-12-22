@@ -13,6 +13,7 @@ import {
 } from "obsidian";
 import type ReadLensPlugin from "./main";
 import { ALL_LABEL_IDS, LABEL_OPTIONS } from "./labels";
+import { ARTICLE_FONTS, DEFAULT_ARTICLE_FONT, normalizeFontId } from "./article/fonts";
 
 /** 整篇分析每块送多少词给 LLM(实测约 3~6 秒/块)。 */
 export const ARTICLE_CHUNK_WORDS = 900;
@@ -98,10 +99,10 @@ export interface ReadLensSettings {
 	/** 高亮主题(难点句与重点词共用):fill=整段/整词高亮;underline=实线下划线;dashed=虚线下划线 */
 	vocabHighlightStyle: "fill" | "underline" | "dashed";
 	/**
-	 * 文章正文字体(原文与译文):theme=跟随主题(默认);sans=无衬线;serif=衬线。
-	 * 只作用于文章正文,讲解卡片 / 摘要 / 工具条保持界面字体。
+	 * 文章正文字体(原文与译文,含标题):预设 id,见 `article/fonts.ts` 的 ARTICLE_FONTS;
+	 * 默认 `theme`(跟随主题)。只作用于文章正文,讲解卡片 / 摘要 / 工具条保持界面字体。
 	 */
-	articleFont: "theme" | "sans" | "serif";
+	articleFont: string;
 
 	// --- 发音 ---
 	/** 单词卡片上的发音:off=不显示喇叭;online=真人录音(点击时联网,抓到后本地缓存);system=只用系统语音。 */
@@ -139,7 +140,7 @@ export const DEFAULT_SETTINGS: ReadLensSettings = {
 	vocabLevel: 4000,
 	autoDownloadDict: true,
 	vocabHighlightStyle: "fill",
-	articleFont: "theme",
+	articleFont: DEFAULT_ARTICLE_FONT,
 
 	pronunciation: "online",
 	accent: "us",
@@ -266,15 +267,13 @@ export class ReadLensSettingTab extends PluginSettingTab {
 		heading("阅读");
 		row(
 			"文章字体",
-			"精读 / 阅读视图里文章正文(原文与译文)的字体;讲解卡片、摘要与工具条保持界面字体。" +
-				"跟随主题:用 Obsidian 主题设置的字体(默认);无衬线 / 衬线:用系统自带的对应字体(不打包字体文件)。",
+			"精读 / 阅读视图里文章正文(原文与译文,含标题)的字体;讲解卡片、摘要与工具条保持界面字体。" +
+				"「跟随主题」用 Obsidian 主题设置的字体(默认);其余都是系统自带字体(不打包字体文件),没装的会自动回退到系统默认。",
 			(s) =>
 				s.addDropdown((d) => {
-					d.addOption("theme", "跟随主题");
-					d.addOption("sans", "无衬线");
-					d.addOption("serif", "衬线");
-					d.setValue(st.articleFont ?? "theme").onChange(async (v) => {
-						st.articleFont = v === "sans" || v === "serif" ? v : "theme";
+					for (const f of ARTICLE_FONTS) d.addOption(f.id, f.label);
+					d.setValue(normalizeFontId(st.articleFont)).onChange(async (v) => {
+						st.articleFont = normalizeFontId(v);
 						await save();
 						await this.plugin.refreshArticleFont();
 					});

@@ -61,6 +61,7 @@ import { sentenceAround, wordPattern } from "../vocab/context";
 import { examLabels } from "../labels";
 import { displayPos, metaChips, shortenContext } from "./word-card";
 import { isTranslatableParagraph, paragraphKey, runTranslations } from "./translate";
+import { ARTICLE_FONTS, DEFAULT_ARTICLE_FONT, fontClass, normalizeFontId } from "./fonts";
 import type { BlockKind } from "./translate";
 import {
 	BLOCK_TAGS,
@@ -1194,11 +1195,13 @@ export class ArticleView extends ItemView {
 		);
 	}
 
-	/** 按设置应用文章正文字体(跟随主题 / 无衬线 / 衬线):只切根容器 class,字体栈在 styles.css。 */
+	/** 按设置应用文章正文字体:只切根容器 class,字体栈在 styles.css。 */
 	applyArticleFont(): void {
-		const font = this.plugin.settings.articleFont ?? "theme";
-		this.contentEl.toggleClass("read-lens-article--font-sans", font === "sans");
-		this.contentEl.toggleClass("read-lens-article--font-serif", font === "serif");
+		const cur = normalizeFontId(this.plugin.settings.articleFont);
+		for (const f of ARTICLE_FONTS) {
+			if (f.id === DEFAULT_ARTICLE_FONT) continue; // 跟随主题:没有 class
+			this.contentEl.toggleClass(fontClass(f.id), f.id === cur);
+		}
 	}
 
 	// ------------------------------------------------------------------ 阅读模式(原文 | 译文)

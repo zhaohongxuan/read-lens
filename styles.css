@@ -2755,24 +2755,62 @@ button.read-lens-seg__btn.is-on {
 	background: var(--background-secondary);
 }
 
-/* ================= 文章字体:跟随主题(默认)/ 无衬线 / 衬线 =================
+/* ================= 文章字体:跟随主题(默认)或某个系统自带字体 =================
    只作用于文章正文:左栏原文(含阅读模式的译文单元格)与精读模式的段落译文卡片;
-   讲解卡片、摘要、工具条保持界面字体。字体栈只用系统自带字体,不打包字体文件。
-   「跟随主题」不写 font-family,沿用主题给的字体。 */
-.read-lens-article {
-	--read-lens-font-sans: var(--font-default, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif);
-	--read-lens-font-serif: ui-serif, "New York", Charter, "Iowan Old Style", "Source Serif 4", Georgia, Cambria, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, serif;
+   讲解卡片、摘要、工具条保持界面字体。全部是系统自带字体,不打包字体文件;
+   没装的字体由字体栈里后面的名字自动顶上。
+   「跟随主题」没有规则,沿用主题给的字体。
+   每个预设一条规则,id 与 src/article/fonts.ts 里的 id 一一对应(单测会核对)。 */
+.read-lens-article--font-sf .read-lens-article__left,
+.read-lens-article--font-sf .read-lens-al-card--para {
+	font-family: system-ui, BlinkMacSystemFont, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
-.read-lens-article--font-sans .read-lens-article__left,
-.read-lens-article--font-sans .read-lens-al-card--para {
-	font-family: var(--read-lens-font-sans);
+.read-lens-article--font-helvetica .read-lens-article__left,
+.read-lens-article--font-helvetica .read-lens-al-card--para {
+	font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
-.read-lens-article--font-serif .read-lens-article__left,
-.read-lens-article--font-serif .read-lens-al-card--para {
-	font-family: var(--read-lens-font-serif);
+.read-lens-article--font-avenir .read-lens-article__left,
+.read-lens-article--font-avenir .read-lens-al-card--para {
+	font-family: "Avenir Next", Avenir, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
-/* 标题也跟随文章字体:主题常给标题单独设字体(--h1-font 等),选了无衬线 / 衬线就不该再混着来 */
-.read-lens-article--font-sans .read-lens-article__left :is(h1, h2, h3, h4, h5, h6),
-.read-lens-article--font-serif .read-lens-article__left :is(h1, h2, h3, h4, h5, h6) {
+.read-lens-article--font-georgia .read-lens-article__left,
+.read-lens-article--font-georgia .read-lens-al-card--para {
+	font-family: Georgia, "Songti SC", SimSun, "Noto Serif CJK SC", serif;
+}
+.read-lens-article--font-charter .read-lens-article__left,
+.read-lens-article--font-charter .read-lens-al-card--para {
+	font-family: Charter, "Bitstream Charter", Cambria, "Songti SC", SimSun, serif;
+}
+.read-lens-article--font-palatino .read-lens-article__left,
+.read-lens-article--font-palatino .read-lens-al-card--para {
+	font-family: Palatino, "Palatino Linotype", "Book Antiqua", "Songti SC", SimSun, serif;
+}
+.read-lens-article--font-times .read-lens-article__left,
+.read-lens-article--font-times .read-lens-al-card--para {
+	font-family: "Times New Roman", Times, "Songti SC", SimSun, serif;
+}
+.read-lens-article--font-pingfang .read-lens-article__left,
+.read-lens-article--font-pingfang .read-lens-al-card--para {
+	font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+.read-lens-article--font-songti .read-lens-article__left,
+.read-lens-article--font-songti .read-lens-al-card--para {
+	font-family: "Songti SC", STSong, SimSun, "Noto Serif CJK SC", serif;
+}
+.read-lens-article--font-kaiti .read-lens-article__left,
+.read-lens-article--font-kaiti .read-lens-al-card--para {
+	font-family: "Kaiti SC", STKaiti, KaiTi, "AR PL UKai CN", serif;
+}
+.read-lens-article--font-heiti .read-lens-article__left,
+.read-lens-article--font-heiti .read-lens-al-card--para {
+	font-family: "Heiti SC", STHeiti, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+.read-lens-article--font-yuanti .read-lens-article__left,
+.read-lens-article--font-yuanti .read-lens-al-card--para {
+	font-family: "Yuanti SC", STYuanti, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+/* 选了具名字体时标题也跟随:主题常给标题单独设字体(--h1-font 等),
+   不覆盖的话正文换了、标题还留着主题的字体(实测踩过:主题标题是 Instrument Serif)。 */
+.read-lens-article[class*="read-lens-article--font-"] .read-lens-article__left :is(h1, h2, h3, h4, h5, h6) {
 	font-family: inherit;
 }

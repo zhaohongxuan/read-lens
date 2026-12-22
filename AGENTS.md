@@ -169,6 +169,7 @@ docs/                screenshots(README 用)、social(分享图)
 | `domtext.ts` | DOM 文本索引、包裹计划、卡片排布、连线、单词浮层定位、块文本、译文单元格计划 | `article-domtext.test.mjs` |
 | `runner.ts` | 分块并发编排(失败隔离、取消、进度) | `article-runner.test.mjs` |
 | `translate.ts` | (纯) 段落翻译:缓存 key、可翻译块判定、prompt、输出清洗、批量编排 | `translate.test.mjs` |
+| `fonts.ts` | (纯) 文章字体预设的 id 与显示名(字体栈在 styles.css) | `article-fonts.test.mjs` |
 | `view.ts` | 双栏 `ItemView`:渲染、高亮、卡片、连线、单词浮层、搜索、主题 | `article-dom-integration.test.mjs` |
 
 要点:
@@ -303,12 +304,15 @@ docs/                screenshots(README 用)、social(分享图)
   1px 内阴影描边要用 `button.read-lens-word__speak.read-lens-iconbtn` 才压得住。
 - **显示哪些词汇标签**由 `settings.shownLabels` 控制(存 `LABEL_OPTIONS` 的 id,默认全选);
   `examLabels(tag, enabled)` 第二个参数不传 = 全选,视图层都要传设置进去。
-- **文章字体**由 `settings.articleFont` 控制(`theme` 跟随主题 / `sans` 无衬线 / `serif` 衬线):
-  视图只切根容器 class(`read-lens-article--font-sans` / `--font-serif`),字体栈写在 `styles.css`,
-  **只用系统自带字体,不打包字体文件**。作用于左栏原文(含阅读模式的译文单元格)与精读模式的段落译文卡片;
-  讲解卡片、摘要、工具条保持界面字体。`theme` 不写 `font-family`,沿用主题给的字体。
-  选了 `sans` / `serif` 时标题也要 `font-family: inherit` —— 主题常给标题单独设字体(`--h1-font` 等),
+- **文章字体**由 `settings.articleFont` 控制,值是 `article/fonts.ts` 里 `ARTICLE_FONTS` 的 id
+  (`theme` 跟随主题 + 12 个系统自带字体,下拉按字体名显示)。**id 与显示名只在 `fonts.ts`,字体栈只在 `styles.css`**
+  (每个 id 一条 `.read-lens-article--font-<id>` 规则),`test/article-fonts.test.mjs` 核对两边一致;
+  视图只切根容器 class,不写行内样式。**只用系统自带字体,不打包字体文件**。作用于左栏原文(含阅读模式的译文单元格)
+  与精读模式的段落译文卡片;讲解卡片、摘要、工具条保持界面字体。`theme` 没有规则,沿用主题给的字体。
+  选了具名字体时标题也要 `font-family: inherit` —— 主题常给标题单独设字体(`--h1-font` 等),
   不覆盖的话正文换了、标题还留着主题的字体(实测踩过:主题标题是 Instrument Serif)。
+  选字体前先确认它在渲染进程里真的能解析:macOS 的 `New York` / `ui-serif` / `-apple-system` 在 Chrome 里**取不到**
+  (会静默落到默认字体),`system-ui` 与 `BlinkMacSystemFont` 才是 San Francisco(实测)。
 
 ## Lint(提交社区插件前必须 0 error)
 

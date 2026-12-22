@@ -92,6 +92,7 @@ import {
 	type SentenceAnalysis,
 	type SentenceContext,
 } from "./article/prompt";
+import { normalizeFontId } from "./article/fonts";
 import {
 	buildTranslateSystemPrompt,
 	buildTranslateUserPrompt,
@@ -1727,11 +1728,8 @@ export default class ReadLensPlugin extends Plugin {
 		if (accent !== "us" && accent !== "uk") {
 			this.settings.accent = DEFAULT_SETTINGS.accent;
 		}
-		// 文章字体:旧版本没有这个字段,或被写成了非法值时回落到默认。
-		const font = this.settings.articleFont;
-		if (font !== "sans" && font !== "serif") {
-			this.settings.articleFont = DEFAULT_SETTINGS.articleFont;
-		}
+		// 文章字体:旧版本没有这个字段,或被写成了不认识的 id 时回落到默认。
+		this.settings.articleFont = normalizeFontId(this.settings.articleFont);
 		// 显示的词汇标签:只保留认识的 id(旧版本没有这个字段时用默认全选)
 		const shown: unknown = this.settings.shownLabels;
 		if (!Array.isArray(shown)) {
