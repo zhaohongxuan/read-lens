@@ -1,13 +1,33 @@
-# ReadLens
+<h1 align="center">ReadLens</h1>
 
-[English](README.md) ｜ [简体中文](README.zh-CN.md)
+<p align="center">
+  <b>Read English inside Obsidian.</b><br>
+  A two-column reading view, a card-based reading library (Gallery),<br>
+  and a Canvas vocabulary notebook.
+</p>
 
-Read English inside Obsidian with a **two-column reading view**, a **card-based reading library (Gallery)**,
-and a **Canvas vocabulary notebook**.
+<p align="center">
+  <a href="README.zh-CN.md">简体中文</a> &nbsp;·&nbsp; <a href="#why-readlens">Why ReadLens</a> &nbsp;·&nbsp;
+  <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
+  <a href="#installation">Installation</a> &nbsp;·&nbsp;
+  <a href="#configuration">Configuration</a>
+</p>
 
-[![CI](https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/zhaohongxuan/read-lens?label=release)](https://github.com/zhaohongxuan/read-lens/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zhaohongxuan/read-lens/ci.yml?style=flat-square&label=CI&labelColor=27272A&color=7C3AED" alt="CI"></a>
+  <a href="https://github.com/zhaohongxuan/read-lens/releases"><img src="https://img.shields.io/github/v/release/zhaohongxuan/read-lens?style=flat-square&label=release&labelColor=27272A&color=7C3AED" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/zhaohongxuan/read-lens?style=flat-square&label=license&labelColor=27272A&color=7C3AED" alt="License: MIT"></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/overview.webp" alt="ReadLens two-column reading view: original text on the left, explanation and vocabulary cards on the right" width="100%">
+</p>
+
+<p align="center">
+  ReadLens helps English learners read deeply. Analyse a whole article and get an LLM explanation of each hard sentence,
+  while key words are looked up in an offline ECDICT dictionary. Chinese never intrudes on the original text — explanations
+  live in cards on the right, connected by curves, and vocabulary becomes an Obsidian Canvas, one card per word.
+</p>
 
 > License: [MIT](LICENSE). Free to use, modify and distribute, including commercial use.
 
@@ -26,9 +46,7 @@ column is there only when you want it. Built after a session with MarginNote.
 ### Two-column reading view
 
 Original text and highlights on the left, explanations and vocabulary cards on the right, connected
-by curves; a summary card sits at the top.
-
-![Two-column reading view](docs/screenshots/overview.webp)
+by curves; a summary card sits at the top. This is the hero image at the top of this page.
 
 ### Reading library (Gallery)
 

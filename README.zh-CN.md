@@ -1,22 +1,32 @@
-# ReadLens
+<h1 align="center">ReadLens</h1>
 
-**简体中文** ｜ [English](README.md)
+<p align="center">
+  <b>在 Obsidian 里读英文的插件</b><br>
+  整篇精读（双栏） · 阅读库（Gallery） · 生词本（Canvas）
+</p>
 
-Read English inside Obsidian with a **two-column reading view**, a **card-based reading library (Gallery)**,
-and a **Canvas vocabulary notebook**.
+<p align="center">
+  <a href="README.md">English</a> &nbsp;·&nbsp; <a href="#为什么选择-readlens">为什么选择 ReadLens</a> &nbsp;·&nbsp;
+  <a href="#截图">截图</a> &nbsp;·&nbsp;
+  <a href="#安装">安装</a> &nbsp;·&nbsp;
+  <a href="#配置">配置</a>
+</p>
 
-ReadLens is a reading assistant for English learners. Analyse a whole article and get an LLM explanation of
-each hard sentence — what makes it hard and what it means in context — while key words are looked up in an
-offline ECDICT dictionary (phonetic, POS, Chinese translation). Chinese explanations never intrude on the
-original text — they live in cards on the right, connected to the text by curves. The analysis renders a
-MarginNote-style two-column view, and vocabulary is stored as an Obsidian Canvas (one card per word). The
-offline dictionary (about 17 MB, 770k entries) is downloaded automatically on first launch.
+<p align="center">
+  <a href="https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zhaohongxuan/read-lens/ci.yml?style=flat-square&label=CI&labelColor=27272A&color=7C3AED" alt="CI"></a>
+  <a href="https://github.com/zhaohongxuan/read-lens/releases"><img src="https://img.shields.io/github/v/release/zhaohongxuan/read-lens?style=flat-square&label=release&labelColor=27272A&color=7C3AED" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/zhaohongxuan/read-lens?style=flat-square&label=license&labelColor=27272A&color=7C3AED" alt="License: MIT"></a>
+</p>
 
-在 Obsidian 里读英文的插件：**整篇精读（双栏）+ 阅读库（Gallery）+ 生词本（Canvas）**。
+<p align="center">
+  <img src="docs/screenshots/overview.webp" alt="ReadLens 整篇精读双栏视图：左侧原文与高亮，右侧难点讲解与单词卡片" width="100%">
+</p>
 
-[![CI](https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/zhaohongxuan/read-lens/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/zhaohongxuan/read-lens?label=release)](https://github.com/zhaohongxuan/read-lens/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+<p align="center">
+  ReadLens helps English learners read deeply. Analyse a whole article and get an LLM explanation of each hard sentence,
+  while key words are looked up in an offline ECDICT dictionary. Chinese never intrudes on the original text — explanations
+  live in cards on the right, connected by curves, and vocabulary becomes an Obsidian Canvas, one card per word.
+</p>
 
 > 许可:[MIT](LICENSE)。
 
@@ -26,9 +36,7 @@ offline dictionary (about 17 MB, 770k entries) is downloaded automatically on fi
 
 ### 整篇精读（双栏）
 
-左侧原文与高亮、右侧难点讲解与单词卡片，曲线连接；最上方是全文摘要。
-
-![整篇精读](docs/screenshots/overview.webp)
+左侧原文与高亮、右侧难点讲解与单词卡片，曲线连接；最上方是全文摘要。就是本页开头的首图。
 
 ### 阅读库（Gallery）
 
