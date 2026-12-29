@@ -85,6 +85,8 @@ export function blockText(el: Element): string {
 				const c = child as Element;
 				// 行尾的翻译按钮不是原文
 				if (c.classList.contains("read-lens-para-tr__btn")) continue;
+				// 单栏里紧挨在段落下方的译文块同理不是原文
+				if (c.classList.contains("read-lens-para-tr")) continue;
 				if (BLOCK_TAGS.has(c.tagName)) {
 					flush();
 					walk(c);
@@ -145,6 +147,29 @@ export function planCells(left: HTMLElement): CellPlan[] {
 		});
 	}
 	return out;
+}
+
+/** 译文对照的布局:单栏 = 译文紧跟在每段下方;双栏 = 原文 | 译文并排。 */
+export type ReadLayout = "single" | "double";
+
+/**
+ * 译文对照的宽度档位:双栏要容器够宽(≥ minEm)才排得下,否则回落单栏。
+ * 单栏布局不看宽度 —— 它就是默认那一种。
+ */
+export function readTier(layout: ReadLayout, widthEm: number, minEm: number): "cols" | "stack" {
+	return layout === "double" && widthEm >= minEm ? "cols" : "stack";
+}
+
+/**
+ * 一段现在要不要显示译文。
+ * 双栏:译文常驻右栏;单栏:看「展示译文」开关,单独点开 / 收起的段落(`override`)优先。
+ */
+export function showsTranslation(
+	layout: ReadLayout,
+	showTr: boolean,
+	override?: boolean
+): boolean {
+	return layout === "double" ? true : (override ?? showTr);
 }
 
 /** 把区间向内收缩到非空白字符,避免把首尾空白也包进高亮。 */

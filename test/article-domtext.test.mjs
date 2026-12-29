@@ -364,3 +364,25 @@ test("placePopover honours custom gap and margin", () => {
 	});
 	assert.deepEqual(pos, { left: 100, top: 240 });
 });
+
+// ---------------------------------------------------------------- 译文布局:单栏 / 双栏
+
+test("readTier: 单栏布局不看宽度,永远是单栏", () => {
+	assert.equal(D.readTier("single", 120, 60), "stack");
+	assert.equal(D.readTier("single", 30, 60), "stack");
+});
+
+test("readTier: 双栏布局要容器够宽才排得下,否则回落单栏", () => {
+	assert.equal(D.readTier("double", 60, 60), "cols");
+	assert.equal(D.readTier("double", 120, 60), "cols");
+	assert.equal(D.readTier("double", 59.9, 60), "stack");
+});
+
+test("showsTranslation: 双栏常驻;单栏看「展示译文」,单独点开 / 收起的段落优先", () => {
+	assert.equal(D.showsTranslation("double", false), true);
+	assert.equal(D.showsTranslation("double", false, false), true);
+	assert.equal(D.showsTranslation("single", false), false);
+	assert.equal(D.showsTranslation("single", true), true);
+	assert.equal(D.showsTranslation("single", false, true), true);
+	assert.equal(D.showsTranslation("single", true, false), false);
+});

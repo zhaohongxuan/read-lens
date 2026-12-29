@@ -40,6 +40,8 @@ function buildIndexFromDom(leftEl) {
 	let n;
 	while ((n = walker.nextNode())) {
 		const t = n;
+		// 单栏里紧挨在段落下方的译文块不是原文(与视图层 buildIndex 一致)
+		if (t.parentElement?.closest(".read-lens-para-tr")) continue;
 		// 阅读模式的译文单元格不是原文(与视图层 buildIndex 一致)
 		if (t.parentElement?.closest(".read-lens-bi__tr")) continue;
 		let block = t.parentElement;
@@ -535,6 +537,32 @@ test("blockText: 行尾的翻译按钮不算原文", () => {
 	assert.equal(
 		D.blockText(p),
 		"You may notice that people who make consistent progress often share one particular quality."
+	);
+	host.remove();
+});
+
+test("单栏:段落下方的译文块不算原文(文本索引与 blockText 都跳过)", () => {
+	const host = cellHost();
+	const before = buildIndexFromDom(host).plain;
+	const p = host.querySelector("p");
+	const tr = document.createElement("div");
+	tr.className = "read-lens-para-tr";
+	tr.textContent = "你可能会注意到,那些持续进步的人往往共有的一个特质。";
+	// 紧挨着段落插在它下面
+	p.after(tr);
+	assert.equal(p.nextElementSibling, tr);
+	// 译文不挤进文本索引:锚点偏移不会失效
+	assert.equal(buildIndexFromDom(host).plain, before);
+	// 引用里的段落同理:blockText 不把译文算进这一块的原文
+	const quote = host.querySelector("blockquote");
+	const inner = quote.querySelector("p");
+	const quoteTr = document.createElement("div");
+	quoteTr.className = "read-lens-para-tr";
+	quoteTr.textContent = "理解有它自己的节奏。";
+	inner.after(quoteTr);
+	assert.equal(
+		D.blockText(quote),
+		"Understanding arrives on its own schedule.\nThe most you can do is show up."
 	);
 	host.remove();
 });

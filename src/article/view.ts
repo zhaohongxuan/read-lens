@@ -81,9 +81,12 @@ import {
 	layoutCardsMixed,
 	placePopover,
 	planCells,
+	readTier,
 	revealScrollTop,
+	showsTranslation,
 	type TextIndex,
 	type Box,
+	type ReadLayout,
 } from "./domtext";
 
 import { VIEW_TYPE_ARTICLE, VIEW_TYPE_LIBRARY } from "../view-types";
@@ -127,7 +130,7 @@ interface Anchor {
 }
 
 /**
- * 段落翻译条目:正文段落 + 行尾的翻译按钮 + 右栏译文卡片 + 连线。
+ * 段落翻译条目:正文段落 + 行尾的翻译按钮 + 紧挨在段落下方的译文块(单栏用)。
  * 单独成列表(不进 anchors):段落不是高亮,不能被解包 / 重定位 / 搜索。
  */
 interface ParaItem {
@@ -136,15 +139,17 @@ interface ParaItem {
 	text: string;
 	/** 段落元素 */
 	para: HTMLElement;
-	/** 行尾的翻译按钮(连线的起点) */
+	/** 行尾的翻译按钮 */
 	btn: HTMLElement;
 	open: boolean;
 	/** 正在请求译文 */
 	loading: boolean;
+	/** 翻译失败的原因(给「重试」,不再自动重试) */
+	error?: string;
+	/** 单栏:单独点开 / 收起的这一段(没有记录 = 跟随「展示译文」) */
+	override?: boolean;
+	/** 紧挨在段落下方的译文块(收起时移除) */
 	card: HTMLElement | null;
-	path: SVGPathElement | null;
-	geom: { right: number; centerY: number; top: number } | null;
-	kind: "para";
 }
 
 /**
@@ -221,29 +226,29 @@ export class ArticleView extends ItemView {
 	private boundMarks = new WeakSet<HTMLElement>();
 	/** 段落翻译条目(每个可翻译段落一个;点开才出右栏卡片) */
 	private paraItems: ParaItem[] = [];
-	/** 阅读模式:原文 | 译文 并排(关 = 精读) */
-	private readMode = false;
-	/** 容器宽度档位(阅读模式用):cols = 两栏;stack = 译文落到段后 */
+	/** 译文的排法:单栏(译文在段落后,默认)| 双栏(原文 | 译文并排);记在视图状态里 */
+	private layout: ReadLayout = "single";
+	/** 单栏:每段下方展示译文 */
+	private showTr = false;
+	/** 右栏展示讲解卡片(摘要 + 难点句 / 词组卡片与连线) */
+	private showCards = false;
+	/** 容器宽度档位(双栏用):cols = 两栏;stack = 窄窗口回落单栏 */
 	private tier: "cols" | "stack" = "cols";
-	/** 阅读模式的译文单元格(每个可翻译的顶层块一个) */
+	/** 双栏的译文单元格(每个可翻译的顶层块一个) */
 	private cells: CellItem[] = [];
-	/** 「翻译全文」进行中 */
+	/** 批量翻译进行中 */
 	private translating = false;
 	private trAbort: AbortController | null = null;
 	/** 翻译轮次:换文章 / 取消 / 关闭视图都会 +1,旧回调不再动界面 */
 	private trRun = 0;
 	/** 译文写盘串成一条队列:并发完成时也保证后写的不会被先写的盖掉 */
 	private saveQueue: Promise<void> = Promise.resolve();
-	/** 状态栏文案(不含译文进度);阅读模式下再拼上译文进度 */
+	/** 状态栏文案(不含译文进度) */
 	private statusBase = "";
 	// 工具条:快速设置(齿轮)
 	private quickBtn!: HTMLButtonElement;
 	/** 快速设置浮层(挂在 body 上,固定定位;没开时为 null) */
 	private quickEl: HTMLElement | null = null;
-	// 工具条:阅读模式相关
-	/** 「译文对照」开关:开 = 阅读模式(原文 | 译文并排);关 = 精读(原文 + 右侧讲解卡片) */
-	private modeSwitch!: HTMLButtonElement;
-	private translateBtn!: HTMLButtonElement;
 
 	// ---- 单词浮层(点击正文里高亮的词才弹出;右栏不出单词卡) ----
 	private popEl: HTMLElement | null = null;
@@ -341,36 +346,6 @@ export class ArticleView extends ItemView {
 
 		const actions = header.createDiv({ cls: "read-lens-article__actions" });
 
-		// 阅读模式开关:开 = 原文 | 译文并排;关 = 原文 + 右侧讲解卡片
-		// 用 button(空格 / 回车原生可触发),不自己监听按键
-		this.modeSwitch = actions.createEl("button", {
-			cls: "read-lens-switch",
-			attr: {
-				role: "switch",
-				"aria-checked": "false",
-				title: "译文对照:开启后原文 | 译文并排;关闭为原文 + 右侧讲解卡片",
-			},
-		});
-		this.modeSwitch.createSpan({ cls: "read-lens-switch__label", text: "译文对照" });
-		this.modeSwitch
-			.createSpan({ cls: "read-lens-switch__track" })
-			.createSpan({ cls: "read-lens-switch__thumb" });
-		this.modeSwitch.addEventListener("click", () => this.setReadMode(!this.readMode));
-
-		// 翻译全文:只在阅读模式、还有没译的块时出现;进行中变成「取消翻译」
-		this.translateBtn = this.iconBtn(
-			actions,
-			"languages",
-			"翻译全文",
-			"",
-			"把还没译的段落补齐(调用 LLM,逐段缓存)"
-		);
-		this.translateBtn.addClass("read-lens-hidden");
-		this.translateBtn.addEventListener("click", () => {
-			if (this.translating) this.cancelTranslation();
-			else void this.translateAll();
-		});
-
 		// 搜索单词
 		const searchBtn = this.iconBtn(actions, "search", "搜索", "", "搜索单词");
 		searchBtn.addEventListener("click", () => this.toggleSearch());
@@ -405,17 +380,14 @@ export class ArticleView extends ItemView {
 						void this.reanalyzeVocab();
 					})
 			);
-			// 阅读模式没有右栏(讲解一律点正文高亮弹卡片),这个开关只在精读模式出现
-			if (!this.readMode) {
-				menu.addItem((item) =>
-					item
-						.setTitle("右侧展示单词卡片")
-						.setIcon(this.wordCardsOn() ? "check" : "square")
-						.onClick(() => {
-							void this.toggleWordCards();
-						})
-				);
-			}
+			menu.addItem((item) =>
+				item
+					.setTitle("右侧展示单词卡片")
+					.setIcon(this.wordCardsOn() ? "check" : "square")
+					.onClick(() => {
+						void this.toggleWordCards();
+					})
+			);
 			menu.showAtMouseEvent(ev);
 		});
 
@@ -518,16 +490,29 @@ export class ArticleView extends ItemView {
 	 * 不实现的话,重载/重启后 Obsidian 只能恢复出一个空的精读视图(踩过)。
 	 */
 	getState(): Record<string, unknown> {
-		return { ...super.getState(), sourcePath: this.sourcePath, readMode: this.readMode };
+		return {
+			...super.getState(),
+			sourcePath: this.sourcePath,
+			layout: this.layout,
+			showTr: this.showTr,
+			showCards: this.showCards,
+		};
 	}
 
 	/** 布局恢复:按保存的路径重新打开文章。 */
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
 		await super.setState(state, result);
-		const s = state as { sourcePath?: unknown; readMode?: unknown } | null;
-		// 阅读模式跟着视图状态走(重载后恢复成关掉之前的样子)
-		if (typeof s?.readMode === "boolean") this.readMode = s.readMode;
-		if (this.leftEl) this.applyMode();
+		const s = state as {
+			sourcePath?: unknown;
+			layout?: unknown;
+			showTr?: unknown;
+			showCards?: unknown;
+		} | null;
+		// 译文的排法与两个展示开关跟着视图状态走(重载后恢复成关掉之前的样子;旧状态没有这些字段 = 默认值)
+		if (s?.layout === "single" || s?.layout === "double") this.layout = s.layout;
+		if (typeof s?.showTr === "boolean") this.showTr = s.showTr;
+		if (typeof s?.showCards === "boolean") this.showCards = s.showCards;
+		if (this.leftEl) this.applyLayout();
 		const path = s?.sourcePath;
 		if (typeof path !== "string" || !path) return;
 		if (!this.leftEl) {
@@ -834,7 +819,7 @@ export class ArticleView extends ItemView {
 		this.contentEl.toggleClass("read-lens-article--hl-underline", style === "underline");
 		this.contentEl.toggleClass("read-lens-article--hl-dashed", style === "dashed");
 		this.applyParagraphTranslation();
-		this.applyMode();
+		this.applyLayout();
 	}
 
 	// ------------------------------------------------------------------ 入口
@@ -905,7 +890,7 @@ export class ArticleView extends ItemView {
 
 		this.chunks = this.plugin.planChunks(this.markdown);
 		this.store = await this.plugin.loadArticleStore(this.sourcePath);
-		this.refreshCells();
+		this.refreshTranslations();
 		this.summaryError = null;
 		this.renderSummary();
 		const model = this.plugin.settings.llmModel;
@@ -1042,7 +1027,7 @@ export class ArticleView extends ItemView {
 
 	/**
 	 * 在每个可翻译段落的行尾放一个翻译按钮(行内元素,不撑出额外空行)。
-	 * 点开后在右栏出译文卡片并连线;按钮本身没有文本节点,buildIndex 也会跳过它。
+	 * 单栏下点开后在段落正下方展开译文;按钮本身没有文本节点,buildIndex 也会跳过它。
 	 */
 	private decorateParagraphs(): void {
 		this.paraItems = [];
@@ -1065,13 +1050,10 @@ export class ArticleView extends ItemView {
 				open: false,
 				loading: false,
 				card: null,
-				path: null,
-				geom: null,
-				kind: "para",
 			};
 			btn.addEventListener("click", (ev) => {
 				ev.stopPropagation();
-				void this.toggleParaCard(item);
+				this.togglePara(item);
 			});
 			btn.addEventListener("mouseenter", () => this.setParaActive(item, true));
 			btn.addEventListener("mouseleave", () => this.setParaActive(item, false));
@@ -1080,95 +1062,80 @@ export class ArticleView extends ItemView {
 		this.buildCells();
 	}
 
-	/** 点段落行尾的翻译按钮:右栏出/收译文卡片;首次展开时现调 LLM。 */
-	private async toggleParaCard(item: ParaItem): Promise<void> {
-		if (item.open) {
-			this.closeParaCard(item);
+	/** 行尾的翻译按钮:单栏下单独展开 / 收起这一段的译文(缺的段落随即翻译)。 */
+	private togglePara(item: ParaItem): void {
+		item.override = !showsTranslation(this.layout, this.showTr, item.override);
+		this.refreshTranslations();
+	}
+
+	/** 按当前布局与开关把一个段落的译文块摆好:单栏 = 段落下方的纯文本;双栏 = 不显示(译文在单元格)。 */
+	private syncParaItem(item: ParaItem): void {
+		const show =
+			this.layout === "single" &&
+			showsTranslation(this.layout, this.showTr, item.override);
+		if (!show) {
+			if (item.open) this.closeParaCard(item);
 			return;
 		}
 		this.openParaCard(item);
-		const cached = getParagraphTranslation(this.store, item.key);
-		if (cached) {
-			this.setParaCardText(item, cached);
+		if (item.error) this.showParaError(item, item.error);
+		else this.setParaCardText(item, getParagraphTranslation(this.store, item.key) ?? "翻译中…");
+	}
+
+	/** 在段落正下方插入译文块(纯文本,没有卡片外框;再点一次行尾按钮收起)。 */
+	private openParaCard(item: ParaItem): void {
+		if (item.card?.isConnected) {
+			item.open = true;
 			return;
 		}
-		if (item.loading) return;
-		await this.requestParagraphTranslation(item);
-	}
-
-	/** 在右栏创建译文卡片(带插入动画)并重新排布 + 连线。 */
-	private openParaCard(item: ParaItem): void {
-		if (!item.card) {
-			const card = this.rightEl.createDiv({
-				cls: "read-lens-al-card read-lens-al-card--para is-inserting",
-			});
-			const head = card.createDiv({ cls: "read-lens-al-card__para-head" });
-			head.createDiv({ cls: "read-lens-al-card__badge", text: "译文" });
-			const closeBtn = this.iconAction(head, "x", "收起译文", "read-lens-al-card__del");
-			closeBtn.addEventListener("click", (ev) => {
-				ev.stopPropagation();
-				this.closeParaCard(item);
-			});
-			card.createDiv({ cls: "read-lens-al-card__body", text: "翻译中…" });
-			card.addEventListener("mouseenter", () => this.setParaActive(item, true));
-			card.addEventListener("mouseleave", () => this.setParaActive(item, false));
-			card.addEventListener("animationend", () => card.removeClass("is-inserting"));
-			item.card = card;
-		}
+		const card = item.para.doc.createElement("div");
+		card.className = "read-lens-para-tr";
+		card.setText("翻译中…");
+		// 悬停译文时让行尾的翻译按钮亮起来
+		card.addEventListener("mouseenter", () => this.setParaActive(item, true));
+		card.addEventListener("mouseleave", () => this.setParaActive(item, false));
+		// 与下一段的间距沿用这一段自己的下边距(展开时它被收掉了,否则译文会贴得比正常段间距更近)
+		const gap = item.para.win.getComputedStyle(item.para).marginBottom;
+		if (gap) card.setCssProps({ "--read-lens-para-tr-gap": gap });
+		// 紧挨着这一段插在它下面
+		item.para.after(card);
+		item.card = card;
 		item.open = true;
 		item.btn.addClass("is-on");
-		this.relayout();
+		item.para.addClass("is-para-tr-open");
 	}
 
-	/** 收起译文卡片:移除卡片与连线,再重新排布。 */
+	/** 收起译文:移除段落下方的译文块。 */
 	private closeParaCard(item: ParaItem): void {
 		item.open = false;
 		item.loading = false;
 		item.btn.removeClass("is-on");
+		item.para.removeClass("is-para-tr-open");
 		item.card?.remove();
 		item.card = null;
-		item.path?.remove();
-		item.path = null;
-		item.geom = null;
-		this.relayout();
 	}
 
 	private setParaCardText(item: ParaItem, text: string): void {
-		const body = item.card?.querySelector(".read-lens-al-card__body");
-		if (body) body.setText(text);
-		this.relayout(); // 文字长短会改变卡片高度
+		item.card?.setText(text);
 	}
 
 	private setParaActive(item: ParaItem, on: boolean): void {
 		item.btn.toggleClass("is-active", on);
 		item.card?.toggleClass("is-active", on);
-		item.path?.toggleClass("is-active", on);
 	}
 
-	/** 调 LLM 翻译一段,写入侧车缓存;失败时给出可重试的按钮。 */
-	private async requestParagraphTranslation(item: ParaItem): Promise<void> {
-		item.loading = true;
-		this.setParaCardText(item, "翻译中…");
-		try {
-			const text = await this.plugin.translateParagraph(item.text);
-			if (!item.open) return; // 等待期间被收起了
-			this.setParaCardText(item, text);
-			await this.cacheTranslation(item.key, text);
-		} catch (e) {
-			if (!item.open || !item.card) return;
-			const body = item.card.querySelector(".read-lens-al-card__body");
-			if (!body) return;
-			body.empty();
-			body.createSpan({ text: `翻译失败:${(e as Error).message || e} ` });
-			const retry = body.createEl("button", { cls: "read-lens-para-tr__retry", text: "重试" });
-			retry.addEventListener("click", (ev) => {
-				ev.stopPropagation();
-				void this.requestParagraphTranslation(item);
-			});
-			this.relayout();
-		} finally {
-			item.loading = false;
-		}
+	/** 在译文位置显示失败原因和「重试」按钮。 */
+	private showParaError(item: ParaItem, msg: string): void {
+		const card = item.card;
+		if (!card) return;
+		card.empty();
+		card.createSpan({ text: `翻译失败:${msg} ` });
+		const retry = card.createEl("button", { cls: "read-lens-para-tr__retry", text: "重试" });
+		retry.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			item.error = undefined;
+			this.refreshTranslations();
+		});
 	}
 
 	/** 按设置显示/隐藏段落翻译按钮(设置页改动时调用)。 */
@@ -1276,6 +1243,76 @@ export class ArticleView extends ItemView {
 			new ToggleComponent(ctl).setValue(value).onChange((v) => onChange(v));
 		};
 
+		// 分段切换(单栏 | 双栏):两个按钮,选中的一项高亮
+		const segRow = (
+			icon: string,
+			name: string,
+			desc: string,
+			options: { value: string; label: string; tip: string }[],
+			value: string,
+			onChange: (v: string) => void
+		): void => {
+			const row = panel.createDiv({ cls: "read-lens-quick__row" });
+			setIcon(row.createSpan({ cls: "read-lens-quick__icon" }), icon);
+			const info = row.createDiv({ cls: "read-lens-quick__info" });
+			info.createDiv({ cls: "read-lens-quick__name", text: name });
+			info.createDiv({ cls: "read-lens-quick__desc", text: desc });
+			const seg = row.createDiv({ cls: "read-lens-quick__ctl" }).createDiv({
+				cls: "read-lens-quick__seg",
+			});
+			for (const o of options) {
+				const on = o.value === value;
+				const btn = seg.createEl("button", {
+					cls: on ? "is-on" : "",
+					attr: { title: o.tip, "aria-pressed": String(on) },
+				});
+				btn.setText(o.label);
+				btn.addEventListener("click", () => onChange(o.value));
+			}
+		};
+
+		// ---- 阅读:译文布局(单栏 | 双栏)+ 展示译文(仅单栏)+ 右栏卡片 ----
+		segRow(
+			"columns-2",
+			"译文布局",
+			"单栏:译文在每段下方;双栏:原文 | 译文并排",
+			[
+				{ value: "single", label: "单栏", tip: "单栏:译文紧跟在每段下方" },
+				{
+					value: "double",
+					label: "双栏",
+					tip: "双栏:原文 | 译文并排(窗口太窄时自动回落单栏)",
+				},
+			],
+			this.layout,
+			(v) => {
+				this.setLayout(v === "double" ? "double" : "single");
+				this.rebuildQuick(); // 「阅读」组的行跟着布局变
+			}
+		);
+
+		if (this.layout === "single") {
+			toggleRow(
+				"languages",
+				"展示译文",
+				"译文紧跟在每段下方;还没翻过的段落自动翻译",
+				this.showTr,
+				(v) => {
+					this.setShowTr(v);
+				}
+			);
+		}
+
+		toggleRow(
+			"panel-right",
+			"展示卡片",
+			"右栏的摘要与讲解卡片(难点句 / 词组),曲线连接",
+			this.showCards,
+			(v) => {
+				this.setShowCards(v);
+			}
+		);
+
 		selectRow("type", "文章字体", "原文与译文(含标题);讲解卡片保持界面字体", (ctl) => {
 			const dd = new DropdownComponent(ctl);
 			for (const f of ARTICLE_FONTS) dd.addOption(f.id, f.label);
@@ -1301,24 +1338,21 @@ export class ArticleView extends ItemView {
 			void apply(() => this.plugin.refreshArticleHighlights());
 		});
 
-		// 阅读模式没有右栏(讲解一律点正文高亮弹卡片),这个开关只在精读模式出现
-		if (!this.readMode) {
-			toggleRow(
-				"panel-right",
-				"右侧展示单词卡片",
-				"关闭时单词只在正文高亮,点击才弹释义",
-				!!st.articleWordCards,
-				(v) => {
-					st.articleWordCards = v;
-					void apply(() => this.plugin.refreshArticleWordCards());
-				}
-			);
-		}
+		toggleRow(
+			"panel-right",
+			"右侧展示单词卡片",
+			"关闭时单词只在正文高亮,点击才弹释义",
+			!!st.articleWordCards,
+			(v) => {
+				st.articleWordCards = v;
+				void apply(() => this.plugin.refreshArticleWordCards());
+			}
+		);
 
 		toggleRow(
-			"languages",
+			"globe",
 			"段落翻译按钮",
-			"精读模式下每段后面的翻译按钮",
+			"单栏下每段行尾的小地球:只翻译这一段",
 			st.paragraphTranslation !== false,
 			(v) => {
 				st.paragraphTranslation = v;
@@ -1344,56 +1378,77 @@ export class ArticleView extends ItemView {
 		});
 	}
 
-	// ------------------------------------------------------------------ 阅读模式(原文 | 译文)
-
-	/** 右栏讲解卡片当前是否可见:只有精读模式有;阅读模式一律点正文高亮弹卡片。 */
-	private cardsVisible(): boolean {
-		return !this.readMode;
+	/** 布局变了:快速设置里「阅读」组的行跟着换(单栏才有「展示译文」),原地重画一遍。 */
+	private rebuildQuick(): void {
+		const panel = this.quickEl;
+		if (!panel) return;
+		panel.empty();
+		this.buildQuick(panel);
 	}
 
-	/** 切换精读 / 阅读(「译文对照」开关)。模式记在视图状态里,重载后恢复。 */
-	private setReadMode(on: boolean): void {
-		if (this.readMode === on) return;
-		this.readMode = on;
+	// ------------------------------------------------------------------ 译文的排法(单栏 / 双栏)与右栏卡片
+
+	/** 右栏讲解卡片当前是否可见(「展示卡片」)。关掉时点正文高亮弹浮层。 */
+	private cardsVisible(): boolean {
+		return this.showCards;
+	}
+
+	/** 切换译文的排法(单栏 / 双栏)。记在视图状态里,重载后恢复。 */
+	private setLayout(layout: ReadLayout): void {
+		if (this.layout === layout) return;
+		this.layout = layout;
 		this.closePopover();
-		// 快速设置里「右侧展示单词卡片」只在精读模式出现:切模式就收起,免得留着个不起作用的开关
-		this.closeQuick();
-		// 固定选中的卡片在阅读模式里不显示
-		if (this.pinnedId) {
-			this.setActive(this.pinnedId, false);
-			this.pinnedId = null;
-		}
-		this.applyMode();
-		this.relayout();
+		this.applyLayout();
 		void this.app.workspace.requestSaveLayout();
 	}
 
-	/** 把模式 / 档位落到根容器的 class 上,并刷新工具条。 */
-	private applyMode(): void {
-		const root = this.contentEl;
-		root.toggleClass("read-lens-article--read", this.readMode);
-		this.applyTier();
-		this.modeSwitch?.toggleClass("is-on", this.readMode);
-		this.modeSwitch?.setAttribute("aria-checked", String(this.readMode));
-		this.refreshTranslateUi();
+	/** 单栏:展示 / 收起全部译文(每段下方)。 */
+	private setShowTr(on: boolean): void {
+		if (this.showTr === on) return;
+		this.showTr = on;
+		this.refreshTranslations();
+		void this.app.workspace.requestSaveLayout();
 	}
 
-	/** 按容器宽度定档位:两栏 / 窄屏译文落到段后。 */
+	/** 展示 / 收起右栏讲解卡片。 */
+	private setShowCards(on: boolean): void {
+		if (this.showCards === on) return;
+		this.showCards = on;
+		this.closePopover();
+		// 固定选中的卡片在右栏隐藏时也不显示
+		if (!on && this.pinnedId) {
+			this.setActive(this.pinnedId, false);
+			this.pinnedId = null;
+		}
+		this.applyLayout();
+		void this.app.workspace.requestSaveLayout();
+	}
+
+	/** 把布局 / 档位 / 右栏落到根容器的 class 上,并重画译文与卡片。 */
+	private applyLayout(): void {
+		const root = this.contentEl;
+		root.toggleClass("read-lens-article--double", this.layout === "double");
+		root.toggleClass("read-lens-article--cards", this.showCards);
+		this.applyTier();
+		this.refreshTranslations();
+	}
+
+	/** 按布局与容器宽度定档位:双栏要够宽才排得下,否则回落单栏。 */
 	private applyTier(): void {
 		if (!this.scrollEl) return;
 		const em = parseFloat(this.scrollEl.win.getComputedStyle(this.scrollEl).fontSize) || 16;
-		const tier = this.scrollEl.clientWidth / em >= READ_COLS_EM ? "cols" : "stack";
+		const tier = readTier(this.layout, this.scrollEl.clientWidth / em, READ_COLS_EM);
 		this.tier = tier;
 		this.contentEl.toggleClass("read-lens-article--tier-cols", tier === "cols");
 		this.contentEl.toggleClass("read-lens-article--tier-stack", tier === "stack");
 	}
 
 	/**
-	 * 阅读模式:给左栏每个顶层块前面加一个整行间距元素,可翻译的块后面再跟一个译文单元格。
+	 * 双栏:给左栏每个顶层块前面加一个整行间距元素,可翻译的块后面再跟一个译文单元格。
 	 *
-	 * grid 里相邻块的外边距不折叠,而阅读模式又要求块与译文顶端对齐 —— 所以块的上下边距在阅读模式清零,
+	 * grid 里相邻块的外边距不折叠,而双栏又要求块与译文顶端对齐 —— 所以双栏下块的上下边距清零,
 	 * 间距统一交给间距元素:高度 = max(上一块的下边距, 这一块的上边距),与普通排版折叠后的结果一致。
-	 * 这些元素始终在 DOM 里(精读模式 display:none),切模式不用重画原文。
+	 * 这些元素始终在 DOM 里(单栏 `display: none`),切布局不用重画原文。
 	 */
 	private buildCells(): void {
 		this.cells = [];
@@ -1403,7 +1458,7 @@ export class ArticleView extends ItemView {
 		// planCells 要在插入任何元素之前调用(它按 leftEl.children 的原始顺序找顶层块)
 		const plans = new Map(planCells(this.leftEl).map((p) => [p.block, p]));
 		// 正文顶部的大标题(正文里没有同名 H1 时才渲染)也算一个译文条目:没有独立单元格,
-		// 译文用括号跟在标题后面;「翻译全文」会连它一起翻译
+		// 译文用括号跟在标题后面(只在双栏显示)
 		const titleEl = meta?.querySelector(".read-lens-article__meta-title") as HTMLElement | null;
 		const titleText = titleEl?.textContent ?? "";
 		if (titleEl && isTranslatableBlock("heading", titleText)) {
@@ -1440,7 +1495,7 @@ export class ArticleView extends ItemView {
 
 			const plan = plans.get(block);
 			if (!plan || !plan.translatable) {
-				// 没有译文单元格的块(图片 / 代码块 / 表格 / 太短的段落):阅读模式里横跨两栏,
+				// 没有译文单元格的块(图片 / 代码块 / 表格 / 太短的段落):双栏里横跨两栏,
 				// 否则它右边那栏会空出一大片(图片尤其明显)
 				block.classList.add("read-lens-bi__block--span");
 				if (plan?.media) block.classList.add("read-lens-bi__block--media");
@@ -1486,7 +1541,8 @@ export class ArticleView extends ItemView {
 			else if (item.error) cell.setText("（翻译失败）");
 			return;
 		}
-		if (item.loading) {
+		if (item.loading || (this.translating && !cached && !item.error)) {
+			// 正在翻,或批量翻译排着队
 			cell.createSpan({ cls: "read-lens-bi__hint", text: "翻译中…" });
 			return;
 		}
@@ -1512,13 +1568,19 @@ export class ArticleView extends ItemView {
 		});
 	}
 
-	/** 侧车读完之后 / 状态变化后:按缓存重画所有单元格。 */
-	private refreshCells(): void {
+	/**
+	 * 按当前布局与开关重画译文:单栏 = 段落下方的译文块;双栏 = 右侧并排的单元格。
+	 * 最后补齐要显示却还没有缓存的段落。
+	 */
+	private refreshTranslations(): void {
+		for (const item of this.paraItems) this.syncParaItem(item);
 		for (const c of this.cells) this.renderCell(c);
-		this.refreshTranslateUi();
+		this.relayout(); // 译文块把下面的正文顶下去了:右栏卡片与连线要跟着重排
+		this.renderStatus();
+		this.ensureTranslations();
 	}
 
-	/** 把一段译文写进侧车缓存(与精读模式的段落译文共用同一份)。写盘串行,后写的不会被先写的盖掉。 */
+	/** 把一段译文写进侧车缓存(单栏的段落译文与双栏的单元格共用同一份)。写盘串行,后写的不会被先写的盖掉。 */
 	private async cacheTranslation(key: string, text: string): Promise<void> {
 		if (!this.store) {
 			// 还没分析过、侧车不存在:只为了存译文建一个空侧车
@@ -1546,7 +1608,7 @@ export class ArticleView extends ItemView {
 		}
 	}
 
-	/** 翻译一个单元格(点单元格里的「翻译这一段」)。 */
+	/** 翻译一个单元格(点单元格里的「翻译这一段」/「重试」)。 */
 	private async translateCell(item: CellItem): Promise<void> {
 		if (item.loading) return;
 		const path = this.sourcePath;
@@ -1566,27 +1628,57 @@ export class ArticleView extends ItemView {
 			item.error = (e as Error).message || String(e);
 		} finally {
 			item.loading = false;
-			if (item.cell.isConnected) this.renderCell(item);
-			this.refreshTranslateUi();
+			if (item.cell.isConnected) this.refreshTranslations();
 		}
 	}
 
-	/** 「翻译全文」:补齐还没译的块(小并发、逐段失败隔离、可取消、每段完成即写盘)。 */
-	private async translateAll(): Promise<void> {
-		if (this.translating) return;
-		const todo = this.cells.filter((c) => !getParagraphTranslation(this.store, c.key));
-		if (todo.length === 0) return;
+	/**
+	 * 译文要显示、却还没有缓存的段落:没有在跑就整批翻译;全都收起来了就停掉正在跑的。
+	 * 单栏看展开着的段落,双栏看所有单元格 —— 不再需要单独的「翻译全文」按钮。
+	 */
+	private ensureTranslations(): void {
+		if (!this.markdown) return;
+		const jobs = new Map<string, { key: string; text: string; list?: boolean }>();
+		if (this.layout === "double") {
+			for (const c of this.cells) {
+				if (c.loading || c.error || jobs.has(c.key)) continue;
+				if (getParagraphTranslation(this.store, c.key)) continue;
+				jobs.set(c.key, { key: c.key, text: c.text, list: c.kind === "list" });
+			}
+		} else {
+			for (const p of this.paraItems) {
+				if (!p.open || p.loading || p.error || jobs.has(p.key)) continue;
+				if (getParagraphTranslation(this.store, p.key)) continue;
+				jobs.set(p.key, { key: p.key, text: p.text });
+			}
+		}
+		if (jobs.size === 0) {
+			// 没有任何可见的段落在等翻译:正在跑的那批没人看得见,停掉(已完成的保留)
+			const visibleLoading =
+				this.layout === "double"
+					? this.cells.some((c) => c.loading)
+					: this.paraItems.some((p) => p.open && p.loading);
+			if (this.translating && !visibleLoading) this.cancelTranslation();
+			return;
+		}
+		if (this.translating) return; // 这一批跑完会再检查一遍
+		void this.translateJobs([...jobs.values()]);
+	}
+
+	/** 批量翻译一组段落(小并发、逐段失败隔离、可取消、每段完成即写盘)。 */
+	private async translateJobs(
+		jobs: { key: string; text: string; list?: boolean }[]
+	): Promise<void> {
 		const runId = ++this.trRun;
 		const path = this.sourcePath;
-		const byKey = new Map(todo.map((c) => [c.key, c]));
 		const abort = new AbortController();
 		this.trAbort = abort;
 		this.translating = true;
-		this.refreshTranslateUi();
+		this.renderStatus();
 		const live = (): boolean => runId === this.trRun && path === this.sourcePath;
 		try {
 			await runTranslations(
-				todo.map((c) => ({ key: c.key, text: c.text, list: c.kind === "list" })),
+				jobs,
 				{
 					translate: (batch, signal) =>
 						this.plugin.translateBlocks(
@@ -1598,34 +1690,54 @@ export class ArticleView extends ItemView {
 				{
 					onStart: (key) => {
 						if (!live()) return;
-						const c = byKey.get(key);
-						if (!c) return;
-						c.loading = true;
-						c.error = undefined;
-						this.renderCell(c);
+						for (const p of this.paraItems) {
+							if (p.key !== key) continue;
+							p.loading = true;
+							if (p.open) this.setParaCardText(p, "翻译中…");
+						}
+						for (const c of this.cells) {
+							if (c.key !== key) continue;
+							c.loading = true;
+							c.error = undefined;
+							this.renderCell(c);
+						}
 					},
 					onDone: (key, text) => {
 						if (!live()) {
 							void this.saveLateTranslation(path, key, text);
 							return;
 						}
-						// 先写缓存(同步更新 store),再按缓存重画单元格
+						// 先写缓存(同步更新 store),再把译文填到界面
 						void this.cacheTranslation(key, text);
-						const c = byKey.get(key);
-						if (c) {
+						for (const p of this.paraItems) {
+							if (p.key !== key) continue;
+							p.loading = false;
+							if (p.open) this.setParaCardText(p, text);
+						}
+						for (const c of this.cells) {
+							if (c.key !== key) continue;
 							c.loading = false;
 							this.renderCell(c);
 						}
-						this.refreshTranslateUi();
+						this.relayout();
+						this.renderStatus();
 					},
 					onError: (key, msg) => {
 						if (!live()) return;
-						const c = byKey.get(key);
-						if (!c) return;
-						c.loading = false;
-						c.error = msg;
-						this.renderCell(c);
-						this.refreshTranslateUi();
+						for (const p of this.paraItems) {
+							if (p.key !== key) continue;
+							p.loading = false;
+							p.error = msg;
+							if (p.open) this.showParaError(p, msg);
+						}
+						for (const c of this.cells) {
+							if (c.key !== key) continue;
+							c.loading = false;
+							c.error = msg;
+							this.renderCell(c);
+						}
+						this.relayout();
+						this.renderStatus();
 					},
 				},
 				abort.signal
@@ -1634,21 +1746,18 @@ export class ArticleView extends ItemView {
 			if (runId === this.trRun) {
 				this.translating = false;
 				this.trAbort = null;
-				this.refreshTranslateUi();
+				this.refreshTranslations(); // 跑的过程中新显示出来的段落,接着补
 			}
 		}
 	}
 
-	/** 取消「翻译全文」:已完成的保留,没开始的和正在跑的停下。 */
+	/** 停掉正在跑的批量翻译:已完成的保留,没开始的和正在跑的停下。 */
 	private cancelTranslation(): void {
 		if (!this.translating) return;
 		this.invalidateTranslation();
-		for (const c of this.cells) {
-			if (!c.loading) continue;
-			c.loading = false;
-			this.renderCell(c);
-		}
-		this.setStatus("已取消翻译");
+		for (const p of this.paraItems) if (p.open) this.syncParaItem(p);
+		for (const c of this.cells) this.renderCell(c);
+		this.renderStatus();
 	}
 
 	/** 让正在跑的翻译失效(换文章 / 取消 / 关闭视图时调用)。 */
@@ -1657,23 +1766,8 @@ export class ArticleView extends ItemView {
 		this.trAbort?.abort();
 		this.trAbort = null;
 		this.translating = false;
+		for (const p of this.paraItems) p.loading = false;
 		for (const c of this.cells) c.loading = false;
-	}
-
-	/** 工具条的「翻译全文」按钮与状态栏文案(阅读模式)。 */
-	private refreshTranslateUi(): void {
-		const total = this.cells.length;
-		const missing = this.cells.filter((c) => !getParagraphTranslation(this.store, c.key)).length;
-		const show = this.readMode && total > 0 && (missing > 0 || this.translating);
-		const btn = this.translateBtn;
-		if (btn) {
-			btn.toggleClass("read-lens-hidden", !show);
-			btn.toggleClass("read-lens-btn--accent", !this.translating);
-			this.setBtnText(btn, this.translating ? "取消翻译" : "翻译全文");
-			const iconSpan = btn.querySelector(".read-lens-btn__icon");
-			if (iconSpan) setIcon(iconSpan as HTMLElement, this.translating ? "x" : "languages");
-		}
-		this.renderStatus(missing);
 	}
 
 	/**
@@ -1803,8 +1897,8 @@ export class ArticleView extends ItemView {
 				(await this.plugin.loadArticleStore(this.sourcePath)) ??
 				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
 		}
-		// 侧车换了:译文单元格与工具条按新缓存重画
-		this.refreshCells();
+		// 侧车换了:译文按新缓存重画
+		this.refreshTranslations();
 
 		// 摘要:先画已有的;没有或已过期就先生成(LLM 串行排队,摘要排在第一个,先出全文概览)
 		this.renderSummary();
@@ -2021,8 +2115,8 @@ export class ArticleView extends ItemView {
 			this.store =
 				(await this.plugin.loadArticleStore(this.sourcePath)) ??
 				emptyStore(this.sourcePath, this.plugin.hashMarkdown(this.markdown), model);
-			// 侧车换了:译文单元格与工具条按新缓存重画
-			this.refreshCells();
+			// 侧车换了:译文按新缓存重画
+			this.refreshTranslations();
 		}
 
 		this.renderSummary();
@@ -2096,19 +2190,17 @@ export class ArticleView extends ItemView {
 		this.renderStatus();
 	}
 
-	/** 状态栏:基础文案 + 阅读模式下的译文进度。 */
-	private renderStatus(missing?: number): void {
+	/** 状态栏:基础文案 + 译文进度(有译文在显示或正在翻译时)。 */
+	private renderStatus(): void {
 		if (!this.statusEl) return;
 		let s = this.statusBase;
-		if (this.readMode && this.cells.length > 0) {
-			const total = this.cells.length;
-			const left =
-				missing ??
-				this.cells.filter((c) => !getParagraphTranslation(this.store, c.key)).length;
-			const done = total - left;
-			const tr = this.translating
-				? `翻译中 ${done}/${total}`
-				: `译文 ${done}/${total} 段` + (left > 0 ? " · 点「翻译全文」补齐" : "");
+		const double = this.layout === "double";
+		const items = double ? this.cells : this.paraItems;
+		const shown = double || this.paraItems.some((p) => p.open);
+		if (items.length > 0 && (this.translating || shown)) {
+			const total = items.length;
+			const done = items.filter((c) => !!getParagraphTranslation(this.store, c.key)).length;
+			const tr = this.translating ? `翻译中 ${done}/${total}` : `译文 ${done}/${total} 段`;
 			s = s ? `${s} · ${tr}` : tr;
 		}
 		this.statusEl.setText(s);
@@ -2167,7 +2259,9 @@ export class ArticleView extends ItemView {
 			if (t.parentElement?.closest(".read-lens-article__meta")) continue;
 			// 段落翻译按钮不是原文:跳过,否则它会挤进文本索引、让锚点偏移失效
 			if (t.parentElement?.closest(".read-lens-para-tr__btn")) continue;
-			// 阅读模式的译文单元格同理不是原文
+			// 单栏里紧挨在段落下方的译文块同理不是原文
+			if (t.parentElement?.closest(".read-lens-para-tr")) continue;
+			// 双栏的译文单元格同理不是原文
 			if (t.parentElement?.closest(".read-lens-bi__tr")) continue;
 			// YAML frontmatter / 属性区会被渲染成一个 <pre class="frontmatter">:它不是正文。
 			// 不跳过的话,「原句」会带上 `title: "…"` 这样的前缀,弱高亮也会标到属性区里。
@@ -3763,23 +3857,17 @@ export class ArticleView extends ItemView {
 
 	// ------------------------------------------------------------------ 排布与连线
 
-	/** 重新测量锚点、摆放卡片、画连线(右栏有卡片的锚点 + 展开的段落译文;重点词默认不参与)。 */
+	/** 重新测量锚点、摆放卡片、画连线(右栏有卡片的锚点;重点词默认不参与)。 */
 	private relayout(): void {
 		if (!this.innerEl) return;
-		// 阅读模式没有右栏:没有卡片要排,也没有连线要画
+		// 没开「展示卡片」:右栏与连线都隐藏,没有卡片要排
 		if (!this.cardsVisible()) return;
 		this.updateSummaryMeta();
 		this.followPopover();
 		const summaryH = this.summaryEl?.offsetHeight ?? 0;
 		const start = summaryH > 0 ? summaryH + SUMMARY_GAP : 0;
 		const parents = this.anchors.filter((a) => this.hasRightCard(a));
-		// clearResults() 会清空右栏与连线图层:展开着的译文卡片 / 连线不在 DOM 里就重新挂回去
-		const paras = this.paraItems.filter((p) => p.open && p.card);
-		for (const p of paras) {
-			if (!p.card?.isConnected) this.rightEl.appendChild(p.card!);
-			if (p.path && !p.path.isConnected) p.path = null;
-		}
-		if (parents.length === 0 && paras.length === 0) {
+		if (parents.length === 0) {
 			this.rightEl.setCssProps({ "--read-lens-min-h": `${summaryH}px` });
 			return;
 		}
@@ -3792,19 +3880,14 @@ export class ArticleView extends ItemView {
 		const needIndex = parents.some((a) => a.marks.length === 0 && a.range);
 		const freshIndex = needIndex ? this.buildIndex() : null;
 
-		const measured: (Anchor | ParaItem)[] = [];
-		const unmeasured: (Anchor | ParaItem)[] = [];
+		const measured: Anchor[] = [];
+		const unmeasured: Anchor[] = [];
 		for (const a of parents) {
 			if (!this.measureAnchor(a, innerRect, freshIndex) && this.tryReanchor(a)) {
 				this.measureAnchor(a, innerRect, freshIndex);
 			}
 			if (a.geom) measured.push(a);
 			else unmeasured.push(a);
-		}
-		// 段落译文:连线从行尾的翻译按钮出发,卡片对齐按钮所在的那一行
-		for (const p of paras) {
-			if (this.measurePara(p, innerRect)) measured.push(p);
-			else unmeasured.push(p);
 		}
 
 		measured.sort((x, y) => x.geom!.top - y.geom!.top);
@@ -3853,34 +3936,13 @@ export class ArticleView extends ItemView {
 				if (p.kind === "vocab") path.addClass("read-lens-article__line--vocab");
 				if (p.kind === "difficult") path.addClass("read-lens-article__line--difficult");
 				if (p.kind === "phrase") path.addClass("read-lens-article__line--phrase");
-				if (p.kind === "para") {
-					// 译文连线:虚线,首次创建时淡入
-					path.addClass("read-lens-article__line--para");
-					path.addClass("is-drawing");
-					path.addEventListener("animationend", () => path.removeClass("is-drawing"));
-				}
-				if (p.kind !== "para" && p.manual) path.addClass("read-lens-article__line--manual");
+				if (p.manual) path.addClass("read-lens-article__line--manual");
 				if (!p.geom) path.addClass("read-lens-article__line--fallback");
 				this.svgEl.appendChild(path);
 				p.path = path;
 			}
 			p.path.setAttribute("d", d);
 		}
-	}
-
-	/** 测量段落译文的几何:以行尾翻译按钮为锚点(连线与卡片都对着它)。 */
-	private measurePara(item: ParaItem, innerRect: DOMRect): boolean {
-		const r = item.btn.getBoundingClientRect();
-		if (r.width === 0 && r.height === 0) {
-			item.geom = null;
-			return false;
-		}
-		item.geom = {
-			right: r.right - innerRect.left,
-			centerY: (r.top + r.bottom) / 2 - innerRect.top,
-			top: r.top - innerRect.top,
-		};
-		return true;
 	}
 
 	/** 测量锚点几何;成功写入 a.geom 并返回 true。 */
