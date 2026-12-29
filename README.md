@@ -91,14 +91,14 @@ link), shown here in an Anki client's card library.
 - Select a word → right-click → **mark as key word / add to notebook**
 - Results are cached per chunk under `.readlens/` inside the vault; only changed chunks are re-analysed
 
-### 📑 Reading mode (original | translation side by side)
+### 📑 Translation layout: single / double column (switched in quick settings)
 
-- Flip the "译文对照" switch in the toolbar (on = original | translation side by side, off = original + explanation cards on the right). In reading mode the **original text sits on the left and its translation on the right**, aligned paragraph by paragraph (headings, paragraphs, quotes and lists are translated; code blocks, tables and images are not)
-- "翻译全文" fills in everything that is missing (several requests in parallel, per-paragraph failure isolation, cancellable); or translate a single paragraph from its cell. Translations are cached per paragraph and shared with the paragraph translation in study mode
-- Reading mode has no right column: hard sentences, phrases and words are only highlighted, and **clicking one pops up its explanation / definition card** right next to it; on **narrow windows** (< 60em) the translation drops below each paragraph
-- The big title at the top of the article shows its Chinese translation in parentheses ("翻译全文" translates the title too; nothing is shown until it has been translated)
-- The mode is remembered per article
-- **Quick settings**: the gear button at the far right of the toolbar opens a small panel for the article font, highlight style, weak highlights, word cards in the right column, the paragraph-translation button and hover-to-open word cards; changes apply immediately
+- **Single column** (default): turn on "展示译文" and the translation follows right below each paragraph; the small globe at the end of a paragraph translates just that paragraph
+- **Double column**: the **original text sits on the left and its translation on the right**, aligned paragraph by paragraph (headings, paragraphs, quotes and lists are translated; code blocks, tables and images are not); on **narrow windows** (< 60em) it falls back to stacked
+- **展示卡片** (off by default): the summary and explanation cards (hard sentences / phrases) with their connectors in the right column; when off, clicking a highlight pops up its explanation
+- Paragraphs that have no translation yet are translated automatically when they need to be shown (several requests in parallel, per-paragraph failure isolation, a "重试" button on the ones that fail); translations are cached per paragraph
+- The layout and both switches are remembered per article
+- **Quick settings**: the gear button at the far right of the toolbar opens a small panel for the translation layout, show translation / show cards, the article font, highlight style, weak highlights, word cards in the right column, the paragraph-translation button and hover-to-open word cards; changes apply immediately
 - **Article font**: Settings → 阅读 → "文章字体" picks "跟随主题" (follow the theme, default) or one of 12 fonts that ship with the system, listed by name (SF Pro / Helvetica Neue / Avenir Next / Georgia / Charter / Palatino / Times New Roman / PingFang SC / Songti SC / Kaiti SC / Heiti SC / Yuanti SC). Applies to the article text (original and translation, headings included); explanation cards keep the interface font
 
 ### 🗂 Reading library (Gallery)
